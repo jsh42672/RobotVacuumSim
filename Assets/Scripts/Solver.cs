@@ -22,6 +22,14 @@ public class Solver : MonoBehaviour
     public Vector3 maxBounds = new Vector3(10, 10, 10);
     public float floorY = 0;
 
+    [Header("Floor Detection")]
+    public bool useTransformAsPuddleCenter = true;
+    public bool autoDetectFloor = true;
+    public LayerMask floorMask = ~0;
+    public float floorRayStartHeight = 10f;
+    public float floorRayDistance = 30f;
+    public float floorSurfaceOffset = 0.02f;
+
     [Header("Puddle Preset")]
     public bool usePuddlePreset = true;
     public Vector3 puddleCenter = Vector3.zero;
@@ -54,6 +62,7 @@ public class Solver : MonoBehaviour
 
     public Shader renderShader;
     public Material renderMat;
+    public bool useUniqueRuntimeMaterial = true;
 
     public Mesh particleMesh;
     public float particleRenderSize = 0.5f;
@@ -112,6 +121,48 @@ public class Solver : MonoBehaviour
         return new Vector4(n.x, n.y, n.z, -Vector3.Dot(p, n));
     }
 
+    bool TryDetectFloor(Vector3 worldPosition, out float detectedFloorY) {
+        Vector3 rayStart = new Vector3(worldPosition.x, worldPosition.y + floorRayStartHeight, worldPosition.z);
+        if (Physics.Raycast(rayStart, Vector3.down, out RaycastHit hit, floorRayDistance, floorMask, QueryTriggerInteraction.Ignore)) {
+            detectedFloorY = hit.point.y + floorSurfaceOffset;
+            return true;
+        }
+
+        detectedFloorY = floorY;
+        return false;
+    }
+
+    void SetPuddleCenterAndFloor(Vector3 center, bool detectFloor) {
+        Vector3 nextCenter = center;
+
+        if (detectFloor && TryDetectFloor(center, out float detectedFloorY)) {
+            floorY = detectedFloorY;
+            nextCenter.y = detectedFloorY;
+        }
+        else {
+            nextCenter.y = floorY;
+        }
+
+        puddleCenter = nextCenter;
+    }
+
+    public void SpawnPuddle(Vector3 center) {
+        SetPuddleCenterAndFloor(center, autoDetectFloor);
+        simulationTime = 0;
+
+        if (particlesBuffer == null) {
+            return;
+        }
+
+        Particle[] particles = new Particle[numParticles];
+        InitPuddleParticles(particles);
+        particlesBuffer.SetData(particles);
+
+        solverShader.SetFloat("simulationTime", simulationTime);
+        UpdateParams();
+        UpdateSolverShaderParams();
+    }
+
     void UpdateSolverShaderParams() {
         float simRadius = Mathf.Max(radius, 0.0001f);
 
@@ -152,6 +203,29 @@ public class Solver : MonoBehaviour
         solverShader.SetFloat("poly6Coeff", poly6);
         solverShader.SetFloat("spikyCoeff", spiky);
         solverShader.SetFloat("viscoCoeff", visco * viscosity);
+    }
+
+    void BindComputeBuffers() {
+        if (hashesBuffer == null || particlesBuffer == null || sortedBuffer == null) {
+            return;
+        }
+
+        for (int i = 0; i < 13; i++) {
+            solverShader.SetBuffer(i, "hashes", hashesBuffer);
+            solverShader.SetBuffer(i, "globalHashCounter", globalHashCounterBuffer);
+            solverShader.SetBuffer(i, "localIndices", localIndicesBuffer);
+            solverShader.SetBuffer(i, "inverseIndices", inverseIndicesBuffer);
+            solverShader.SetBuffer(i, "particles", particlesBuffer);
+            solverShader.SetBuffer(i, "sorted", sortedBuffer);
+            solverShader.SetBuffer(i, "forces", forcesBuffer);
+            solverShader.SetBuffer(i, "groupArr", groupArrBuffer);
+            solverShader.SetBuffer(i, "hashDebug", hashDebugBuffer);
+            solverShader.SetBuffer(i, "mean", meanBuffer);
+            solverShader.SetBuffer(i, "cov", covBuffer);
+            solverShader.SetBuffer(i, "principle", principleBuffer);
+            solverShader.SetBuffer(i, "hashRange", hashRangeBuffer);
+            solverShader.SetBuffer(i, "hashValueDebug", hashValueDebugBuffer);
+        }
     }
 
     void UpdateParams() {
@@ -251,6 +325,9 @@ public class Solver : MonoBehaviour
             boundsState = 2;
         }
 
+        Vector3 initialCenter = useTransformAsPuddleCenter ? transform.position : puddleCenter;
+        SetPuddleCenterAndFloor(initialCenter, autoDetectFloor);
+
         Particle[] particles = new Particle[numParticles];
 
         if (usePuddlePreset) {
@@ -292,21 +369,11 @@ public class Solver : MonoBehaviour
         principleBuffer = new ComputeBuffer(numParticles * 4, 4 * 3);
         hashRangeBuffer = new ComputeBuffer(numHashes, 4 * 2);
 
-        for (int i = 0; i < 13; i++) {
-            solverShader.SetBuffer(i, "hashes", hashesBuffer);
-            solverShader.SetBuffer(i, "globalHashCounter", globalHashCounterBuffer);
-            solverShader.SetBuffer(i, "localIndices", localIndicesBuffer);
-            solverShader.SetBuffer(i, "inverseIndices", inverseIndicesBuffer);
-            solverShader.SetBuffer(i, "particles", particlesBuffer);
-            solverShader.SetBuffer(i, "sorted", sortedBuffer);
-            solverShader.SetBuffer(i, "forces", forcesBuffer);
-            solverShader.SetBuffer(i, "groupArr", groupArrBuffer);
-            solverShader.SetBuffer(i, "hashDebug", hashDebugBuffer);
-            solverShader.SetBuffer(i, "mean", meanBuffer);
-            solverShader.SetBuffer(i, "cov", covBuffer);
-            solverShader.SetBuffer(i, "principle", principleBuffer);
-            solverShader.SetBuffer(i, "hashRange", hashRangeBuffer);
-            solverShader.SetBuffer(i, "hashValueDebug", hashValueDebugBuffer);
+        BindComputeBuffers();
+
+        if (useUniqueRuntimeMaterial && renderMat != null) {
+            renderMat = new Material(renderMat);
+            renderMat.name = $"{renderMat.name} ({name})";
         }
 
         renderMat.SetBuffer("particles", particlesBuffer);
@@ -366,11 +433,14 @@ public class Solver : MonoBehaviour
                 simulationTime += Time.deltaTime;
             }
             UpdateSolverShaderParams();
+            BindComputeBuffers();
 
             if (Input.GetMouseButton(0)) {
                 Ray mouseRay = Camera.main.ScreenPointToRay(Input.mousePosition);
                 RaycastHit hit;
-                if (Physics.Raycast(mouseRay, out hit)) {
+                if (Physics.Raycast(mouseRay, out hit, Mathf.Infinity, floorMask, QueryTriggerInteraction.Ignore)) {
+                    SetPuddleCenterAndFloor(hit.point, autoDetectFloor);
+
                     Vector3 pos = new Vector3(
                         Mathf.Clamp(hit.point.x, minBounds.x, maxBounds.x),
                         floorY + clickSpawnHeight,
@@ -390,7 +460,7 @@ public class Solver : MonoBehaviour
                 }
             }
 
-            if (Input.GetKeyDown(KeyCode.Space)) {
+            if (Input.GetKeyDown(KeyCode.P)) {
                 paused = !paused;
             }
 

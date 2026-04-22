@@ -231,6 +231,107 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 339985477}
   m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!1 &407948457
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 407948459}
+  - component: {fileID: 407948458}
+  m_Layer: 0
+  m_Name: FluidSystem
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &407948458
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 407948457}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7632611a3bb3d1244804dcbf01056fb5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Solver
+  numParticles: 100000
+  initSize: 2
+  radius: 0.2
+  gasConstant: 30
+  restDensity: 1
+  mass: 0.2
+  density: 1
+  viscosity: 0.35
+  gravity: 4
+  deltaTime: 0.0005
+  minBounds: {x: -3, y: -1, z: -3}
+  maxBounds: {x: 3, y: 3, z: 3}
+  floorY: 0
+  useTransformAsPuddleCenter: 1
+  autoDetectFloor: 1
+  floorMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  floorRayStartHeight: 10
+  floorRayDistance: 30
+  floorSurfaceOffset: 0.02
+  usePuddlePreset: 1
+  puddleCenter: {x: 0, y: 0, z: 0}
+  puddleRadius: 3
+  puddleDepth: 0.25
+  puddleSpawnJitter: 0.08
+  floorFriction: 0.55
+  floorDrag: 10
+  floorDragHeight: 0.8
+  cohesionStrength: 12
+  maxParticleSpeed: 5
+  settleAfterSeconds: 1.5
+  settleBlendSeconds: 0.5
+  settledPressureScale: 0.08
+  settledVelocityDrag: 28
+  radialOutwardDrag: 18
+  settledFloorDrag: 35
+  sleepSpeed: 0.12
+  floorSleepHeight: 0.45
+  settledUpwardSpeedLimit: 0.03
+  spreadLimitRadius: 3.4
+  spreadLimitStrength: 18
+  settledSurfaceHeight: 0.22
+  surfaceFlattenStrength: 10
+  clickSpawnSize: 1.2
+  clickSpawnHeight: 0.25
+  clickDropSpeed: 0.5
+  solverShader: {fileID: 7200000, guid: f4000e3305ec3b14b8f7b31781bb32dd, type: 3}
+  renderShader: {fileID: 4800000, guid: d422c3fc5e6461b4da80424ed4deb459, type: 3}
+  renderMat: {fileID: 2100000, guid: 67d43564cb2147d40a6b1f27910e4233, type: 2}
+  useUniqueRuntimeMaterial: 1
+  particleMesh: {fileID: -5495902117074765545, guid: 32591c72e19b392408b392f27e87e875, type: 3}
+  particleRenderSize: 0.5
+  sphereMesh: {fileID: 289301614986012343, guid: e4bf80ccc13306e4597dd4ace78528f5, type: 3}
+  primaryColor: {r: 0.9764151, g: 0.9903516, b: 1, a: 0.29803923}
+  secondaryColor: {r: 1, g: 1, b: 1, a: 0}
+  moveParticles: 0
+--- !u!4 &407948459
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 407948457}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 5.88, y: 0, z: -48.36}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &413199952
 GameObject:
   m_ObjectHideFlags: 0
@@ -997,7 +1098,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: e5afa56ab7e95bf4f87e67e90f452ed4, type: 2}
+  - {fileID: 2100000, guid: 8e9f8223c2d0fc04e9893d02ebe866af, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -1251,7 +1352,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1052541153}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: d2beebc9b0ba06342ab93731c5431814, type: 3}
   m_Name: 
@@ -1645,6 +1746,7 @@ GameObject:
   - component: {fileID: 1236176433}
   - component: {fileID: 1236176432}
   - component: {fileID: 1236176435}
+  - component: {fileID: 1236176436}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -1719,13 +1821,13 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1236176431}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.5618566, y: -0, z: -0, w: 0.8272347}
-  m_LocalPosition: {x: -4.65, y: 68.83, z: -46.64}
+  m_LocalRotation: {x: 0.193248, y: -0, z: -0, w: 0.98115}
+  m_LocalPosition: {x: -4.65, y: 3.83, z: -71.86}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 68.369, y: 0, z: 0}
+  m_LocalEulerAnglesHint: {x: 22.285, y: 0, z: 0}
 --- !u!114 &1236176435
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1770,6 +1872,24 @@ MonoBehaviour:
     m_VarianceClampScale: 0.9
     m_ContrastAdaptiveSharpening: 0
   m_Version: 2
+--- !u!114 &1236176436
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1236176431}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 52e35391032640b4ab70cd956b140d49, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CameraController
+  moveSpeed: 12
+  fastMoveMultiplier: 2.5
+  mouseSensitivity: 3
+  holdRightMouseToLook: 1
+  lockCursorWhileLooking: 1
+  useUnscaledTime: 0
 --- !u!1 &1304292011
 GameObject:
   m_ObjectHideFlags: 0
@@ -2345,7 +2465,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &1834186223
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2387,7 +2507,7 @@ Transform:
   m_GameObject: {fileID: 1834186222}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -40.67015, y: -31.778046, z: 20.337366}
+  m_LocalPosition: {x: -40.67015, y: -31.82, z: 20.337366}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -2422,26 +2542,62 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7632611a3bb3d1244804dcbf01056fb5, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Solver
-  numParticles: 3000
+  numParticles: 100000
   initSize: 2
-  radius: 0.2
-  gasConstant: 50
+  radius: 0.1
+  gasConstant: 30
   restDensity: 1
   mass: 0.2
   density: 1
   viscosity: 0.35
   gravity: 4
   deltaTime: 0.0005
-  minBounds: {x: -3, y: -1, z: -3}
-  maxBounds: {x: 3, y: 3, z: 3}
+  minBounds: {x: -1.485, y: -1, z: -1.485}
+  maxBounds: {x: 1.485, y: 1, z: 1.485}
+  floorY: 0
+  useTransformAsPuddleCenter: 1
+  autoDetectFloor: 1
+  floorMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  floorRayStartHeight: 10
+  floorRayDistance: 30
+  floorSurfaceOffset: 0.02
+  usePuddlePreset: 1
+  puddleCenter: {x: 0, y: 0, z: 0}
+  puddleRadius: 0.99
+  puddleDepth: 0.25
+  puddleSpawnJitter: 0.08
+  floorFriction: 0.55
+  floorDrag: 10
+  floorDragHeight: 0.8
+  cohesionStrength: 12
+  maxParticleSpeed: 5
+  settleAfterSeconds: 1.5
+  settleBlendSeconds: 0.5
+  settledPressureScale: 0.08
+  settledVelocityDrag: 28
+  radialOutwardDrag: 18
+  settledFloorDrag: 35
+  sleepSpeed: 0.12
+  floorSleepHeight: 0.45
+  settledUpwardSpeedLimit: 0.03
+  spreadLimitRadius: 1.1385
+  spreadLimitStrength: 18
+  settledSurfaceHeight: 0.22
+  surfaceFlattenStrength: 10
+  clickSpawnSize: 0.396
+  clickSpawnHeight: 0.25
+  clickDropSpeed: 0.5
   solverShader: {fileID: 7200000, guid: f4000e3305ec3b14b8f7b31781bb32dd, type: 3}
   renderShader: {fileID: 4800000, guid: d422c3fc5e6461b4da80424ed4deb459, type: 3}
   renderMat: {fileID: 2100000, guid: 6378f3d1b6e448e41ae0a514bce49add, type: 2}
+  useUniqueRuntimeMaterial: 1
   particleMesh: {fileID: -5495902117074765545, guid: 32591c72e19b392408b392f27e87e875, type: 3}
-  particleRenderSize: 0.05
+  particleRenderSize: 0.5
   sphereMesh: {fileID: 289301614986012343, guid: e4bf80ccc13306e4597dd4ace78528f5, type: 3}
-  primaryColor: {r: 0, g: 0.58809495, b: 1, a: 0}
-  secondaryColor: {r: 0, g: 0.93270516, b: 1, a: 0}
+  primaryColor: {r: 0.9764151, g: 0.9903516, b: 1, a: 0.29803923}
+  secondaryColor: {r: 1, g: 1, b: 1, a: 0}
   moveParticles: 0
 --- !u!4 &1839902408
 Transform:
@@ -2452,7 +2608,7 @@ Transform:
   m_GameObject: {fileID: 1839902406}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -14.25409, y: 8.23, z: -12.24}
+  m_LocalPosition: {x: -13.81, y: 0, z: -47.34}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -3038,3 +3194,4 @@ SceneRoots:
   - {fileID: 1094016702}
   - {fileID: 572939397}
   - {fileID: 1839902408}
+  - {fileID: 407948459}
