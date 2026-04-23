@@ -20,49 +20,11 @@ public class Solver : MonoBehaviour
 
     public Vector3 minBounds = new Vector3(-10, -10, -10);
     public Vector3 maxBounds = new Vector3(10, 10, 10);
-    public float floorY = 0;
-
-    [Header("Floor Detection")]
-    public bool useTransformAsPuddleCenter = true;
-    public bool autoDetectFloor = true;
-    public LayerMask floorMask = ~0;
-    public float floorRayStartHeight = 10f;
-    public float floorRayDistance = 30f;
-    public float floorSurfaceOffset = 0.02f;
-
-    [Header("Puddle Preset")]
-    public bool usePuddlePreset = true;
-    public Vector3 puddleCenter = Vector3.zero;
-    public float puddleRadius = 3f;
-    public float puddleDepth = 0.25f;
-    public float puddleSpawnJitter = 0.08f;
-    public float floorFriction = 0.55f;
-    public float floorDrag = 4f;
-    public float floorDragHeight = 0.6f;
-    public float cohesionStrength = 6f;
-    public float maxParticleSpeed = 5f;
-    public float settleAfterSeconds = 1.5f;
-    public float settleBlendSeconds = 1.2f;
-    public float settledPressureScale = 0.08f;
-    public float settledVelocityDrag = 18f;
-    public float radialOutwardDrag = 18f;
-    public float settledFloorDrag = 8f;
-    public float sleepSpeed = 0.04f;
-    public float floorSleepHeight = 0.45f;
-    public float settledUpwardSpeedLimit = 0.03f;
-    public float spreadLimitRadius = 3.4f;
-    public float spreadLimitStrength = 0f;
-    public float settledSurfaceHeight = 0.22f;
-    public float surfaceFlattenStrength = 10f;
-    public float clickSpawnSize = 1.2f;
-    public float clickSpawnHeight = 0.25f;
-    public float clickDropSpeed = 0.5f;
 
     public ComputeShader solverShader;
 
     public Shader renderShader;
     public Material renderMat;
-    public bool useUniqueRuntimeMaterial = true;
 
     public Mesh particleMesh;
     public float particleRenderSize = 0.5f;
@@ -97,7 +59,6 @@ public class Solver : MonoBehaviour
 
     private double lastFrameTimestamp = 0;
     private double totalFrameTime = 0;
-    private float simulationTime = 0;
 
     // @Temp: Just for fun.
     private int boundsState = 0;
@@ -116,116 +77,10 @@ public class Solver : MonoBehaviour
 
     private CommandBuffer commandBuffer;
     private Mesh screenQuadMesh;
+    private bool resourcesInitialized = false;
 
     Vector4 GetPlaneEq(Vector3 p, Vector3 n) {
         return new Vector4(n.x, n.y, n.z, -Vector3.Dot(p, n));
-    }
-
-    bool TryDetectFloor(Vector3 worldPosition, out float detectedFloorY) {
-        Vector3 rayStart = new Vector3(worldPosition.x, worldPosition.y + floorRayStartHeight, worldPosition.z);
-        if (Physics.Raycast(rayStart, Vector3.down, out RaycastHit hit, floorRayDistance, floorMask, QueryTriggerInteraction.Ignore)) {
-            detectedFloorY = hit.point.y + floorSurfaceOffset;
-            return true;
-        }
-
-        detectedFloorY = floorY;
-        return false;
-    }
-
-    void SetPuddleCenterAndFloor(Vector3 center, bool detectFloor) {
-        Vector3 nextCenter = center;
-
-        if (detectFloor && TryDetectFloor(center, out float detectedFloorY)) {
-            floorY = detectedFloorY;
-            nextCenter.y = detectedFloorY;
-        }
-        else {
-            nextCenter.y = floorY;
-        }
-
-        puddleCenter = nextCenter;
-    }
-
-    public void SpawnPuddle(Vector3 center) {
-        SetPuddleCenterAndFloor(center, autoDetectFloor);
-        simulationTime = 0;
-
-        if (particlesBuffer == null) {
-            return;
-        }
-
-        Particle[] particles = new Particle[numParticles];
-        InitPuddleParticles(particles);
-        particlesBuffer.SetData(particles);
-
-        solverShader.SetFloat("simulationTime", simulationTime);
-        UpdateParams();
-        UpdateSolverShaderParams();
-    }
-
-    void UpdateSolverShaderParams() {
-        float simRadius = Mathf.Max(radius, 0.0001f);
-
-        solverShader.SetFloat("radiusSqr", simRadius * simRadius);
-        solverShader.SetFloat("radius", simRadius);
-        solverShader.SetFloat("gasConst", gasConstant);
-        solverShader.SetFloat("restDensity", restDensity);
-        solverShader.SetFloat("mass", mass);
-        solverShader.SetFloat("viscosity", viscosity);
-        solverShader.SetFloat("gravity", gravity);
-        solverShader.SetFloat("deltaTime", deltaTime);
-        solverShader.SetFloat("floorFriction", floorFriction);
-        solverShader.SetFloat("floorDrag", floorDrag);
-        solverShader.SetFloat("floorDragHeight", floorDragHeight);
-        solverShader.SetFloat("cohesionStrength", cohesionStrength);
-        solverShader.SetFloat("maxParticleSpeed", maxParticleSpeed);
-        solverShader.SetFloat("simulationTime", simulationTime);
-        solverShader.SetFloat("settleAfterSeconds", settleAfterSeconds);
-        solverShader.SetFloat("settleBlendSeconds", settleBlendSeconds);
-        solverShader.SetFloat("settledPressureScale", settledPressureScale);
-        solverShader.SetFloat("settledVelocityDrag", settledVelocityDrag);
-        solverShader.SetFloat("radialOutwardDrag", radialOutwardDrag);
-        solverShader.SetFloat("settledFloorDrag", settledFloorDrag);
-        solverShader.SetFloat("sleepSpeed", sleepSpeed);
-        solverShader.SetFloat("floorSleepHeight", floorSleepHeight);
-        solverShader.SetFloat("settledUpwardSpeedLimit", settledUpwardSpeedLimit);
-        solverShader.SetFloat("spreadLimitRadius", spreadLimitRadius);
-        solverShader.SetFloat("spreadLimitStrength", spreadLimitStrength);
-        solverShader.SetFloat("settledSurfaceHeight", settledSurfaceHeight);
-        solverShader.SetFloat("surfaceFlattenStrength", surfaceFlattenStrength);
-        solverShader.SetVector("puddleCenter", new Vector4(puddleCenter.x, puddleCenter.y, puddleCenter.z, 0));
-        solverShader.SetFloat("moveAreaSize", clickSpawnSize);
-
-        float poly6 = 315f / (64f * Mathf.PI * Mathf.Pow(simRadius, 9f));
-        float spiky = 45f / (Mathf.PI * Mathf.Pow(simRadius, 6f));
-        float visco = 45f / (Mathf.PI * Mathf.Pow(simRadius, 6f));
-
-        solverShader.SetFloat("poly6Coeff", poly6);
-        solverShader.SetFloat("spikyCoeff", spiky);
-        solverShader.SetFloat("viscoCoeff", visco * viscosity);
-    }
-
-    void BindComputeBuffers() {
-        if (hashesBuffer == null || particlesBuffer == null || sortedBuffer == null) {
-            return;
-        }
-
-        for (int i = 0; i < 13; i++) {
-            solverShader.SetBuffer(i, "hashes", hashesBuffer);
-            solverShader.SetBuffer(i, "globalHashCounter", globalHashCounterBuffer);
-            solverShader.SetBuffer(i, "localIndices", localIndicesBuffer);
-            solverShader.SetBuffer(i, "inverseIndices", inverseIndicesBuffer);
-            solverShader.SetBuffer(i, "particles", particlesBuffer);
-            solverShader.SetBuffer(i, "sorted", sortedBuffer);
-            solverShader.SetBuffer(i, "forces", forcesBuffer);
-            solverShader.SetBuffer(i, "groupArr", groupArrBuffer);
-            solverShader.SetBuffer(i, "hashDebug", hashDebugBuffer);
-            solverShader.SetBuffer(i, "mean", meanBuffer);
-            solverShader.SetBuffer(i, "cov", covBuffer);
-            solverShader.SetBuffer(i, "principle", principleBuffer);
-            solverShader.SetBuffer(i, "hashRange", hashRangeBuffer);
-            solverShader.SetBuffer(i, "hashValueDebug", hashValueDebugBuffer);
-        }
     }
 
     void UpdateParams() {
@@ -249,97 +104,72 @@ public class Solver : MonoBehaviour
             waveTime += deltaTime;
         }
 
-        boxPlanes[0] = GetPlaneEq(new Vector3(0, floorY, 0), Vector3.up);
+        boxPlanes[0] = GetPlaneEq(new Vector3(0, 0, 0), Vector3.up);
         boxPlanes[1] = GetPlaneEq(new Vector3(0, 100, 0), Vector3.down);
         boxPlanes[2] = GetPlaneEq(new Vector3(-50, 0, 0), Vector3.right);
         boxPlanes[3] = GetPlaneEq(new Vector3(50, 0, 0), Vector3.left);
         boxPlanes[4] = GetPlaneEq(new Vector3(0, 0, -50), Vector3.forward);
         boxPlanes[5] = GetPlaneEq(new Vector3(0, 0, 50), Vector3.back);
 
-        wavePlanes[0] = GetPlaneEq(new Vector3(0, floorY, 0), Vector3.up);
+        wavePlanes[0] = GetPlaneEq(new Vector3(0, 0, 0), Vector3.up);
         wavePlanes[1] = GetPlaneEq(new Vector3(0, 100, 0), Vector3.down);
         wavePlanes[2] = GetPlaneEq(new Vector3(-50 + Mathf.Pow(Mathf.Sin(waveTime*0.2f),8) * 25f, 0, 0), Vector3.right);
         wavePlanes[3] = GetPlaneEq(new Vector3(50, 0, 0), Vector3.left);
         wavePlanes[4] = GetPlaneEq(new Vector3(0, 0, -50), Vector3.forward);
         wavePlanes[5] = GetPlaneEq(new Vector3(0, 0, 50), Vector3.back);
 
-        groundPlanes[0] = GetPlaneEq(new Vector3(0, floorY, 0), Vector3.up);
+        groundPlanes[0] = GetPlaneEq(new Vector3(0, 0, 0), Vector3.up);
         groundPlanes[1] = GetPlaneEq(new Vector3(0, 100, 0), Vector3.down);
 
         solverShader.SetVectorArray("planes", currPlanes);
     }
 
-    void InitPuddleParticles(Particle[] particles) {
-        int layers = Mathf.Max(1, Mathf.CeilToInt(puddleDepth / Mathf.Max(radius * 0.45f, 0.001f)));
-        int samplesPerLayer = Mathf.CeilToInt((float)numParticles / layers);
-        float goldenAngle = Mathf.PI * (3f - Mathf.Sqrt(5f));
-        float jitter = Mathf.Max(0, puddleSpawnJitter) * Mathf.Max(radius, 0.001f);
+    void Start() {
+        Particle[] particles = new Particle[numParticles];
 
-        for (int i = 0; i < numParticles; i++) {
-            int layer = i % layers;
-            int sample = i / layers;
-            float t = (sample + 0.5f) / samplesPerLayer;
-            float r = Mathf.Sqrt(t) * Mathf.Max(0.1f, puddleRadius);
-            float theta = sample * goldenAngle;
-
-            Vector3 pos = puddleCenter + new Vector3(
-                Mathf.Cos(theta) * r + Random.Range(-jitter, jitter),
-                floorY + 0.03f + ((layer + 0.5f) / layers) * puddleDepth,
-                Mathf.Sin(theta) * r + Random.Range(-jitter, jitter)
-            );
-
-            particles[i].pos = pos;
-            particles[i].vel = Vector4.zero;
-        }
-    }
-
-    void InitDamBreakParticles(Particle[] particles) {
         // Two dam break situation.
         Vector3 origin1 = new Vector3(
             Mathf.Lerp(minBounds.x, maxBounds.x, 0.25f),
-            floorY + initSize * 0.5f,
+            minBounds.y + initSize * 0.5f,
             Mathf.Lerp(minBounds.z, maxBounds.z, 0.25f)
         );
         Vector3 origin2 = new Vector3(
             Mathf.Lerp(minBounds.x, maxBounds.x, 0.75f),
-            floorY + initSize * 0.5f,
+            minBounds.y + initSize * 0.5f,
             Mathf.Lerp(minBounds.z, maxBounds.z, 0.75f)
         );
 
         for (int i = 0; i < numParticles; i++) {
             Vector3 pos = new Vector3(
                 Random.Range(0f, 1f) * initSize - initSize * 0.5f,
-                Random.Range(0f, 1f) * initSize,
+                Random.Range(0f, 1f) * initSize - initSize * 0.5f,
                 Random.Range(0f, 1f) * initSize - initSize * 0.5f
             );
 
             pos += (i % 2 == 0) ? origin1 : origin2;
 
             particles[i].pos = pos;
-            particles[i].vel = Vector4.zero;
-        }
-    }
-
-    void Start() {
-        if (usePuddlePreset) {
-            boundsState = 2;
-        }
-
-        Vector3 initialCenter = useTransformAsPuddleCenter ? transform.position : puddleCenter;
-        SetPuddleCenterAndFloor(initialCenter, autoDetectFloor);
-
-        Particle[] particles = new Particle[numParticles];
-
-        if (usePuddlePreset) {
-            InitPuddleParticles(particles);
-        }
-        else {
-            InitDamBreakParticles(particles);
         }
 
         solverShader.SetInt("numHash", numHashes);
         solverShader.SetInt("numParticles", numParticles);
-        UpdateSolverShaderParams();
+
+        solverShader.SetFloat("radiusSqr", radius * radius);
+        solverShader.SetFloat("radius", radius);
+        solverShader.SetFloat("gasConst", gasConstant);
+        solverShader.SetFloat("restDensity", restDensity);
+        solverShader.SetFloat("mass", mass);
+        solverShader.SetFloat("viscosity", viscosity);
+        solverShader.SetFloat("gravity", gravity);
+        solverShader.SetFloat("deltaTime", deltaTime);
+
+        float poly6 = 315f / (64f * Mathf.PI * Mathf.Pow(radius, 9f));
+        float spiky = 45f / (Mathf.PI * Mathf.Pow(radius, 6f));
+        float visco = 45f / (Mathf.PI * Mathf.Pow(radius, 6f));
+
+        solverShader.SetFloat("poly6Coeff", poly6);
+        solverShader.SetFloat("spikyCoeff", spiky);
+        solverShader.SetFloat("viscoCoeff", visco * viscosity);
 
         UpdateParams();
 
@@ -369,11 +199,21 @@ public class Solver : MonoBehaviour
         principleBuffer = new ComputeBuffer(numParticles * 4, 4 * 3);
         hashRangeBuffer = new ComputeBuffer(numHashes, 4 * 2);
 
-        BindComputeBuffers();
-
-        if (useUniqueRuntimeMaterial && renderMat != null) {
-            renderMat = new Material(renderMat);
-            renderMat.name = $"{renderMat.name} ({name})";
+        for (int i = 0; i < 13; i++) {
+            solverShader.SetBuffer(i, "hashes", hashesBuffer);
+            solverShader.SetBuffer(i, "globalHashCounter", globalHashCounterBuffer);
+            solverShader.SetBuffer(i, "localIndices", localIndicesBuffer);
+            solverShader.SetBuffer(i, "inverseIndices", inverseIndicesBuffer);
+            solverShader.SetBuffer(i, "particles", particlesBuffer);
+            solverShader.SetBuffer(i, "sorted", sortedBuffer);
+            solverShader.SetBuffer(i, "forces", forcesBuffer);
+            solverShader.SetBuffer(i, "groupArr", groupArrBuffer);
+            solverShader.SetBuffer(i, "hashDebug", hashDebugBuffer);
+            solverShader.SetBuffer(i, "mean", meanBuffer);
+            solverShader.SetBuffer(i, "cov", covBuffer);
+            solverShader.SetBuffer(i, "principle", principleBuffer);
+            solverShader.SetBuffer(i, "hashRange", hashRangeBuffer);
+            solverShader.SetBuffer(i, "hashValueDebug", hashValueDebugBuffer);
         }
 
         renderMat.SetBuffer("particles", particlesBuffer);
@@ -422,37 +262,29 @@ public class Solver : MonoBehaviour
 
         UpdateCommandBuffer();
         Camera.main.AddCommandBuffer(CameraEvent.AfterForwardAlpha, commandBuffer);
+        resourcesInitialized = true;
 
     }
 
     void Update() {
-            // Update solver.
+        // Update solver.
         {
             UpdateParams();
-            if (!paused) {
-                simulationTime += Time.deltaTime;
-            }
-            UpdateSolverShaderParams();
-            BindComputeBuffers();
 
             if (Input.GetMouseButton(0)) {
                 Ray mouseRay = Camera.main.ScreenPointToRay(Input.mousePosition);
                 RaycastHit hit;
-                if (Physics.Raycast(mouseRay, out hit, Mathf.Infinity, floorMask, QueryTriggerInteraction.Ignore)) {
-                    SetPuddleCenterAndFloor(hit.point, autoDetectFloor);
-
+                if (Physics.Raycast(mouseRay, out hit)) {
                     Vector3 pos = new Vector3(
                         Mathf.Clamp(hit.point.x, minBounds.x, maxBounds.x),
-                        floorY + clickSpawnHeight,
+                        maxBounds.y - 1f,
                         Mathf.Clamp(hit.point.z, minBounds.z, maxBounds.z)
                     );
 
                     solverShader.SetInt("moveBeginIndex", moveParticleBeginIndex);
                     solverShader.SetInt("moveSize", moveParticles);
                     solverShader.SetVector("movePos", pos);
-                    solverShader.SetVector("moveVel", Vector3.down * clickDropSpeed);
-                    simulationTime = 0;
-                    solverShader.SetFloat("simulationTime", simulationTime);
+                    solverShader.SetVector("moveVel", Vector3.down * 70);
 
                     solverShader.Dispatch(solverShader.FindKernel("MoveParticles"), 1, 1, 1);
 
@@ -460,7 +292,7 @@ public class Solver : MonoBehaviour
                 }
             }
 
-            if (Input.GetKeyDown(KeyCode.P)) {
+            if (Input.GetKeyDown(KeyCode.Space)) {
                 paused = !paused;
             }
 
@@ -640,20 +472,36 @@ public class Solver : MonoBehaviour
     }
 
     void OnDisable() {
-        hashesBuffer.Dispose();
-        globalHashCounterBuffer.Dispose();
-        localIndicesBuffer.Dispose();
-        inverseIndicesBuffer.Dispose();
-        particlesBuffer.Dispose();
-        sortedBuffer.Dispose();
-        forcesBuffer.Dispose();
-        groupArrBuffer.Dispose();
-        hashDebugBuffer.Dispose();
-        meanBuffer.Dispose();
-        covBuffer.Dispose();
-        principleBuffer.Dispose();
-        hashRangeBuffer.Dispose();
+        // Keep the GPU data alive when the component is temporarily disabled so
+        // the liquid does not disappear if simulation is stopped via disable.
+    }
 
-        quadInstancedArgsBuffer.Dispose();
+    void OnDestroy() {
+        if (!resourcesInitialized) {
+            return;
+        }
+
+        if (Camera.main != null && commandBuffer != null) {
+            Camera.main.RemoveCommandBuffer(CameraEvent.AfterForwardAlpha, commandBuffer);
+        }
+
+        hashesBuffer?.Dispose();
+        globalHashCounterBuffer?.Dispose();
+        localIndicesBuffer?.Dispose();
+        inverseIndicesBuffer?.Dispose();
+        particlesBuffer?.Dispose();
+        sortedBuffer?.Dispose();
+        forcesBuffer?.Dispose();
+        groupArrBuffer?.Dispose();
+        hashDebugBuffer?.Dispose();
+        hashValueDebugBuffer?.Dispose();
+        meanBuffer?.Dispose();
+        covBuffer?.Dispose();
+        principleBuffer?.Dispose();
+        hashRangeBuffer?.Dispose();
+
+        quadInstancedArgsBuffer?.Dispose();
+        sphereInstancedArgsBuffer?.Dispose();
+        commandBuffer?.Dispose();
     }
 }

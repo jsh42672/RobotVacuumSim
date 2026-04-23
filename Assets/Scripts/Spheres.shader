@@ -7,12 +7,6 @@ Shader "Spheres"
         _FoamColor ("Foam Color", Color) = (1,1,1,1)
         [HDR] _SpecularColor ("Specular Color", Color) = (1,1,1,1)
         _PhongExponent ("Phong Exponent", Float) = 128
-        _Opacity ("Opacity", Range(0, 1)) = 0.35
-        _SpecularStrength ("Specular Strength", Range(0, 2)) = 0.65
-        _ReflectionStrength ("Reflection Strength", Range(0, 1)) = 0.25
-        _FresnelStrength ("Fresnel Strength", Range(0, 1)) = 0.35
-        _EdgeFade ("Edge Fade", Range(0, 1)) = 0.65
-        _EdgeSoftness ("Edge Softness", Range(0.1, 4)) = 1.5
         _EnvMap ("Environment Map", Cube) = "white" {}
     }
     SubShader
@@ -297,9 +291,6 @@ Shader "Spheres"
 
         Pass
         {
-            ZWrite Off
-            Blend SrcAlpha OneMinusSrcAlpha
-
             CGPROGRAM
             #pragma target 4.5
             #pragma vertex vert
@@ -316,12 +307,6 @@ Shader "Spheres"
             float4 _PrimaryColor, _SecondaryColor, _FoamColor;
             float4 _SpecularColor;
             float _PhongExponent;
-            float _Opacity;
-            float _SpecularStrength;
-            float _ReflectionStrength;
-            float _FresnelStrength;
-            float _EdgeFade;
-            float _EdgeSoftness;
 
             struct appdata
             {
@@ -353,8 +338,6 @@ Shader "Spheres"
 
                 if (d == 0) discard;
 
-                float coverage = saturate(normal.w * _EdgeSoftness);
-
                 if (normal.w > 0) {
                     normal.xyz = normalize(normal.xyz);
                     densitySpeed /= normal.w;
@@ -362,11 +345,10 @@ Shader "Spheres"
 
                 depth = d;
 
-                float4 waterColor = lerp(_PrimaryColor, _SecondaryColor, densitySpeed.x);
-                waterColor = lerp(waterColor, _FoamColor, densitySpeed.y);
-                float3 diffuse = waterColor.rgb;
+                float3 diffuse = lerp(_PrimaryColor, _SecondaryColor, densitySpeed.x);
+                diffuse = lerp(diffuse, _FoamColor, densitySpeed.y);
 
-                float light = max(dot(normal.xyz, _WorldSpaceLightPos0.xyz), 0);
+                float light = max(dot(normal, _WorldSpaceLightPos0.xyz), 0);
                 light = lerp(0.1, 1, light);
 
                 float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - worldPos);
@@ -374,21 +356,19 @@ Shader "Spheres"
                 float3 mid = normalize(viewDir + lightDir);
 
                 // Specular highlight
-                diffuse += pow(max(dot(normal.xyz, mid), 0), _PhongExponent) * _SpecularColor.rgb * _SpecularStrength;
+                diffuse += pow(max(dot(normal, mid), 0), _PhongExponent) * _SpecularColor;
 
-                float4 reflectedColor = texCUBE(_EnvMap, reflect(-viewDir, normal.xyz));
+                float4 reflectedColor = texCUBE(_EnvMap, reflect(-viewDir, normal));
 
                 // Schlick's approximation
                 float iorAir = 1.0;
                 float iorWater = 1.333;
                 float r0 = pow((iorAir - iorWater) / (iorAir + iorWater), 2);
-                float rTheta = (r0 + (1 - r0) * pow(1 - max(dot(viewDir, normal.xyz), 0), 5)) * _FresnelStrength;
+                float rTheta = r0 + (1 - r0) * pow(1 - max(dot(viewDir, normal), 0), 5);
 
-                diffuse = lerp(diffuse, reflectedColor.rgb, saturate(rTheta * _ReflectionStrength));
+                diffuse = lerp(diffuse, reflectedColor, rTheta);
 
-                float alpha = saturate(waterColor.a * _Opacity);
-                alpha *= lerp(1, coverage, _EdgeFade);
-                return float4(diffuse, alpha);
+                return float4(diffuse, 1);
             }
 
             ENDCG

@@ -43,26 +43,6 @@ float mass;
 float viscosity;
 float gravity;
 float deltaTime;
-float floorFriction;
-float floorDrag;
-float floorDragHeight;
-float cohesionStrength;
-float maxParticleSpeed;
-float simulationTime;
-float settleAfterSeconds;
-float settleBlendSeconds;
-float settledPressureScale;
-float settledVelocityDrag;
-float radialOutwardDrag;
-float settledFloorDrag;
-float sleepSpeed;
-float floorSleepHeight;
-float settledUpwardSpeedLimit;
-float spreadLimitRadius;
-float spreadLimitStrength;
-float settledSurfaceHeight;
-float surfaceFlattenStrength;
-float3 puddleCenter;
 
 float4 planes[7];
 
@@ -72,7 +52,6 @@ float viscoCoeff;
 
 uint moveBeginIndex;
 uint moveSize;
-float moveAreaSize;
 float3 movePos;
 float3 moveVel;
 
@@ -202,6 +181,8 @@ void MoveParticles (uint3 id : SV_DispatchThreadID)
 {
     uint totalParticlesToMove = moveSize * moveSize;
 
+    const float moveAreaSize = 5.0;
+
     for (uint x = 0; x < moveSize; x++) {
         for (uint y = 0; y < moveSize; y++) {
             uint idx = (moveBeginIndex + x * moveSize + y) % numParticles;
@@ -327,8 +308,6 @@ void CalcForces (uint3 id : SV_DispatchThreadID)
         Particle pi = sorted[id.x];
 
         float3 force = 0;
-        float settleAmount = saturate((simulationTime - settleAfterSeconds) / max(settleBlendSeconds, 0.0001));
-        float pressureScale = lerp(1, settledPressureScale, settleAmount);
 
         float4 m = mean[id.x];
         float3 cov1 = 0, cov2 = 0;
@@ -340,12 +319,9 @@ void CalcForces (uint3 id : SV_DispatchThreadID)
 
                 if (d > 0) {
                     // Pressure
-                    force += pressureScale * (pi.vel.w + pj.vel.w) / (2*pj.pos.w * l) * spiky(l) * diff;
+                    force += (pi.vel.w + pj.vel.w) / (2*pj.pos.w * l) * spiky(l) * diff;
                     // Viscosity
                     force += visco(l) / pj.pos.w * (pj.vel - pi.vel);
-                    // Cohesion keeps shallow puddles connected after pressure spreads them out.
-                    float3 horizontalDiff = float3(diff.x, 0, diff.z);
-                    force -= cohesionStrength * pow((radius - l) / radius, 2) * horizontalDiff / l;
                 }
 
                 float w = isotropic(d);
@@ -449,6 +425,8 @@ void CalcPCA(uint3 id : SV_DispatchThreadID)
 
 void checkPlane(float4 plane, inout float3 pos, inout float3 vel) {
     const float eps = 0.001;
+    const float damping = 0.5;
+
 
     float3 planePoint;
     if (plane.x != 0)       planePoint = float3(-plane.w / plane.x, 0, 0);
@@ -467,21 +445,6 @@ void checkPlane(float4 plane, inout float3 pos, inout float3 vel) {
         if (dot(vel, planeNormal) < 0) {
             vel -= dot(vel, planeNormal) * planeNormal;
         }
-
-        if (planeNormal.y > 0.5) {
-            float normalVel = dot(vel, planeNormal);
-            float3 normalComponent = normalVel * planeNormal;
-            float3 tangentComponent = vel - normalComponent;
-            vel = normalComponent + tangentComponent * floorFriction;
-        }
-    }
-
-    if (planeNormal.y > 0.5 && floorDrag > 0 && d < floorDragHeight) {
-        float normalVel = dot(vel, planeNormal);
-        float3 normalComponent = normalVel * planeNormal;
-        float3 tangentComponent = vel - normalComponent;
-        float heightFactor = 1 - saturate(max(d, 0) / max(floorDragHeight, 0.0001));
-        vel = normalComponent + tangentComponent * max(0, 1 - floorDrag * heightFactor * deltaTime);
     }
 }
 
@@ -499,59 +462,6 @@ void Step (uint3 id : SV_DispatchThreadID)
         }
 
         pi.vel.xyz += currAcc * deltaTime;
-
-        if (maxParticleSpeed > 0) {
-            float maxSpeedSqr = maxParticleSpeed * maxParticleSpeed;
-            float speedSqr = dot(pi.vel.xyz, pi.vel.xyz);
-            if (speedSqr > maxSpeedSqr) {
-                pi.vel.xyz *= maxParticleSpeed * rsqrt(speedSqr);
-            }
-        }
-
-        if (simulationTime >= settleAfterSeconds) {
-            float settleAmount = saturate((simulationTime - settleAfterSeconds) / max(settleBlendSeconds, 0.0001));
-            pi.vel.xyz *= max(0, 1 - settledVelocityDrag * settleAmount * deltaTime);
-
-            if (radialOutwardDrag > 0 && spreadLimitRadius > 0) {
-                float3 fromCenter = pi.pos.xyz - puddleCenter;
-                fromCenter.y = 0;
-                float centerDist = length(fromCenter);
-                if (centerDist > 0.0001) {
-                    float3 radialDir = fromCenter / centerDist;
-                    float radialSpeed = dot(pi.vel.xyz, radialDir);
-                    float radialFactor = saturate(centerDist / spreadLimitRadius);
-                    pi.vel.xyz -= radialDir * max(radialSpeed, 0) * radialFactor * radialOutwardDrag * settleAmount * deltaTime;
-                }
-            }
-
-            if (planes[0].y > 0.5) {
-                float upwardSpeed = dot(pi.vel.xyz, planes[0].xyz);
-                float upwardLimit = max(0, settledUpwardSpeedLimit);
-                if (upwardSpeed > upwardLimit) {
-                    pi.vel.xyz -= (upwardSpeed - upwardLimit) * planes[0].xyz;
-                }
-
-                if (surfaceFlattenStrength > 0) {
-                    float targetY = -planes[0].w + settledSurfaceHeight;
-                    float heightError = pi.pos.y - targetY;
-                    pi.vel.y -= heightError * surfaceFlattenStrength * settleAmount * deltaTime;
-                    pi.pos.y = lerp(pi.pos.y, targetY, saturate(surfaceFlattenStrength * 0.2 * settleAmount * deltaTime));
-                }
-            }
-
-            float floorDistance = dot(planes[0].xyz, pi.pos.xyz) + planes[0].w;
-            if (planes[0].y > 0.5 && floorDistance < floorSleepHeight) {
-                float normalVel = dot(pi.vel.xyz, planes[0].xyz);
-                float3 normalComponent = normalVel * planes[0].xyz;
-                float3 tangentComponent = pi.vel.xyz - normalComponent;
-                tangentComponent *= max(0, 1 - settledFloorDrag * settleAmount * deltaTime);
-                pi.vel.xyz = normalComponent + tangentComponent;
-            }
-
-            if (settleAmount >= 1 && sleepSpeed > 0 && dot(pi.vel.xyz, pi.vel.xyz) < sleepSpeed * sleepSpeed) {
-                pi.vel.xyz = float3(0, 0, 0);
-            }
-        }
 
         pi.pos.xyz += pi.vel.xyz * deltaTime;
 
