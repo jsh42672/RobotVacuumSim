@@ -34,6 +34,8 @@ public class SolverEditor : Editor
     SerializedProperty puddleRadius;
     SerializedProperty puddleDepth;
     SerializedProperty puddleSpawnJitter;
+    SerializedProperty puddleEdgeIrregularity;
+    SerializedProperty puddleEllipticity;
     SerializedProperty floorFriction;
     SerializedProperty floorDrag;
     SerializedProperty floorDragHeight;
@@ -55,6 +57,12 @@ public class SolverEditor : Editor
     SerializedProperty clickSpawnSize;
     SerializedProperty clickSpawnHeight;
     SerializedProperty clickDropSpeed;
+    SerializedProperty autoFreezeSimulation;
+    SerializedProperty freezeAfterSeconds;
+    SerializedProperty useFrozenProxyRenderer;
+    SerializedProperty frozenProxyRadiusScale;
+    SerializedProperty frozenProxyHeightOffset;
+    SerializedProperty frozenProxyOpacity;
 
     SerializedProperty solverShader;
     SerializedProperty renderShader;
@@ -94,6 +102,8 @@ public class SolverEditor : Editor
         puddleRadius = serializedObject.FindProperty("puddleRadius");
         puddleDepth = serializedObject.FindProperty("puddleDepth");
         puddleSpawnJitter = serializedObject.FindProperty("puddleSpawnJitter");
+        puddleEdgeIrregularity = serializedObject.FindProperty("puddleEdgeIrregularity");
+        puddleEllipticity = serializedObject.FindProperty("puddleEllipticity");
         floorFriction = serializedObject.FindProperty("floorFriction");
         floorDrag = serializedObject.FindProperty("floorDrag");
         floorDragHeight = serializedObject.FindProperty("floorDragHeight");
@@ -115,6 +125,12 @@ public class SolverEditor : Editor
         clickSpawnSize = serializedObject.FindProperty("clickSpawnSize");
         clickSpawnHeight = serializedObject.FindProperty("clickSpawnHeight");
         clickDropSpeed = serializedObject.FindProperty("clickDropSpeed");
+        autoFreezeSimulation = serializedObject.FindProperty("autoFreezeSimulation");
+        freezeAfterSeconds = serializedObject.FindProperty("freezeAfterSeconds");
+        useFrozenProxyRenderer = serializedObject.FindProperty("useFrozenProxyRenderer");
+        frozenProxyRadiusScale = serializedObject.FindProperty("frozenProxyRadiusScale");
+        frozenProxyHeightOffset = serializedObject.FindProperty("frozenProxyHeightOffset");
+        frozenProxyOpacity = serializedObject.FindProperty("frozenProxyOpacity");
 
         solverShader = serializedObject.FindProperty("solverShader");
         renderShader = serializedObject.FindProperty("renderShader");
@@ -149,26 +165,46 @@ public class SolverEditor : Editor
         EditorGUILayout.LabelField("Quick Liquid Controls", EditorStyles.boldLabel);
 
         EditorGUI.BeginChangeCheck();
-        float liquidSize = EditorGUILayout.Slider(new GUIContent("Liquid Size", "Controls puddle radius and related spawn/spread size."), puddleRadius.floatValue, 0.3f, 12f);
+        float liquidSize = EditorGUILayout.Slider(new GUIContent("Liquid Size", "Controls puddle radius and related spawn/spread size."), puddleRadius.floatValue, 0.08f, 4f);
         if (EditorGUI.EndChangeCheck()) {
             puddleRadius.floatValue = liquidSize;
-            spreadLimitRadius.floatValue = liquidSize * 1.15f;
-            clickSpawnSize.floatValue = Mathf.Clamp(liquidSize * 0.4f, 0.3f, 6f);
-            Vector3 bounds = new Vector3(liquidSize * 1.5f, Mathf.Max(1f, liquidSize), liquidSize * 1.5f);
+            float size01 = Mathf.InverseLerp(0.08f, 4f, liquidSize);
+            spreadLimitRadius.floatValue = liquidSize * 1.08f;
+            clickSpawnSize.floatValue = Mathf.Clamp(liquidSize * 0.42f, 0.08f, 1.8f);
+            puddleSpawnJitter.floatValue = Mathf.Lerp(0.004f, 0.04f, size01);
+
+            float suggestedVisualSize = Mathf.Lerp(0.01f, 0.045f, size01);
+            if (particleRenderSize.floatValue > suggestedVisualSize) {
+                particleRenderSize.floatValue = suggestedVisualSize;
+            }
+
+            Vector3 bounds = new Vector3(
+                Mathf.Max(0.3f, liquidSize * 1.35f),
+                Mathf.Max(0.25f, liquidSize * 0.8f),
+                Mathf.Max(0.3f, liquidSize * 1.35f)
+            );
             minBounds.vector3Value = -bounds;
             maxBounds.vector3Value = bounds;
         }
 
         EditorGUI.BeginChangeCheck();
-        float thickness = EditorGUILayout.Slider(new GUIContent("Thickness", "Visual/settled height of the puddle."), puddleDepth.floatValue, 0.03f, 1.5f);
+        float thickness = EditorGUILayout.Slider(new GUIContent("Thickness", "Visual/settled height of the puddle."), puddleDepth.floatValue, 0.01f, 0.2f);
         if (EditorGUI.EndChangeCheck()) {
+            float thickness01 = Mathf.InverseLerp(0.01f, 0.2f, thickness);
             puddleDepth.floatValue = thickness;
-            settledSurfaceHeight.floatValue = Mathf.Max(0.02f, thickness * 0.85f);
-            floorSleepHeight.floatValue = Mathf.Max(0.08f, thickness * 1.8f);
+            settledSurfaceHeight.floatValue = Mathf.Max(0.008f, thickness * 0.32f);
+            floorSleepHeight.floatValue = Mathf.Max(0.025f, thickness * 0.82f);
+            settledUpwardSpeedLimit.floatValue = Mathf.Lerp(0.004f, 0.02f, thickness01);
+            surfaceFlattenStrength.floatValue = Mathf.Lerp(24f, 10f, thickness01);
+
+            float suggestedVisualSize = Mathf.Lerp(0.008f, 0.06f, thickness01);
+            if (particleRenderSize.floatValue > suggestedVisualSize) {
+                particleRenderSize.floatValue = suggestedVisualSize;
+            }
         }
 
         EditorGUI.BeginChangeCheck();
-        float particleVisualSize = EditorGUILayout.Slider(new GUIContent("Particle Visual Size", "Bigger values look smoother but thicker."), particleRenderSize.floatValue, 0.05f, 1.5f);
+        float particleVisualSize = EditorGUILayout.Slider(new GUIContent("Particle Visual Size", "Small spills usually live in the lower half of this range."), particleRenderSize.floatValue, 0.004f, 0.08f);
         if (EditorGUI.EndChangeCheck()) {
             particleRenderSize.floatValue = particleVisualSize;
         }
@@ -190,6 +226,25 @@ public class SolverEditor : Editor
             radialOutwardDrag.floatValue = Mathf.Lerp(0f, 35f, spreadControl);
             settledFloorDrag.floatValue = Mathf.Lerp(0f, 16f, spreadControl);
             settledPressureScale.floatValue = Mathf.Lerp(0.18f, 0f, spreadControl);
+        }
+
+        EditorGUI.BeginChangeCheck();
+        float outlineIrregularity = EditorGUILayout.Slider(new GUIContent("Outline Irregularity", "Perlin/jagged edge shaping. Higher values add rougher and more dramatic spill boundaries."), puddleEdgeIrregularity.floatValue, 0f, 1f);
+        if (EditorGUI.EndChangeCheck()) {
+            puddleEdgeIrregularity.floatValue = outlineIrregularity;
+            puddleEllipticity.floatValue = Mathf.Lerp(0.03f, 0.34f, outlineIrregularity);
+            puddleSpawnJitter.floatValue = Mathf.Lerp(0.006f, 0.028f, outlineIrregularity);
+        }
+
+        EditorGUI.BeginChangeCheck();
+        float flatSurface = EditorGUILayout.Slider(new GUIContent("Flat Surface", "Higher values keep the puddle height more even and suppress the center mound."), Mathf.InverseLerp(6f, 28f, surfaceFlattenStrength.floatValue), 0f, 1f);
+        if (EditorGUI.EndChangeCheck()) {
+            surfaceFlattenStrength.floatValue = Mathf.Lerp(6f, 28f, flatSurface);
+            settledSurfaceHeight.floatValue = Mathf.Lerp(0.09f, 0.025f, flatSurface);
+            floorSleepHeight.floatValue = Mathf.Lerp(0.22f, 0.09f, flatSurface);
+            settledUpwardSpeedLimit.floatValue = Mathf.Lerp(0.03f, 0.006f, flatSurface);
+            settledPressureScale.floatValue = Mathf.Lerp(0.11f, 0.025f, flatSurface);
+            settledVelocityDrag.floatValue = Mathf.Max(settledVelocityDrag.floatValue, Mathf.Lerp(14f, 24f, flatSurface));
         }
 
         EditorGUILayout.PropertyField(settleAfterSeconds, new GUIContent("Settle After"));
@@ -245,6 +300,8 @@ public class SolverEditor : Editor
         EditorGUILayout.PropertyField(minBounds);
         EditorGUILayout.PropertyField(maxBounds);
         EditorGUILayout.PropertyField(puddleSpawnJitter);
+        EditorGUILayout.PropertyField(puddleEdgeIrregularity);
+        EditorGUILayout.PropertyField(puddleEllipticity);
         EditorGUILayout.PropertyField(floorFriction);
         EditorGUILayout.PropertyField(floorDrag);
         EditorGUILayout.PropertyField(floorDragHeight);
@@ -265,6 +322,12 @@ public class SolverEditor : Editor
         EditorGUILayout.PropertyField(clickSpawnSize);
         EditorGUILayout.PropertyField(clickSpawnHeight);
         EditorGUILayout.PropertyField(clickDropSpeed);
+        EditorGUILayout.PropertyField(autoFreezeSimulation);
+        EditorGUILayout.PropertyField(freezeAfterSeconds);
+        EditorGUILayout.PropertyField(useFrozenProxyRenderer);
+        EditorGUILayout.PropertyField(frozenProxyRadiusScale);
+        EditorGUILayout.PropertyField(frozenProxyHeightOffset);
+        EditorGUILayout.PropertyField(frozenProxyOpacity);
         EditorGUILayout.PropertyField(moveParticles);
 
         showFloorDetection = EditorGUILayout.Foldout(showFloorDetection, "Floor Detection Details", true);
