@@ -1,0 +1,51 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e1f8c63a4d1a4e19a2b7e6c5f3d92401, type: 3}
+  m_Name: Milk
+  m_EditorClassIdentifier: Assembly-CSharp::LiquidPreset
+  displayName: Milk
+  renderMaterial: {fileID: 2100000, guid: 67d43564cb2147d40a6b1f27910e4233, type: 2}
+  primaryColor: {r: 1, g: 1, b: 1, a: 0.8627451}
+  secondaryColor: {r: 1, g: 1, b: 1, a: 0.8627451}
+  particleCount: 100000
+  puddleRadius: 0.16
+  puddleDepth: 0.04
+  particleRenderSize: 0.012
+  puddleSpawnJitter: 0.004
+  puddleEdgeIrregularity: 0.18
+  puddleEllipticity: 0.12
+  sizeMultiplierRange: {x: 0.85, y: 1.05}
+  floorFriction: 0.6
+  viscosity: 0.55
+  floorDrag: 12
+  floorDragHeight: 0.82
+  cohesionStrength: 14
+  maxParticleSpeed: 4
+  settleAfterSeconds: 1.1
+  settleBlendSeconds: 0.45
+  settledPressureScale: 0.03
+  settledVelocityDrag: 34
+  radialOutwardDrag: 20
+  settledFloorDrag: 40
+  sleepSpeed: 0.1
+  floorSleepHeight: 0.11
+  settledUpwardSpeedLimit: 0.009
+  settledSurfaceHeight: 0.045
+  surfaceFlattenStrength: 23
+  spreadLimitRadiusMultiplier: 1.02
+  spreadLimitStrength: 24
+  useFrozenProxyRenderer: 1
+  frozenProxyRadiusScale: 1.02
+  frozenProxyHeightOffset: 0.013
+  frozenProxyOpacity: 0.36
+  autoFreezeSimulation: 1
+  freezeAfterSeconds: 1.8

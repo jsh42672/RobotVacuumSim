@@ -54,9 +54,6 @@ public class SolverEditor : Editor
     SerializedProperty spreadLimitStrength;
     SerializedProperty settledSurfaceHeight;
     SerializedProperty surfaceFlattenStrength;
-    SerializedProperty clickSpawnSize;
-    SerializedProperty clickSpawnHeight;
-    SerializedProperty clickDropSpeed;
     SerializedProperty autoFreezeSimulation;
     SerializedProperty freezeAfterSeconds;
     SerializedProperty useFrozenProxyRenderer;
@@ -73,7 +70,6 @@ public class SolverEditor : Editor
     SerializedProperty sphereMesh;
     SerializedProperty primaryColor;
     SerializedProperty secondaryColor;
-    SerializedProperty moveParticles;
 
     void OnEnable()
     {
@@ -122,9 +118,6 @@ public class SolverEditor : Editor
         spreadLimitStrength = serializedObject.FindProperty("spreadLimitStrength");
         settledSurfaceHeight = serializedObject.FindProperty("settledSurfaceHeight");
         surfaceFlattenStrength = serializedObject.FindProperty("surfaceFlattenStrength");
-        clickSpawnSize = serializedObject.FindProperty("clickSpawnSize");
-        clickSpawnHeight = serializedObject.FindProperty("clickSpawnHeight");
-        clickDropSpeed = serializedObject.FindProperty("clickDropSpeed");
         autoFreezeSimulation = serializedObject.FindProperty("autoFreezeSimulation");
         freezeAfterSeconds = serializedObject.FindProperty("freezeAfterSeconds");
         useFrozenProxyRenderer = serializedObject.FindProperty("useFrozenProxyRenderer");
@@ -141,7 +134,6 @@ public class SolverEditor : Editor
         sphereMesh = serializedObject.FindProperty("sphereMesh");
         primaryColor = serializedObject.FindProperty("primaryColor");
         secondaryColor = serializedObject.FindProperty("secondaryColor");
-        moveParticles = serializedObject.FindProperty("moveParticles");
     }
 
     public override void OnInspectorGUI()
@@ -170,7 +162,6 @@ public class SolverEditor : Editor
             puddleRadius.floatValue = liquidSize;
             float size01 = Mathf.InverseLerp(0.08f, 4f, liquidSize);
             spreadLimitRadius.floatValue = liquidSize * 1.08f;
-            clickSpawnSize.floatValue = Mathf.Clamp(liquidSize * 0.42f, 0.08f, 1.8f);
             puddleSpawnJitter.floatValue = Mathf.Lerp(0.004f, 0.04f, size01);
 
             float suggestedVisualSize = Mathf.Lerp(0.01f, 0.045f, size01);
@@ -319,17 +310,14 @@ public class SolverEditor : Editor
         EditorGUILayout.PropertyField(spreadLimitStrength);
         EditorGUILayout.PropertyField(settledSurfaceHeight);
         EditorGUILayout.PropertyField(surfaceFlattenStrength);
-        EditorGUILayout.PropertyField(clickSpawnSize);
-        EditorGUILayout.PropertyField(clickSpawnHeight);
-        EditorGUILayout.PropertyField(clickDropSpeed);
         EditorGUILayout.PropertyField(autoFreezeSimulation);
         EditorGUILayout.PropertyField(freezeAfterSeconds);
-        EditorGUILayout.PropertyField(useFrozenProxyRenderer);
-        EditorGUILayout.PropertyField(frozenProxyRadiusScale);
-        EditorGUILayout.PropertyField(frozenProxyHeightOffset);
-        EditorGUILayout.PropertyField(frozenProxyOpacity);
-        EditorGUILayout.PropertyField(moveParticles);
-
+        EditorGUILayout.PropertyField(useFrozenProxyRenderer, new GUIContent("Edge Fill Mask"));
+        if (useFrozenProxyRenderer.boolValue) {
+            EditorGUILayout.PropertyField(frozenProxyRadiusScale, new GUIContent("Mask Radius Scale"));
+            EditorGUILayout.PropertyField(frozenProxyHeightOffset, new GUIContent("Mask Height Offset"));
+            EditorGUILayout.PropertyField(frozenProxyOpacity, new GUIContent("Mask Opacity"));
+        }
         showFloorDetection = EditorGUILayout.Foldout(showFloorDetection, "Floor Detection Details", true);
         if (showFloorDetection) {
             EditorGUILayout.PropertyField(floorMask);
