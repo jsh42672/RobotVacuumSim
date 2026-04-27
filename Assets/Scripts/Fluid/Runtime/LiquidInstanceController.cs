@@ -160,6 +160,9 @@ public class LiquidInstanceController : MonoBehaviour
         solver.surfaceFlattenStrength = liquidPreset.surfaceFlattenStrength;
         solver.spreadLimitRadius = scaledRadius * liquidPreset.spreadLimitRadiusMultiplier;
         solver.spreadLimitStrength = liquidPreset.spreadLimitStrength;
+        solver.edgeHeightDrop = liquidPreset.edgeHeightDrop;
+        solver.edgeHeightStartNormalized = liquidPreset.edgeHeightStartNormalized;
+        solver.edgeHeightExponent = liquidPreset.edgeHeightExponent;
 
         solver.useFrozenProxyRenderer = liquidPreset.useFrozenProxyRenderer;
         solver.frozenProxyRadiusScale = liquidPreset.frozenProxyRadiusScale;

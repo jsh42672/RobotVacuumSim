@@ -28,11 +28,11 @@ public class RobotController : MonoBehaviour
     [Header("Patrol Area")]
     public bool useRectPatrolArea = true;
     public Transform patrolAreaCenter;
-    public Vector2 patrolHalfExtents = new Vector2(4.5f, 4.5f);
+    public Vector2 patrolHalfExtents = new Vector2(3.5f, 3.5f);
     public float moveRange = 5f;
     public float minMoveDistance = 1.5f;
     public float arrivalDistance = 0.35f;
-    public float repathDelay = 0.5f;
+    public float repathDelay = 0.1f;
     public float navMeshSampleRadius = 2.5f;
 
     [Header("Fallback Movement")]
@@ -45,15 +45,20 @@ public class RobotController : MonoBehaviour
     public float waypointReachDistance = 0.18f;
     public float navMeshPositionSnapRadius = 0.3f;
 
+    [Header("Drive Recovery")]
+    public float driveStuckTimeout = 1.2f;
+    public float driveMinProgressDistance = 0.025f;
+    public float driveRecoveryInterval = 0.2f;
+
     [Header("Obstacle Avoidance")]
     public bool enableObstacleAvoidance = true;
     public float obstacleProbeHeight = 0.08f;
     public float obstacleProbeDistance = 0.48f;
     public float obstacleProbeRadius = 0.18f;
-    public float obstacleDetectionCooldown = 0.2f;
-    public float avoidanceTurnAngleMin = 75f;
-    public float avoidanceTurnAngleMax = 120f;
-    public float avoidanceTurnDuration = 0.6f;
+    public float obstacleDetectionCooldown = 0.8f;
+    public float avoidanceTurnAngleMin = 45f;
+    public float avoidanceTurnAngleMax = 80f;
+    public float avoidanceTurnDuration = 0.5f;
     public float avoidanceForwardDistance = 0.85f;
     public bool preferRightTurnOnAvoidance = true;
     public LayerMask obstacleLayerMask = ~0;
@@ -95,6 +100,19 @@ public class RobotController : MonoBehaviour
     public Vector3 visualPositionOffset = Vector3.zero;
     public Vector3 visualEulerOffset = new Vector3(-90f, 0f, 0f);
 
+    [Header("Manual Debug Control")]
+    public bool allowManualDebugControl = true;
+    public KeyCode toggleManualControlKey = KeyCode.F5;
+    public float manualMoveSpeed = 1.15f;
+    public float manualTurnSpeed = 150f;
+    public float manualNavMeshSnapRadius = 0.35f;
+    public bool allowManualReverse = true;
+
+    [Header("Debug Speed Boost")]
+    public bool allowDebugSpeedBoost = true;
+    public KeyCode toggleDebugSpeedBoostKey = KeyCode.F11;
+    public float debugSpeedBoostMultiplier = 5f;
+
     [Header("Collider Fit")]
     public bool autoFitColliderToVisualRoot = true;
     public float colliderRadiusPadding = 0.03f;
@@ -111,19 +129,35 @@ public class RobotController : MonoBehaviour
     private RobotState currentState = RobotState.Idle;
     private float stateResumeTime;
     private float lastDetectionTime = -999f;
+    private string lastDetectionLabel = "";
+    private float lastDetectionConfidence;
     private float nextWallRepathTime;
     private float lastWallSeenTime = -999f;
     private bool hasWarnedAboutMissingNavMesh;
     private readonly List<Vector3> drivePathCorners = new List<Vector3>();
     private int drivePathCornerIndex;
     private bool hasDrivePath;
+    private bool hasDriveDestination;
+    private Vector3 driveDestination;
+    private float lastDriveProgressTime;
+    private float lastDriveRemainingDistance = float.MaxValue;
+    private float nextDriveRecoveryTime;
     private int remainingStartupForwardSegments;
     private float lastObstacleDetectionTime = -999f;
     private Quaternion obstacleAvoidanceTargetRotation;
+    private Collider[] selfColliders;
+    private bool manualControlEnabled;
+    private bool debugSpeedBoostEnabled;
 
     public RobotState CurrentState => currentState;
     public bool IsExploring => currentState == RobotState.StartupForward || currentState == RobotState.ExploringRandom || currentState == RobotState.FollowWall || currentState == RobotState.AvoidObstacle;
     public string CurrentStateLabel => currentState.ToString();
+    public string CurrentDebugSummary => BuildCleanDebugSummary();
+    public string LastDetectionLabel => lastDetectionLabel;
+    public float LastDetectionConfidence => lastDetectionConfidence;
+    public bool IsManualControlEnabled => manualControlEnabled;
+    public bool IsDebugSpeedBoostEnabled => debugSpeedBoostEnabled;
+    public float CurrentSpeedMultiplier => debugSpeedBoostEnabled ? Mathf.Max(1f, debugSpeedBoostMultiplier) : 1f;
 
     void Awake()
     {
@@ -158,6 +192,7 @@ public class RobotController : MonoBehaviour
         }
 
         AutoBindVisualRoot();
+        CacheSelfColliders();
         AlignRobotToVisualRoot();
         FitColliderToVisualRoot();
         EnsurePhysicsBodyReady();
@@ -284,7 +319,9 @@ public class RobotController : MonoBehaviour
             return;
         }
 
-        MoveToRandomPoint();
+        if (!TryAssignExplorationTarget()) {
+            nextRepathTime = Time.time + repathDelay;
+        }
     }
 
     public bool TryBeginWallFollow()
@@ -331,9 +368,20 @@ public class RobotController : MonoBehaviour
         }
 
         lastDetectionTime = Time.time;
+        StoreBestDetection(detections);
         StopMovement();
         SetState(RobotState.DetectionPause, detectionPauseDuration);
         return true;
+    }
+
+    void CacheSelfColliders()
+    {
+        List<Collider> cols = new List<Collider>(GetComponentsInChildren<Collider>(true));
+        if (visualRoot != null && !visualRoot.IsChildOf(transform))
+        {
+            cols.AddRange(visualRoot.GetComponentsInChildren<Collider>(true));
+        }
+        selfColliders = cols.ToArray();
     }
 
     void AutoBindVisualRoot()
@@ -464,8 +512,8 @@ public class RobotController : MonoBehaviour
 
         Vector3 moveDirection = toTarget / Mathf.Max(distanceToTarget, 0.0001f);
         Quaternion targetRotation = Quaternion.LookRotation(moveDirection, Vector3.up);
-        Quaternion rotated = Quaternion.RotateTowards(transform.rotation, targetRotation, fallbackTurnSpeed * Time.deltaTime);
-        Vector3 moved = Vector3.MoveTowards(currentPosition, targetPosition, fallbackMoveSpeed * Time.deltaTime);
+        Quaternion rotated = Quaternion.RotateTowards(transform.rotation, targetRotation, GetEffectiveTurnSpeed() * Time.deltaTime);
+        Vector3 moved = Vector3.MoveTowards(currentPosition, targetPosition, GetEffectiveMoveSpeed() * Time.deltaTime);
 
         if (physicsBody != null && physicsBody.isKinematic) {
             physicsBody.MoveRotation(rotated);
@@ -538,6 +586,10 @@ public class RobotController : MonoBehaviour
             return;
         }
 
+        if (TryRecoverForwardOnlyDrivePath()) {
+            return;
+        }
+
         if (HasArrivedAtCurrentTarget() || Time.time >= stateResumeTime) {
             BeginExploration();
             return;
@@ -568,6 +620,10 @@ public class RobotController : MonoBehaviour
             return;
         }
 
+        if (TryRecoverForwardOnlyDrivePath()) {
+            return;
+        }
+
         if (HasArrivedAtCurrentTarget()) {
             nextRepathTime = Time.time + repathDelay;
             if (ConsumeStartupForwardContinuation()) {
@@ -575,12 +631,18 @@ public class RobotController : MonoBehaviour
             }
 
             if (!TryBeginWallFollow()) {
-                MoveToRandomPoint();
+                TryAssignExplorationTarget();
             }
             return;
         }
 
         if (HasActiveNavMeshAgent()) {
+            if (useForwardOnlyDrive && !hasDrivePath && !hasDriveDestination && Time.time >= nextRepathTime) {
+                nextRepathTime = Time.time + repathDelay;
+                TryAssignExplorationTarget();
+                return;
+            }
+
             if (useForwardOnlyDrive) {
                 UpdateForwardOnlyDrive();
                 return;
@@ -629,7 +691,7 @@ public class RobotController : MonoBehaviour
 
     void UpdateObstacleAvoidance()
     {
-        Quaternion rotated = Quaternion.RotateTowards(transform.rotation, obstacleAvoidanceTargetRotation, fallbackTurnSpeed * Time.deltaTime);
+        Quaternion rotated = Quaternion.RotateTowards(transform.rotation, obstacleAvoidanceTargetRotation, GetEffectiveTurnSpeed() * Time.deltaTime);
         if (physicsBody != null && physicsBody.isKinematic) {
             physicsBody.MoveRotation(rotated);
         }
@@ -648,15 +710,22 @@ public class RobotController : MonoBehaviour
             return;
         }
 
-        MoveToRandomPoint();
+        if (!TryAssignExplorationTarget()) {
+            nextRepathTime = Time.time + repathDelay;
+        }
     }
 
     void StopMovement()
     {
         hasFallbackDestination = false;
         hasDrivePath = false;
+        hasDriveDestination = false;
         drivePathCornerIndex = 0;
         drivePathCorners.Clear();
+        driveDestination = transform.position;
+        lastDriveRemainingDistance = float.MaxValue;
+        lastDriveProgressTime = 0f;
+        nextDriveRecoveryTime = 0f;
 
         if (agent != null && agent.enabled) {
             agent.isStopped = true;
@@ -692,6 +761,32 @@ public class RobotController : MonoBehaviour
         }
 
         return false;
+    }
+
+    void StoreBestDetection(IReadOnlyList<YoloDetectionResult> detections)
+    {
+        lastDetectionLabel = "";
+        lastDetectionConfidence = 0f;
+
+        if (detections == null || detections.Count == 0) {
+            return;
+        }
+
+        int bestIndex = -1;
+        float bestConfidence = float.MinValue;
+        for (int i = 0; i < detections.Count; i++) {
+            if (detections[i].confidence > bestConfidence) {
+                bestConfidence = detections[i].confidence;
+                bestIndex = i;
+            }
+        }
+
+        if (bestIndex < 0) {
+            return;
+        }
+
+        lastDetectionLabel = detections[bestIndex].label;
+        lastDetectionConfidence = detections[bestIndex].confidence;
     }
 
     bool TryComputeWallFollowTarget(out Vector3 targetPosition, out bool sawWall)
@@ -757,7 +852,15 @@ public class RobotController : MonoBehaviour
     {
         if (HasActiveNavMeshAgent()) {
             if (useForwardOnlyDrive) {
-                return !hasDrivePath;
+                if (hasDrivePath) {
+                    return false;
+                }
+
+                if (!hasDriveDestination) {
+                    return true;
+                }
+
+                return Vector3.Distance(transform.position, driveDestination) <= Mathf.Max(arrivalDistance, waypointReachDistance);
             }
 
             if (agent.pathPending) {
@@ -799,6 +902,11 @@ public class RobotController : MonoBehaviour
 
         drivePathCornerIndex = 0;
         hasDrivePath = true;
+        hasDriveDestination = true;
+        driveDestination = destination;
+        lastDriveProgressTime = Time.time;
+        lastDriveRemainingDistance = Vector3.Distance(transform.position, driveDestination);
+        nextDriveRecoveryTime = 0f;
         agent.isStopped = true;
         agent.ResetPath();
         agent.nextPosition = transform.position;
@@ -843,6 +951,19 @@ public class RobotController : MonoBehaviour
         return true;
     }
 
+    bool TryAssignExplorationTarget()
+    {
+        if (MoveToRandomPoint()) {
+            return true;
+        }
+
+        if (TryMoveForwardFromCurrentHeading(Mathf.Max(minMoveDistance, 0.8f))) {
+            return true;
+        }
+
+        return false;
+    }
+
     void UpdateForwardOnlyDrive()
     {
         if (!hasDrivePath || drivePathCornerIndex >= drivePathCorners.Count) {
@@ -856,15 +977,30 @@ public class RobotController : MonoBehaviour
 
         Vector3 toTarget = targetPosition - currentPosition;
         float distanceToTarget = toTarget.magnitude;
+        float remainingDistanceToDestination = Vector3.Distance(currentPosition, driveDestination);
 
         float reachDistance = drivePathCornerIndex == drivePathCorners.Count - 1
             ? Mathf.Max(arrivalDistance, waypointReachDistance)
             : waypointReachDistance;
 
+        if (remainingDistanceToDestination + driveMinProgressDistance < lastDriveRemainingDistance) {
+            lastDriveRemainingDistance = remainingDistanceToDestination;
+            lastDriveProgressTime = Time.time;
+        }
+        else if (Time.time - lastDriveProgressTime >= driveStuckTimeout) {
+            hasDrivePath = false;
+            nextDriveRecoveryTime = 0f;
+            SyncAgentPositionToTransform();
+            return;
+        }
+
         if (distanceToTarget <= reachDistance) {
             drivePathCornerIndex++;
             if (drivePathCornerIndex >= drivePathCorners.Count) {
                 hasDrivePath = false;
+                hasDriveDestination = false;
+                driveDestination = transform.position;
+                lastDriveRemainingDistance = float.MaxValue;
             }
             SyncAgentPositionToTransform();
             return;
@@ -872,7 +1008,7 @@ public class RobotController : MonoBehaviour
 
         Vector3 desiredDirection = toTarget / Mathf.Max(distanceToTarget, 0.0001f);
         Quaternion targetRotation = Quaternion.LookRotation(desiredDirection, Vector3.up);
-        Quaternion rotated = Quaternion.RotateTowards(transform.rotation, targetRotation, fallbackTurnSpeed * Time.deltaTime);
+        Quaternion rotated = Quaternion.RotateTowards(transform.rotation, targetRotation, GetEffectiveTurnSpeed() * Time.deltaTime);
 
         if (physicsBody != null && physicsBody.isKinematic) {
             physicsBody.MoveRotation(rotated);
@@ -887,12 +1023,17 @@ public class RobotController : MonoBehaviour
             return;
         }
 
-        float stepDistance = Mathf.Min(distanceToTarget, fallbackMoveSpeed * Time.deltaTime);
+        float stepDistance = Mathf.Min(distanceToTarget, GetEffectiveMoveSpeed() * Time.deltaTime);
         Vector3 moved = currentPosition + (rotated * Vector3.forward) * stepDistance;
         Vector3 flattenedMoved = new Vector3(moved.x, currentPosition.y, moved.z);
 
         if (NavMesh.SamplePosition(flattenedMoved, out NavMeshHit hit, navMeshPositionSnapRadius, NavMesh.AllAreas)) {
             flattenedMoved = new Vector3(hit.position.x, currentPosition.y, hit.position.z);
+        }
+        else if (useStableNavMeshMode) {
+            hasDrivePath = false;
+            nextDriveRecoveryTime = 0f;
+            return;
         }
 
         if (physicsBody != null && physicsBody.isKinematic) {
@@ -905,9 +1046,36 @@ public class RobotController : MonoBehaviour
         SyncAgentPositionToTransform();
     }
 
+    bool TryRecoverForwardOnlyDrivePath()
+    {
+        if (!useForwardOnlyDrive || !HasActiveNavMeshAgent() || hasDrivePath || !hasDriveDestination) {
+            return false;
+        }
+
+        if (Time.time < nextDriveRecoveryTime) {
+            return true;
+        }
+
+        nextDriveRecoveryTime = Time.time + Mathf.Max(0.05f, driveRecoveryInterval);
+
+        if (NavMesh.SamplePosition(driveDestination, out NavMeshHit hit, navMeshSampleRadius, NavMesh.AllAreas) &&
+            TrySetDrivePath(new Vector3(hit.position.x, transform.position.y, hit.position.z))) {
+            return true;
+        }
+
+        hasDriveDestination = false;
+        return false;
+    }
+
     bool TryBeginObstacleAvoidance()
     {
         if (!enableObstacleAvoidance || Time.time < lastObstacleDetectionTime + obstacleDetectionCooldown) {
+            return false;
+        }
+
+        // NavMesh가 활성 상태일 때는 NavMesh 경로 자체가 장애물을 피해가므로 SphereCast 불필요
+        // SphereCast가 주변 벽·가구를 오탐지해 불필요한 정지·회전을 유발하는 것을 방지
+        if (HasActiveNavMeshAgent()) {
             return false;
         }
 
@@ -936,9 +1104,11 @@ public class RobotController : MonoBehaviour
             return false;
         }
 
-        Vector3 origin = transform.position + Vector3.up * obstacleProbeHeight + transform.forward * Mathf.Max(0.02f, obstacleProbeRadius * 0.25f);
-        float maxDistance = Mathf.Max(0.05f, obstacleProbeDistance);
         float radius = Mathf.Max(0.02f, obstacleProbeRadius);
+        // 구체 바닥이 바닥면 아래로 내려가지 않도록 최소 높이 보장
+        float effectiveHeight = Mathf.Max(obstacleProbeHeight, radius + 0.03f);
+        Vector3 origin = transform.position + Vector3.up * effectiveHeight + transform.forward * Mathf.Max(0.02f, radius * 0.25f);
+        float maxDistance = Mathf.Max(0.05f, obstacleProbeDistance);
         RaycastHit[] hits = Physics.SphereCastAll(origin, radius, transform.forward, maxDistance, obstacleLayerMask, QueryTriggerInteraction.Ignore);
 
         float closestDistance = float.MaxValue;
@@ -949,7 +1119,7 @@ public class RobotController : MonoBehaviour
                 continue;
             }
 
-            if (hitCollider.transform == transform || hitCollider.transform.IsChildOf(transform)) {
+            if (IsSelfCollider(hitCollider)) {
                 continue;
             }
 
@@ -961,6 +1131,17 @@ public class RobotController : MonoBehaviour
         }
 
         return found;
+    }
+
+    bool IsSelfCollider(Collider col)
+    {
+        if (selfColliders == null) {
+            return col.transform == transform || col.transform.IsChildOf(transform);
+        }
+        for (int i = 0; i < selfColliders.Length; i++) {
+            if (selfColliders[i] == col) return true;
+        }
+        return false;
     }
 
     void SyncAgentPositionToTransform()
@@ -1060,6 +1241,19 @@ public class RobotController : MonoBehaviour
             return;
         }
 
+        if (allowManualDebugControl && Input.GetKeyDown(toggleManualControlKey)) {
+            ToggleManualControl();
+        }
+
+        if (allowDebugSpeedBoost && Input.GetKeyDown(toggleDebugSpeedBoostKey)) {
+            debugSpeedBoostEnabled = !debugSpeedBoostEnabled;
+        }
+
+        if (manualControlEnabled) {
+            UpdateManualControl();
+            return;
+        }
+
         if (useFiniteStateMachine) {
             UpdateStateMachine();
             return;
@@ -1073,5 +1267,170 @@ public class RobotController : MonoBehaviour
         if (useFallbackMovementWithoutNavMesh) {
             HandleFallbackMovement();
         }
+    }
+
+    void ToggleManualControl()
+    {
+        manualControlEnabled = !manualControlEnabled;
+
+        if (manualControlEnabled) {
+            StopMovement();
+            SetState(RobotState.Idle);
+            return;
+        }
+
+        InitializeRobot();
+    }
+
+    void UpdateManualControl()
+    {
+        float deltaTime = Time.deltaTime;
+        float turnInput = Input.GetAxisRaw("Horizontal");
+        float moveInput = Input.GetAxisRaw("Vertical");
+
+        if (!allowManualReverse) {
+            moveInput = Mathf.Clamp01(moveInput);
+        }
+
+        Quaternion rotated = Quaternion.RotateTowards(
+            transform.rotation,
+            transform.rotation * Quaternion.Euler(0f, turnInput * GetEffectiveManualTurnSpeed() * deltaTime, 0f),
+            Mathf.Abs(turnInput) * GetEffectiveManualTurnSpeed() * deltaTime
+        );
+
+        if (physicsBody != null && physicsBody.isKinematic) {
+            physicsBody.MoveRotation(rotated);
+        }
+        else {
+            transform.rotation = rotated;
+        }
+
+        if (Mathf.Abs(moveInput) <= 0.001f) {
+            SyncAgentPositionToTransform();
+            return;
+        }
+
+        Vector3 currentPosition = transform.position;
+        Vector3 moved = currentPosition + (transform.forward * moveInput * GetEffectiveManualMoveSpeed() * deltaTime);
+        Vector3 flattenedMoved = new Vector3(moved.x, currentPosition.y, moved.z);
+
+        if (HasActiveNavMeshAgent()) {
+            if (NavMesh.SamplePosition(flattenedMoved, out NavMeshHit hit, manualNavMeshSnapRadius, NavMesh.AllAreas)) {
+                flattenedMoved = new Vector3(hit.position.x, currentPosition.y, hit.position.z);
+            }
+            else {
+                SyncAgentPositionToTransform();
+                return;
+            }
+        }
+
+        if (physicsBody != null && physicsBody.isKinematic) {
+            physicsBody.MovePosition(flattenedMoved);
+        }
+        else {
+            transform.position = flattenedMoved;
+        }
+
+        SyncAgentPositionToTransform();
+    }
+
+    string BuildCleanDebugSummary()
+    {
+        if (manualControlEnabled) {
+            return debugSpeedBoostEnabled ? "수동 디버그 조종 중 (5x)" : "수동 디버그 조종 중";
+        }
+
+        if (useFiniteStateMachine) {
+            if (currentState == RobotState.AvoidObstacle) {
+                return debugSpeedBoostEnabled ? "장애물 회피 회전 중 (5x)" : "장애물 회피 회전 중";
+            }
+
+            if (currentState == RobotState.DetectionPause || currentState == RobotState.RecordObservation) {
+                if (!string.IsNullOrEmpty(lastDetectionLabel)) {
+                    return $"{lastDetectionLabel} 감지 ({lastDetectionConfidence * 100f:F0}%)";
+                }
+
+                return debugSpeedBoostEnabled ? "감지 후 정지/기록 중 (5x)" : "감지 후 정지/기록 중";
+            }
+        }
+
+        if (useForwardOnlyDrive && hasDrivePath) {
+            return debugSpeedBoostEnabled
+                ? $"경로 추종 중 (5x) ({drivePathCornerIndex + 1}/{Mathf.Max(1, drivePathCorners.Count)})"
+                : $"경로 추종 중 ({drivePathCornerIndex + 1}/{Mathf.Max(1, drivePathCorners.Count)})";
+        }
+
+        if (useForwardOnlyDrive && hasDriveDestination) {
+            return debugSpeedBoostEnabled ? "경로 복구 재시도 중 (5x)" : "경로 복구 재시도 중";
+        }
+
+        if (hasFallbackDestination) {
+            return debugSpeedBoostEnabled ? "Fallback 이동 중 (5x)" : "Fallback 이동 중";
+        }
+
+        if (HasActiveNavMeshAgent()) {
+            return debugSpeedBoostEnabled ? "다음 목적지 대기 중 (5x)" : "다음 목적지 대기 중";
+        }
+
+        return debugSpeedBoostEnabled ? "대기 중 (5x)" : "대기 중";
+    }
+
+    float GetEffectiveMoveSpeed()
+    {
+        return fallbackMoveSpeed * CurrentSpeedMultiplier;
+    }
+
+    float GetEffectiveTurnSpeed()
+    {
+        return fallbackTurnSpeed * CurrentSpeedMultiplier;
+    }
+
+    float GetEffectiveManualMoveSpeed()
+    {
+        return manualMoveSpeed * CurrentSpeedMultiplier;
+    }
+
+    float GetEffectiveManualTurnSpeed()
+    {
+        return manualTurnSpeed * CurrentSpeedMultiplier;
+    }
+
+    string BuildDebugSummary()
+    {
+        if (manualControlEnabled) {
+            return "수동 디버그 조종 중";
+        }
+
+        if (useFiniteStateMachine) {
+            if (currentState == RobotState.AvoidObstacle) {
+                return "장애물 회피 회전 중";
+            }
+
+            if (currentState == RobotState.DetectionPause || currentState == RobotState.RecordObservation) {
+                if (!string.IsNullOrEmpty(lastDetectionLabel)) {
+                    return $"{lastDetectionLabel} 감지 ({lastDetectionConfidence * 100f:F0}%)";
+                }
+
+                return "감지 후 정지/기록 중";
+            }
+        }
+
+        if (useForwardOnlyDrive && hasDrivePath) {
+            return $"경로 추종 중 ({drivePathCornerIndex + 1}/{Mathf.Max(1, drivePathCorners.Count)})";
+        }
+
+        if (useForwardOnlyDrive && hasDriveDestination) {
+            return "경로 회복 재시도 중";
+        }
+
+        if (hasFallbackDestination) {
+            return "Fallback 이동 중";
+        }
+
+        if (HasActiveNavMeshAgent()) {
+            return "새 목적지 대기 중";
+        }
+
+        return "대기 중";
     }
 }

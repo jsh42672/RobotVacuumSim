@@ -6,6 +6,7 @@ public class RobotDownCameraController : MonoBehaviour
     public Camera CaptureCamera => captureCamera != null ? captureCamera : GetComponent<Camera>();
     public RenderTexture targetTexture;
     public bool alignEveryFrame = true;
+    public bool useCenteredDebugPose = true;
 
     [Header("Pose")]
     public Vector3 localOffset = new Vector3(0f, 0.11f, 0.17f);
@@ -59,6 +60,7 @@ public class RobotDownCameraController : MonoBehaviour
             audioListener = GetComponent<AudioListener>();
         }
 
+        NormalizePoseIfNeeded();
         transform.localPosition = localOffset;
         transform.localEulerAngles = localEulerAngles;
 
@@ -84,5 +86,15 @@ public class RobotDownCameraController : MonoBehaviour
         if (audioListener != null) {
             audioListener.enabled = false;
         }
+    }
+
+    void NormalizePoseIfNeeded()
+    {
+        if (!useCenteredDebugPose) {
+            return;
+        }
+
+        localOffset = new Vector3(0f, 0.11f, 0.17f);
+        localEulerAngles = new Vector3(28f, 0f, 0f);
     }
 }

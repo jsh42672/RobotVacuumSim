@@ -23,3 +23,9 @@ MonoBehaviour:
   ambientIntensity: 1
   fogColor: {r: 0.85, g: 0.88, b: 0.92, a: 1}
   enableFog: 0
+  affectLiquids: 1
+  liquidTint: {r: 0.94, g: 0.98, b: 1, a: 1}
+  liquidBrightness: 1.08
+  liquidOpacityMultiplier: 1
+  liquidSpecularBoost: 1.2
+  frozenProxyOpacityMultiplier: 1

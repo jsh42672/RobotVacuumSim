@@ -63,6 +63,9 @@ float spreadLimitRadius;
 float spreadLimitStrength;
 float settledSurfaceHeight;
 float surfaceFlattenStrength;
+float edgeHeightDrop;
+float edgeHeightStartNormalized;
+float edgeHeightExponent;
 float3 puddleCenter;
 
 float4 planes[7];
@@ -179,6 +182,22 @@ float spiky(float l) {
 
 float visco(float l) {
     return viscoCoeff * (radius - l);
+}
+
+float getTargetSurfaceHeight(float3 worldPos)
+{
+    float baseSurfaceHeight = settledSurfaceHeight;
+
+    if (spreadLimitRadius <= 0 || edgeHeightDrop <= 0) {
+        return baseSurfaceHeight;
+    }
+
+    float2 fromCenter = worldPos.xz - puddleCenter.xz;
+    float normalizedRadius = saturate(length(fromCenter) / max(spreadLimitRadius, 0.0001));
+    float edgeMask = saturate((normalizedRadius - edgeHeightStartNormalized) / max(1.0 - edgeHeightStartNormalized, 0.0001));
+    float falloff = pow(edgeMask, max(edgeHeightExponent, 0.0001));
+    float heightMultiplier = lerp(1.0, max(0.05, 1.0 - edgeHeightDrop), falloff);
+    return baseSurfaceHeight * heightMultiplier;
 }
 
 float isotropic(float d) {
@@ -511,7 +530,7 @@ void Step (uint3 id : SV_DispatchThreadID)
         }
 
         if (planes[0].y > 0.5 && surfaceFlattenStrength > 0 && flattenBlend > 0) {
-            float targetY = -planes[0].w + settledSurfaceHeight;
+            float targetY = -planes[0].w + getTargetSurfaceHeight(pi.pos.xyz);
             float heightError = pi.pos.y - targetY;
             float flattenStrength = surfaceFlattenStrength * lerp(0.45, 1.45, flattenBlend);
             float downwardBias = heightError > 0 ? 3.2 : 0.55;
@@ -547,7 +566,7 @@ void Step (uint3 id : SV_DispatchThreadID)
                     pi.vel.xyz -= upwardSpeed * planes[0].xyz * settleAmount * 0.65;
                 }
 
-                float targetY = -planes[0].w + settledSurfaceHeight;
+                float targetY = -planes[0].w + getTargetSurfaceHeight(pi.pos.xyz);
                 pi.pos.y = lerp(pi.pos.y, targetY, saturate(settleAmount * 0.3));
             }
 
