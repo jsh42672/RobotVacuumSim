@@ -14,11 +14,11 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::LiquidPreset
   displayName: Water
   renderMaterial: {fileID: 2100000, guid: 16140d3fd3ea7874584730c0f17c6282, type: 2}
-  primaryColor: {r: 0.82, g: 0.94, b: 1, a: 0.34}
-  secondaryColor: {r: 0.58, g: 0.82, b: 0.98, a: 0.1}
+  primaryColor: {r: 1, g: 1, b: 1, a: 0}
+  secondaryColor: {r: 1, g: 1, b: 1, a: 0}
   particleCount: 100000
   puddleRadius: 0.18
-  puddleDepth: 0.014
+  puddleDepth: 0.007
   particleRenderSize: 0.0065
   puddleSpawnJitter: 0.003
   puddleEdgeIrregularity: 0.22
@@ -39,13 +39,16 @@ MonoBehaviour:
   sleepSpeed: 0.05
   floorSleepHeight: 0.05
   settledUpwardSpeedLimit: 0.003
-  settledSurfaceHeight: 0.012
-  surfaceFlattenStrength: 30
+  settledSurfaceHeight: 0.004
+  surfaceFlattenStrength: 38
   spreadLimitRadiusMultiplier: 1.2
   spreadLimitStrength: 10
+  edgeHeightDrop: 0.97
+  edgeHeightStartNormalized: 0.12
+  edgeHeightExponent: 2.2
   useFrozenProxyRenderer: 1
   frozenProxyRadiusScale: 1.01
   frozenProxyHeightOffset: 0.006
-  frozenProxyOpacity: 0.12
+  frozenProxyOpacity: 0.075
   autoFreezeSimulation: 1
   freezeAfterSeconds: 1.2

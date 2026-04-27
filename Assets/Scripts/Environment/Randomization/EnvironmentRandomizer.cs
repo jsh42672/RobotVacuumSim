@@ -9,10 +9,14 @@ public class EnvironmentRandomizer : MonoBehaviour
     {
         public Transform target;
         public bool randomizeYaw = true;
-        public bool useQuarterTurns = true;
+        public bool useQuarterTurns;
         public Vector2 footprintOverride = Vector2.zero;
         public float clearancePadding = 0.15f;
         public float reservedRadiusOverride = 0f;
+        public bool preserveNeighborhood = true;
+        public Vector2 localOffsetRange = new Vector2(0.75f, 0.75f);
+        public float wallOffsetTolerance = 0.35f;
+        public float maxYawJitter = 12f;
     }
 
     [Header("Bounds")]
@@ -24,6 +28,8 @@ public class EnvironmentRandomizer : MonoBehaviour
     [Header("Targets")]
     public Transform targetRoot;
     public bool includeInactiveChildren;
+    public bool autoCollectSceneRootTargets = true;
+    public List<string> excludedRootNames = new List<string>();
     public List<RandomizationTarget> targets = new List<RandomizationTarget>();
 
     [Header("Reserved Areas")]
@@ -33,14 +39,24 @@ public class EnvironmentRandomizer : MonoBehaviour
     [Header("Placement")]
     public int placementAttemptsPerTarget = 48;
     public bool keepOriginalYPosition = true;
+    public float wallAnchorThreshold = 1.1f;
+    public Vector2 defaultLocalOffsetRange = new Vector2(0.75f, 0.75f);
+    public float defaultMaxYawJitter = 12f;
 
     private readonly List<Transform> gatheredTargets = new List<Transform>();
     private readonly List<PlacedItem> placedItems = new List<PlacedItem>();
+    private readonly Dictionary<Transform, AnchorData> anchorCache = new Dictionary<Transform, AnchorData>();
 
     struct PlacedItem
     {
         public Vector3 position;
         public float radius;
+    }
+
+    struct AnchorData
+    {
+        public Vector3 position;
+        public Quaternion rotation;
     }
 
     [ContextMenu("Apply Randomization")]
@@ -84,6 +100,24 @@ public class EnvironmentRandomizer : MonoBehaviour
         }
 
         if (gatheredTargets.Count > 0 || targetRoot == null) {
+            if (gatheredTargets.Count > 0 || !autoCollectSceneRootTargets) {
+                return;
+            }
+        }
+
+        if (targetRoot == null && autoCollectSceneRootTargets) {
+            GameObject[] rootObjects = gameObject.scene.GetRootGameObjects();
+            for (int i = 0; i < rootObjects.Length; i++) {
+                Transform root = rootObjects[i].transform;
+                if (ShouldExcludeRoot(root)) {
+                    continue;
+                }
+
+                if (!gatheredTargets.Contains(root)) {
+                    gatheredTargets.Add(root);
+                }
+            }
+
             return;
         }
 
@@ -96,6 +130,33 @@ public class EnvironmentRandomizer : MonoBehaviour
 
             gatheredTargets.Add(child);
         }
+    }
+
+    bool ShouldExcludeRoot(Transform root)
+    {
+        if (root == null || root == transform) {
+            return true;
+        }
+
+        if (reservedTransform != null && (root == reservedTransform || root.IsChildOf(reservedTransform))) {
+            return true;
+        }
+
+        if (floorCollider != null && (root == floorCollider.transform || root.IsChildOf(floorCollider.transform))) {
+            return true;
+        }
+
+        if (floorRenderer != null && (root == floorRenderer.transform || root.IsChildOf(floorRenderer.transform))) {
+            return true;
+        }
+
+        for (int i = 0; i < excludedRootNames.Count; i++) {
+            if (!string.IsNullOrWhiteSpace(excludedRootNames[i]) && root.name == excludedRootNames[i]) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     RandomizationTarget FindConfig(Transform target)
@@ -126,18 +187,11 @@ public class EnvironmentRandomizer : MonoBehaviour
 
         Vector3 originalPosition = target.position;
         Quaternion originalRotation = target.rotation;
+        AnchorData anchor = GetOrCreateAnchor(target);
 
         for (int attempt = 0; attempt < Mathf.Max(1, placementAttemptsPerTarget); attempt++) {
-            float yaw = originalRotation.eulerAngles.y;
-            if (config.randomizeYaw) {
-                yaw = config.useQuarterTurns ? 90f * Random.Range(0, 4) : Random.Range(0f, 360f);
-            }
-
-            Vector3 candidate = new Vector3(
-                Random.Range(minX, maxX),
-                keepOriginalYPosition ? originalPosition.y : placementBounds.center.y,
-                Random.Range(minZ, maxZ)
-            );
+            float yaw = ResolveYaw(config, anchor.rotation.eulerAngles.y);
+            Vector3 candidate = ResolveCandidatePosition(config, placementBounds, minX, maxX, minZ, maxZ, originalPosition, anchor);
 
             if (OverlapsExisting(candidate, radius)) {
                 continue;
@@ -157,6 +211,91 @@ public class EnvironmentRandomizer : MonoBehaviour
             radius = radius
         });
         Debug.LogWarning($"{name}: Failed to randomize {target.name} without overlap. Keeping its original position.");
+    }
+
+    Vector3 ResolveCandidatePosition(RandomizationTarget config, Bounds placementBounds, float minX, float maxX, float minZ, float maxZ, Vector3 originalPosition, AnchorData anchor)
+    {
+        Vector3 candidate;
+
+        if (!config.preserveNeighborhood) {
+            candidate = new Vector3(
+                Random.Range(minX, maxX),
+                keepOriginalYPosition ? originalPosition.y : placementBounds.center.y,
+                Random.Range(minZ, maxZ)
+            );
+            return candidate;
+        }
+
+        Vector2 localRange = config.localOffsetRange == Vector2.zero ? defaultLocalOffsetRange : config.localOffsetRange;
+        float distanceLeft = Mathf.Abs(anchor.position.x - placementBounds.min.x);
+        float distanceRight = Mathf.Abs(placementBounds.max.x - anchor.position.x);
+        float distanceBottom = Mathf.Abs(anchor.position.z - placementBounds.min.z);
+        float distanceTop = Mathf.Abs(placementBounds.max.z - anchor.position.z);
+
+        bool nearLeft = distanceLeft <= wallAnchorThreshold;
+        bool nearRight = distanceRight <= wallAnchorThreshold;
+        bool nearBottom = distanceBottom <= wallAnchorThreshold;
+        bool nearTop = distanceTop <= wallAnchorThreshold;
+
+        candidate = anchor.position;
+        candidate.y = keepOriginalYPosition ? originalPosition.y : placementBounds.center.y;
+
+        if (nearLeft || nearRight) {
+            float anchoredX = nearLeft
+                ? placementBounds.min.x + Mathf.Clamp(distanceLeft, roomPadding, roomPadding + config.wallOffsetTolerance)
+                : placementBounds.max.x - Mathf.Clamp(distanceRight, roomPadding, roomPadding + config.wallOffsetTolerance);
+            candidate.x = anchoredX;
+            candidate.z = anchor.position.z + Random.Range(-localRange.y, localRange.y);
+        }
+        else {
+            candidate.x = anchor.position.x + Random.Range(-localRange.x, localRange.x);
+        }
+
+        if (nearBottom || nearTop) {
+            float anchoredZ = nearBottom
+                ? placementBounds.min.z + Mathf.Clamp(distanceBottom, roomPadding, roomPadding + config.wallOffsetTolerance)
+                : placementBounds.max.z - Mathf.Clamp(distanceTop, roomPadding, roomPadding + config.wallOffsetTolerance);
+            candidate.z = anchoredZ;
+            if (!(nearLeft || nearRight)) {
+                candidate.x = anchor.position.x + Random.Range(-localRange.x, localRange.x);
+            }
+        }
+        else if (!(nearLeft || nearRight)) {
+            candidate.z = anchor.position.z + Random.Range(-localRange.y, localRange.y);
+        }
+
+        candidate.x = Mathf.Clamp(candidate.x, minX, maxX);
+        candidate.z = Mathf.Clamp(candidate.z, minZ, maxZ);
+        return candidate;
+    }
+
+    float ResolveYaw(RandomizationTarget config, float anchorYaw)
+    {
+        if (!config.randomizeYaw) {
+            return anchorYaw;
+        }
+
+        if (config.useQuarterTurns) {
+            int[] offsets = { -90, 0, 90, 180 };
+            return anchorYaw + offsets[Random.Range(0, offsets.Length)];
+        }
+
+        float yawJitter = config.maxYawJitter > 0f ? config.maxYawJitter : defaultMaxYawJitter;
+        return anchorYaw + Random.Range(-yawJitter, yawJitter);
+    }
+
+    AnchorData GetOrCreateAnchor(Transform target)
+    {
+        if (anchorCache.TryGetValue(target, out AnchorData cachedAnchor)) {
+            return cachedAnchor;
+        }
+
+        cachedAnchor = new AnchorData {
+            position = target.position,
+            rotation = target.rotation
+        };
+        anchorCache[target] = cachedAnchor;
+        return cachedAnchor;
     }
 
     bool OverlapsExisting(Vector3 candidate, float radius)
@@ -219,7 +358,7 @@ public class EnvironmentRandomizer : MonoBehaviour
         return Mathf.Max(0.2f, Mathf.Max(bounds.extents.x, bounds.extents.z));
     }
 
-    bool TryGetPlacementBounds(out Bounds placementBounds)
+    public bool TryGetPlacementBounds(out Bounds placementBounds)
     {
         if (floorCollider != null) {
             placementBounds = floorCollider.bounds;

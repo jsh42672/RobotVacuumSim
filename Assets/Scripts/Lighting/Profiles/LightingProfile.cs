@@ -18,4 +18,12 @@ public class LightingProfile : ScriptableObject
     [Range(0f, 2f)] public float ambientIntensity = 1f;
     public Color fogColor = new Color(0.85f, 0.88f, 0.92f, 1f);
     public bool enableFog;
+
+    [Header("Liquid Response")]
+    public bool affectLiquids = true;
+    public Color liquidTint = Color.white;
+    [Range(0.5f, 2f)] public float liquidBrightness = 1f;
+    [Range(0.5f, 1.5f)] public float liquidOpacityMultiplier = 1f;
+    [Range(0.5f, 2.5f)] public float liquidSpecularBoost = 1.1f;
+    [Range(0.5f, 1.5f)] public float frozenProxyOpacityMultiplier = 1f;
 }

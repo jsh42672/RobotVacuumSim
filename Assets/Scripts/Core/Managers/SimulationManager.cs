@@ -45,10 +45,13 @@ public class SimulationManager : MonoBehaviour
     public RenderTexture robotViewDebugTexture;
     public Vector2 debugOverlaySize = new Vector2(360f, 220f);
     public Vector2 debugOverlayMargin = new Vector2(24f, 24f);
+    public float debugOverlayTopSafeOffset = 32f;
     public KeyCode toggleRobotViewDebugOverlayKey = KeyCode.F2;
     public KeyCode refreshRobotViewDebugKey = KeyCode.F6;
+    public KeyCode swapRobotViewScreenKey = KeyCode.F1;
 
     [Header("Robot View Detection Debug")]
+    public bool showRobotViewAnalysisOverlay = false;
     public bool enableRobotViewMaskOverlay = true;
     public bool enableGroundTruthBoundingBoxes = true;
     public bool enableModelPredictionBoundingBoxes = true;
@@ -64,18 +67,26 @@ public class SimulationManager : MonoBehaviour
 
     [Header("Robot Detection Loop")]
     public bool notifyRobotControllerFromPredictions = true;
+    public bool notifyRobotControllerFromGroundTruth = true;
+    public bool suppressGroundTruthDetectionWhenPredictionsExist = true;
+    [Range(0.0005f, 0.25f)] public float groundTruthDetectionMinNormalizedArea = 0.008f;
     public bool autoCaptureOnRobotDetection = true;
 
     private readonly List<GameObject> groundTruthBoundingBoxPool = new List<GameObject>();
     private readonly List<GameObject> modelPredictionBoundingBoxPool = new List<GameObject>();
 
     private GameObject robotViewDebugRoot;
+    private RawImage swappedFullscreenImage;
     private RawImage robotViewDebugImage;
     private RawImage robotViewMaskImage;
     private RectTransform groundTruthBoundingBoxLayer;
     private RectTransform modelPredictionBoundingBoxLayer;
     private Text robotViewHeaderLabel;
+    private Text debugShortcutLabel;
     private Font builtInFont;
+    private Camera thirdPersonPreviewCamera;
+    private RenderTexture thirdPersonPreviewTexture;
+    private bool isRobotViewSwappedToMainScreen;
 
     private RobotViewGroundTruthAnalyzer robotViewAnalyzer;
     private RobotViewDatasetCaptureService datasetCaptureService;
@@ -84,6 +95,19 @@ public class SimulationManager : MonoBehaviour
 
     private float nextRobotViewAnalysisTime;
     private float nextRobotViewCaptureTime;
+
+    void Awake()
+    {
+        // NavMesh는 다른 Start()보다 먼저 빌드해야 RobotController.Start()에서 유효한 NavMesh를 찾을 수 있음
+        if (buildNavMeshOnStart && navMeshSurface != null) {
+            navMeshSurface.collectObjects = navMeshCollectObjects;
+            navMeshSurface.layerMask = navMeshBuildLayerMask;
+            navMeshSurface.useGeometry = navMeshCollectGeometry;
+            navMeshSurface.ignoreNavMeshAgent = ignoreNavMeshAgentsWhileBuilding;
+            navMeshSurface.ignoreNavMeshObstacle = ignoreNavMeshObstaclesWhileBuilding;
+            navMeshSurface.BuildNavMesh();
+        }
+    }
 
     void Start()
     {
@@ -98,12 +122,17 @@ public class SimulationManager : MonoBehaviour
     void OnDisable()
     {
         UnbindRobotDetectionEvents();
+        ReleaseThirdPersonPreviewResources();
     }
 
     void Update()
     {
         if (enableRobotViewDebugOverlay && Input.GetKeyDown(toggleRobotViewDebugOverlayKey)) {
             ToggleRobotViewDebugOverlay();
+        }
+
+        if (enableRobotViewDebugOverlay && Input.GetKeyDown(swapRobotViewScreenKey)) {
+            ToggleRobotViewSwap();
         }
 
         if (Input.GetKeyDown(refreshRobotViewDebugKey)) {
@@ -135,6 +164,15 @@ public class SimulationManager : MonoBehaviour
             CaptureRobotViewFrame();
             nextRobotViewCaptureTime = Time.unscaledTime + Mathf.Max(0.05f, continuousDatasetCaptureInterval);
         }
+
+        UpdateDebugShortcutPanel();
+    }
+
+    void LateUpdate()
+    {
+        if (isRobotViewSwappedToMainScreen) {
+            UpdateThirdPersonPreviewCamera();
+        }
     }
 
     [ContextMenu("Initialize Scenario")]
@@ -152,25 +190,12 @@ public class SimulationManager : MonoBehaviour
             environmentRandomizer.ApplyRandomization();
         }
 
-        if (buildNavMeshOnStart && navMeshSurface != null) {
-            navMeshSurface.collectObjects = navMeshCollectObjects;
-            navMeshSurface.layerMask = navMeshBuildLayerMask;
-            navMeshSurface.useGeometry = navMeshCollectGeometry;
-            navMeshSurface.ignoreNavMeshAgent = ignoreNavMeshAgentsWhileBuilding;
-            navMeshSurface.ignoreNavMeshObstacle = ignoreNavMeshObstaclesWhileBuilding;
-            navMeshSurface.BuildNavMesh();
-        }
-
         if (applyLightingOnStart && lightingManager != null) {
             lightingManager.ApplyActiveProfile();
         }
 
         if (spawnLiquidsOnStart && liquidSpawner != null) {
             liquidSpawner.SpawnLiquids();
-        }
-
-        if (enableRobotAutonomy && robotController != null) {
-            robotController.InitializeRobot();
         }
 
         if (enableRobotCameraCapture && robotDownCamera != null) {
@@ -190,6 +215,8 @@ public class SimulationManager : MonoBehaviour
         RefreshRobotViewAnalysis(force: true);
     }
 
+    public void RefreshRobotViewAnalysisNow() => RefreshRobotViewAnalysis(force: true);
+
     [ContextMenu("Refresh Robot View Debug Overlay")]
     public void SetupRobotViewDebugOverlay()
     {
@@ -206,12 +233,11 @@ public class SimulationManager : MonoBehaviour
             CreateRobotViewDebugOverlay();
         }
 
-        if (robotViewDebugImage != null) {
-            robotViewDebugImage.texture = debugTexture;
-        }
+        RefreshRobotViewDisplayTargets();
 
         SetRobotViewDebugOverlayVisible(debugOverlayVisibleOnStart);
         UpdateRobotViewHeader();
+        UpdateDebugShortcutPanel();
     }
 
     [ContextMenu("Toggle Robot View Debug Overlay")]
@@ -223,6 +249,16 @@ public class SimulationManager : MonoBehaviour
         }
 
         SetRobotViewDebugOverlayVisible(!robotViewDebugRoot.activeSelf);
+    }
+
+    [ContextMenu("Swap Robot View / Main View")]
+    public void ToggleRobotViewSwap()
+    {
+        isRobotViewSwappedToMainScreen = !isRobotViewSwappedToMainScreen;
+        EnsureThirdPersonPreviewCamera();
+        RefreshRobotViewDisplayTargets();
+        UpdateRobotViewHeader();
+        UpdateDebugShortcutPanel();
     }
 
     [ContextMenu("Capture Robot View Frame")]
@@ -271,8 +307,8 @@ public class SimulationManager : MonoBehaviour
         panelRect.anchorMin = new Vector2(1f, 1f);
         panelRect.anchorMax = new Vector2(1f, 1f);
         panelRect.pivot = new Vector2(1f, 1f);
-        panelRect.sizeDelta = debugOverlaySize + new Vector2(24f, 44f);
-        panelRect.anchoredPosition = new Vector2(-debugOverlayMargin.x, -debugOverlayMargin.y);
+        panelRect.sizeDelta = debugOverlaySize + new Vector2(24f, 96f);
+        panelRect.anchoredPosition = new Vector2(-debugOverlayMargin.x, -(debugOverlayMargin.y + debugOverlayTopSafeOffset));
 
         Image panelImage = panelRect.gameObject.AddComponent<Image>();
         panelImage.color = new Color(0f, 0f, 0f, 0.6f);
@@ -282,26 +318,35 @@ public class SimulationManager : MonoBehaviour
         labelRect.anchorMin = new Vector2(0f, 1f);
         labelRect.anchorMax = new Vector2(1f, 1f);
         labelRect.pivot = new Vector2(0.5f, 1f);
-        labelRect.offsetMin = new Vector2(12f, -30f);
+        labelRect.offsetMin = new Vector2(12f, -58f);
         labelRect.offsetMax = new Vector2(-12f, -8f);
 
         robotViewHeaderLabel = labelRect.gameObject.AddComponent<Text>();
-        robotViewHeaderLabel.alignment = TextAnchor.MiddleLeft;
-        robotViewHeaderLabel.fontSize = 15;
+        robotViewHeaderLabel.alignment = TextAnchor.UpperLeft;
+        robotViewHeaderLabel.fontSize = 14;
         robotViewHeaderLabel.color = new Color(0.92f, 0.95f, 1f, 0.95f);
         robotViewHeaderLabel.raycastTarget = false;
         robotViewHeaderLabel.font = GetBuiltInFont();
+        robotViewHeaderLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
+        robotViewHeaderLabel.verticalOverflow = VerticalWrapMode.Overflow;
 
         RectTransform imageRect = CreateUiElement("Viewport", panelRect).GetComponent<RectTransform>();
         imageRect.anchorMin = new Vector2(0f, 0f);
         imageRect.anchorMax = new Vector2(1f, 1f);
         imageRect.pivot = new Vector2(0.5f, 0.5f);
         imageRect.offsetMin = new Vector2(12f, 12f);
-        imageRect.offsetMax = new Vector2(-12f, -36f);
+        imageRect.offsetMax = new Vector2(-12f, -64f);
 
         AspectRatioFitter aspectFitter = imageRect.gameObject.AddComponent<AspectRatioFitter>();
         aspectFitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
         aspectFitter.aspectRatio = debugOverlaySize.x / Mathf.Max(1f, debugOverlaySize.y);
+
+        swappedFullscreenImage = CreateUiElement("SwappedFullscreenRobotView", robotViewDebugRoot.transform).AddComponent<RawImage>();
+        StretchToParent(swappedFullscreenImage.rectTransform);
+        swappedFullscreenImage.color = Color.white;
+        swappedFullscreenImage.raycastTarget = false;
+        swappedFullscreenImage.enabled = false;
+        swappedFullscreenImage.transform.SetAsFirstSibling();
 
         robotViewDebugImage = CreateUiElement("RobotView", imageRect).AddComponent<RawImage>();
         StretchToParent(robotViewDebugImage.rectTransform);
@@ -318,6 +363,32 @@ public class SimulationManager : MonoBehaviour
 
         modelPredictionBoundingBoxLayer = CreateUiElement("ModelPredictionBoxes", imageRect).GetComponent<RectTransform>();
         StretchToParent(modelPredictionBoundingBoxLayer);
+
+        RectTransform shortcutRect = CreateUiElement("ShortcutPanel", robotViewDebugRoot.transform).GetComponent<RectTransform>();
+        shortcutRect.anchorMin = new Vector2(0f, 1f);
+        shortcutRect.anchorMax = new Vector2(0f, 1f);
+        shortcutRect.pivot = new Vector2(0f, 1f);
+        shortcutRect.sizeDelta = new Vector2(360f, 180f);
+        shortcutRect.anchoredPosition = new Vector2(18f, -18f);
+
+        Image shortcutBg = shortcutRect.gameObject.AddComponent<Image>();
+        shortcutBg.color = new Color(0f, 0f, 0f, 0.45f);
+        shortcutBg.raycastTarget = false;
+
+        RectTransform shortcutTextRect = CreateUiElement("ShortcutText", shortcutRect).GetComponent<RectTransform>();
+        shortcutTextRect.anchorMin = Vector2.zero;
+        shortcutTextRect.anchorMax = Vector2.one;
+        shortcutTextRect.offsetMin = new Vector2(10f, 10f);
+        shortcutTextRect.offsetMax = new Vector2(-10f, -10f);
+
+        debugShortcutLabel = shortcutTextRect.gameObject.AddComponent<Text>();
+        debugShortcutLabel.font = GetBuiltInFont();
+        debugShortcutLabel.fontSize = 14;
+        debugShortcutLabel.alignment = TextAnchor.UpperLeft;
+        debugShortcutLabel.color = new Color(0.92f, 0.95f, 1f, 0.95f);
+        debugShortcutLabel.raycastTarget = false;
+        debugShortcutLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
+        debugShortcutLabel.verticalOverflow = VerticalWrapMode.Overflow;
     }
 
     void RefreshRobotViewAnalysis(bool force)
@@ -340,14 +411,18 @@ public class SimulationManager : MonoBehaviour
         latestRobotViewAnalysis = robotViewAnalyzer.Analyze(captureCamera, debugTexture);
         latestPredictionResults = ResolveLatestPredictionResults();
         nextRobotViewAnalysisTime = Time.unscaledTime + Mathf.Max(0.02f, robotViewAnalysisInterval);
+        RefreshRobotViewDisplayTargets();
+
+        bool showAnalysisOverlay = showRobotViewAnalysisOverlay;
 
         if (robotViewMaskImage != null) {
-            robotViewMaskImage.enabled = enableRobotViewMaskOverlay;
-            robotViewMaskImage.texture = enableRobotViewMaskOverlay && latestRobotViewAnalysis != null ? latestRobotViewAnalysis.maskTexture : null;
+            robotViewMaskImage.enabled = showAnalysisOverlay && enableRobotViewMaskOverlay;
+            robotViewMaskImage.texture = showAnalysisOverlay && enableRobotViewMaskOverlay && latestRobotViewAnalysis != null ? latestRobotViewAnalysis.maskTexture : null;
         }
 
-        DrawGroundTruthBoundingBoxes(latestRobotViewAnalysis);
-        DrawModelPredictionBoundingBoxes(latestPredictionResults);
+        DrawGroundTruthBoundingBoxes(showAnalysisOverlay ? latestRobotViewAnalysis : null);
+        DrawModelPredictionBoundingBoxes(showAnalysisOverlay ? latestPredictionResults : null);
+        TryNotifyRobotControllerFromGroundTruth();
         UpdateRobotViewHeader();
     }
 
@@ -530,6 +605,11 @@ public class SimulationManager : MonoBehaviour
         return robotDownCamera != null ? robotDownCamera.CaptureCamera : null;
     }
 
+    Camera ResolveMainViewCamera()
+    {
+        return Camera.main;
+    }
+
     bool ShouldAnalyzeRobotView()
     {
         return enableRobotViewDebugOverlay || enableRobotViewDatasetCapture;
@@ -562,11 +642,142 @@ public class SimulationManager : MonoBehaviour
         int gtCount = latestRobotViewAnalysis != null ? latestRobotViewAnalysis.detections.Count : 0;
         int predictionCount = latestPredictionResults != null ? latestPredictionResults.Count : 0;
         string robotState = robotController != null ? robotController.CurrentStateLabel : "No Robot";
+        string cameraMode = ResolveMainViewCamera() != null && ResolveMainViewCamera().TryGetComponent(out CameraController controller)
+            ? controller.CurrentModeLabel
+            : "카메라";
         string captureStatus = enableRobotViewDatasetCapture
             ? (continuousDatasetCapture ? "REC ON  (F9 Stop / F8 Snapshot)" : "REC OFF  (F9 Start / F8 Snapshot)")
             : "REC Disabled";
+        string overlayStatus = showRobotViewAnalysisOverlay ? "Overlay ON" : "Raw View";
+        string swapStatus = isRobotViewSwappedToMainScreen ? "Swapped" : "Inset";
 
-        robotViewHeaderLabel.text = $"Robot View  (F2 Toggle / F6 Refresh)\nState: {robotState}  GT: {gtCount}  PRED: {predictionCount}   {captureStatus}";
+        robotViewHeaderLabel.text = showRobotViewAnalysisOverlay
+            ? $"Robot View  (F2 Toggle / F6 Refresh / F1 Swap)\nState: {robotState}   Cam: {cameraMode}   GT: {gtCount}   PRED: {predictionCount}\n{overlayStatus}   {swapStatus}   {captureStatus}"
+            : $"Robot View  (F2 Toggle / F6 Refresh / F1 Swap)\nState: {robotState}   Cam: {cameraMode}   {overlayStatus}\n{swapStatus}   {captureStatus}";
+    }
+
+    void RefreshRobotViewDisplayTargets()
+    {
+        if (robotViewDebugImage == null) {
+            return;
+        }
+
+        RenderTexture robotTexture = ResolveRobotViewTexture();
+        EnsureThirdPersonPreviewCamera();
+
+        if (isRobotViewSwappedToMainScreen) {
+            if (swappedFullscreenImage != null) {
+                swappedFullscreenImage.enabled = robotTexture != null;
+                swappedFullscreenImage.texture = robotTexture;
+            }
+
+            robotViewDebugImage.texture = thirdPersonPreviewTexture;
+        }
+        else {
+            if (swappedFullscreenImage != null) {
+                swappedFullscreenImage.enabled = false;
+                swappedFullscreenImage.texture = null;
+            }
+
+            robotViewDebugImage.texture = robotTexture;
+        }
+    }
+
+    void EnsureThirdPersonPreviewCamera()
+    {
+        Camera mainViewCamera = ResolveMainViewCamera();
+        if (mainViewCamera == null) {
+            return;
+        }
+
+        RenderTexture robotTexture = ResolveRobotViewTexture();
+        int width = robotTexture != null ? robotTexture.width : 512;
+        int height = robotTexture != null ? robotTexture.height : 512;
+
+        if (thirdPersonPreviewTexture == null || thirdPersonPreviewTexture.width != width || thirdPersonPreviewTexture.height != height) {
+            if (thirdPersonPreviewTexture != null) {
+                thirdPersonPreviewTexture.Release();
+            }
+
+            thirdPersonPreviewTexture = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
+            thirdPersonPreviewTexture.name = "ThirdPersonPreview";
+            thirdPersonPreviewTexture.Create();
+        }
+
+        if (thirdPersonPreviewCamera == null) {
+            GameObject previewCameraObject = new GameObject("ThirdPersonPreviewCamera");
+            previewCameraObject.hideFlags = HideFlags.HideAndDontSave;
+            thirdPersonPreviewCamera = previewCameraObject.AddComponent<Camera>();
+            thirdPersonPreviewCamera.enabled = false;
+        }
+
+        thirdPersonPreviewCamera.CopyFrom(mainViewCamera);
+        thirdPersonPreviewCamera.transform.position = mainViewCamera.transform.position;
+        thirdPersonPreviewCamera.transform.rotation = mainViewCamera.transform.rotation;
+        thirdPersonPreviewCamera.targetTexture = thirdPersonPreviewTexture;
+        thirdPersonPreviewCamera.enabled = false;
+    }
+
+    void UpdateThirdPersonPreviewCamera()
+    {
+        Camera mainViewCamera = ResolveMainViewCamera();
+        if (mainViewCamera == null) {
+            return;
+        }
+
+        EnsureThirdPersonPreviewCamera();
+        if (thirdPersonPreviewCamera == null) {
+            return;
+        }
+
+        thirdPersonPreviewCamera.CopyFrom(mainViewCamera);
+        thirdPersonPreviewCamera.transform.position = mainViewCamera.transform.position;
+        thirdPersonPreviewCamera.transform.rotation = mainViewCamera.transform.rotation;
+        thirdPersonPreviewCamera.targetTexture = thirdPersonPreviewTexture;
+        thirdPersonPreviewCamera.Render();
+    }
+
+    void UpdateDebugShortcutPanel()
+    {
+        if (debugShortcutLabel == null) {
+            return;
+        }
+
+        string cameraMode = ResolveMainViewCamera() != null && ResolveMainViewCamera().TryGetComponent(out CameraController controller)
+            ? controller.CurrentModeLabel
+            : "카메라";
+        string robotMode = robotController != null && robotController.IsManualControlEnabled ? "수동 조종" : "자율 주행";
+        string speedMode = robotController != null && robotController.IsDebugSpeedBoostEnabled ? "5x" : "1x";
+        string speedKey = "`";
+
+        debugShortcutLabel.text =
+            "Debug Shortcuts\n" +
+            $"F1  화면 스왑 ({(isRobotViewSwappedToMainScreen ? "Robot Main" : "Robot Inset")})\n" +
+            "F2  Robot View 표시/숨김\n" +
+            "F3  탐색률 HUD 표시/숨김\n" +
+            $"F4  메인카메라 모드 전환 ({cameraMode})\n" +
+            $"F5  로봇 수동 조종 전환 ({robotMode})\n" +
+            "F6  Robot View 새로고침\n" +
+            "F8  현재 프레임 저장\n" +
+            "F9  연속 저장 토글\n" +
+            "F10 발표 UI 토글\n" +
+            $"F11 로봇 속도 토글 ({speedMode})\n" +
+            "F12 액체 프록시 진단 토글\n" +
+            $"{speedKey}  배속 전환";
+    }
+
+    void ReleaseThirdPersonPreviewResources()
+    {
+        if (thirdPersonPreviewTexture != null) {
+            thirdPersonPreviewTexture.Release();
+            Destroy(thirdPersonPreviewTexture);
+            thirdPersonPreviewTexture = null;
+        }
+
+        if (thirdPersonPreviewCamera != null) {
+            Destroy(thirdPersonPreviewCamera.gameObject);
+            thirdPersonPreviewCamera = null;
+        }
     }
 
     Font GetBuiltInFont()
@@ -615,5 +826,55 @@ public class SimulationManager : MonoBehaviour
 
         RefreshRobotViewAnalysis(force: true);
         CaptureRobotViewFrame();
+    }
+
+    void TryNotifyRobotControllerFromGroundTruth()
+    {
+        if (!notifyRobotControllerFromGroundTruth || robotController == null || latestRobotViewAnalysis == null) {
+            return;
+        }
+
+        if (suppressGroundTruthDetectionWhenPredictionsExist && latestPredictionResults != null && latestPredictionResults.Count > 0) {
+            return;
+        }
+
+        List<YoloDetectionResult> convertedDetections = ConvertGroundTruthDetections(latestRobotViewAnalysis);
+        if (convertedDetections.Count == 0) {
+            return;
+        }
+
+        bool accepted = robotController.NotifyDetection(convertedDetections);
+        if (!accepted || !autoCaptureOnRobotDetection) {
+            return;
+        }
+
+        CaptureRobotViewFrame();
+    }
+
+    List<YoloDetectionResult> ConvertGroundTruthDetections(RobotViewAnalysisResult analysisResult)
+    {
+        List<YoloDetectionResult> results = new List<YoloDetectionResult>();
+        if (analysisResult == null || analysisResult.detections == null) {
+            return results;
+        }
+
+        for (int i = 0; i < analysisResult.detections.Count; i++) {
+            RobotViewLiquidDetection detection = analysisResult.detections[i];
+            Rect normalizedRect = ToRect(detection.normalizedRect);
+            float normalizedArea = normalizedRect.width * normalizedRect.height;
+            if (normalizedArea < groundTruthDetectionMinNormalizedArea) {
+                continue;
+            }
+
+            results.Add(new YoloDetectionResult {
+                label = detection.label,
+                classIndex = i,
+                confidence = Mathf.Clamp01(Mathf.Lerp(0.72f, 0.98f, Mathf.InverseLerp(groundTruthDetectionMinNormalizedArea, 0.12f, normalizedArea))),
+                normalizedRect = normalizedRect,
+                pixelRect = ToRect(detection.pixelRect)
+            });
+        }
+
+        return results;
     }
 }

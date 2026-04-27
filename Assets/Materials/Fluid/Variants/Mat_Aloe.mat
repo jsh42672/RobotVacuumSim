@@ -78,7 +78,7 @@ Material:
     - _Metallic: 0
     - _Mode: 0
     - _OcclusionStrength: 1
-    - _Opacity: 0.35
+    - _Opacity: 1
     - _Parallax: 0.02
     - _PhongExponent: 128
     - _ReflectionStrength: 0.25
@@ -91,7 +91,7 @@ Material:
     m_Colors:
     - _Color: {r: 1, g: 1, b: 1, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
-    - _FoamColor: {r: 1, g: 1, b: 1, a: 1}
+    - _FoamColor: {r: 0.5672077, g: 0.86889946, b: 0.6702513, a: 0.58}
     - _PrimaryColor: {r: 0.3546921, g: 0.78741235, b: 0.49190512, a: 0.58}
     - _SecondaryColor: {r: 0.033104762, g: 0.2956998, b: 0.09462964, a: 0.18}
     - _SpecularColor: {r: 1, g: 1, b: 1, a: 1}

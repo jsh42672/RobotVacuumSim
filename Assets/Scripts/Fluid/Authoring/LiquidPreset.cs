@@ -40,6 +40,10 @@ public class LiquidPreset : ScriptableObject
     public float surfaceFlattenStrength = 22.984f;
     public float spreadLimitRadiusMultiplier = 1.08f;
     public float spreadLimitStrength = 18f;
+    [Header("Height Profile")]
+    [Range(0f, 1f)] public float edgeHeightDrop = 0.65f;
+    [Range(0f, 1f)] public float edgeHeightStartNormalized = 0.45f;
+    [Range(0.5f, 4f)] public float edgeHeightExponent = 1.6f;
 
     [Header("Edge Fill Mask")]
     public bool useFrozenProxyRenderer = true;

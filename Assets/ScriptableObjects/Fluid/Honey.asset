@@ -43,9 +43,12 @@ MonoBehaviour:
   surfaceFlattenStrength: 18
   spreadLimitRadiusMultiplier: 0.95
   spreadLimitStrength: 30
+  edgeHeightDrop: 0.42
+  edgeHeightStartNormalized: 0.5
+  edgeHeightExponent: 1.35
   useFrozenProxyRenderer: 1
   frozenProxyRadiusScale: 0.98
   frozenProxyHeightOffset: 0.01
-  frozenProxyOpacity: 0.28
+  frozenProxyOpacity: 0.095
   autoFreezeSimulation: 1
   freezeAfterSeconds: 1.2

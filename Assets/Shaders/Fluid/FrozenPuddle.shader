@@ -14,7 +14,7 @@ Shader "Hidden/FrozenPuddle"
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
         Blend SrcAlpha OneMinusSrcAlpha
-        ZWrite Off
+        ZWrite On
         ZTest LEqual
         Cull Off
         Offset -1, -1

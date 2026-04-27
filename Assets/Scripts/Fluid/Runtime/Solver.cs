@@ -29,6 +29,8 @@ public class Solver : MonoBehaviour
     public float floorRayStartHeight = 10f;
     public float floorRayDistance = 30f;
     public float floorSurfaceOffset = 0.02f;
+    [Range(0f, 1f)] public float minimumFloorNormalY = 0.7f;
+    public bool preferLowestDetectedSurface = true;
 
     [Header("Puddle Preset")]
     public bool usePuddlePreset = true;
@@ -56,6 +58,9 @@ public class Solver : MonoBehaviour
     public float spreadLimitStrength = 0f;
     public float settledSurfaceHeight = 0.06f;
     public float surfaceFlattenStrength = 18f;
+    [Range(0f, 1f)] public float edgeHeightDrop = 0.65f;
+    [Range(0f, 1f)] public float edgeHeightStartNormalized = 0.45f;
+    [Range(0.5f, 4f)] public float edgeHeightExponent = 1.6f;
     public float clickSpawnSize = 1.2f;
     public float clickSpawnHeight = 0.25f;
     public float clickDropSpeed = 0.5f;
@@ -70,6 +75,21 @@ public class Solver : MonoBehaviour
     public float frozenProxyHeightOffset = 0.012f;
     public float frozenProxyOpacity = 0.38f;
 
+    [Header("Render Mode")]
+    public bool useGpuParticleRenderer = false;
+    public float proxyVisibilityBoostWhenGpuDisabled = 0.95f;
+    public float proxyMinOpacityWhenGpuDisabled = 0.06f;
+    public float proxyExtraHeightWhenGpuDisabled = 0.006f;
+
+    [Header("Proxy Diagnostics")]
+    public bool enableProxyDiagnosticsShortcut = true;
+    public KeyCode toggleProxyDiagnosticKey = KeyCode.F12;
+    public bool debugForceOpaqueProxy = false;
+    public Color debugProxyColor = new Color(0.1f, 1f, 0.35f, 0.92f);
+    public bool debugUse3DMarker = true;
+    public float debugMarkerHeight = 0.12f;
+    public float debugMarkerRadiusScale = 0.35f;
+
     public ComputeShader solverShader;
 
     public Shader renderShader;
@@ -83,6 +103,13 @@ public class Solver : MonoBehaviour
 
     public Color primaryColor;
     public Color secondaryColor;
+
+    [Header("Lighting Response")]
+    public Color liquidLightingTint = Color.white;
+    public float liquidLightingBrightness = 1f;
+    public float liquidLightingOpacityMultiplier = 1f;
+    public float liquidLightingSpecularBoost = 1f;
+    public float frozenProxyOpacityMultiplier = 1f;
 
     private Material renderMatTemplate;
     private bool ownsRuntimeRenderMaterial;
@@ -134,10 +161,14 @@ public class Solver : MonoBehaviour
     private bool commandBufferAttached = false;
     private Camera cachedMainCamera;
     private GameObject frozenProxyObject;
+    private Mesh frozenProxyMesh;
     private MeshFilter frozenProxyMeshFilter;
     private MeshRenderer frozenProxyMeshRenderer;
-    private Mesh frozenProxyMesh;
     private Material frozenProxyMaterial;
+    private GameObject diagnosticMarkerObject;
+    private MeshRenderer diagnosticMarkerRenderer;
+    private MeshFilter diagnosticMarkerMeshFilter;
+    private Material diagnosticMarkerMaterial;
 
     Vector4 GetPlaneEq(Vector3 p, Vector3 n) {
         return new Vector4(n.x, n.y, n.z, -Vector3.Dot(p, n));
@@ -181,13 +212,13 @@ public class Solver : MonoBehaviour
 
         float outlineScale =
             1f +
-            coarse * irregularity * 0.34f +
-            medium * irregularity * 0.22f +
-            jagged * irregularity * 0.18f * jaggedBoost +
-            sharpSpikes * irregularity * 0.12f +
-            smoothLobe * irregularity * 0.18f;
+            coarse * irregularity * 0.24f +
+            medium * irregularity * 0.15f +
+            jagged * irregularity * 0.08f * jaggedBoost +
+            sharpSpikes * irregularity * 0.035f +
+            smoothLobe * irregularity * 0.12f;
 
-        return Mathf.Clamp(outlineScale, 0.52f, 1.55f);
+        return Mathf.Clamp(outlineScale, 0.76f, 1.22f);
     }
 
     float GetRenderRadius()
@@ -199,13 +230,50 @@ public class Solver : MonoBehaviour
 
     bool TryDetectFloor(Vector3 worldPosition, out float detectedFloorY) {
         Vector3 rayStart = new Vector3(worldPosition.x, worldPosition.y + floorRayStartHeight, worldPosition.z);
-        if (Physics.Raycast(rayStart, Vector3.down, out RaycastHit hit, floorRayDistance, floorMask, QueryTriggerInteraction.Ignore)) {
-            detectedFloorY = hit.point.y + floorSurfaceOffset;
-            return true;
+        RaycastHit[] hits = Physics.RaycastAll(rayStart, Vector3.down, floorRayDistance, floorMask, QueryTriggerInteraction.Ignore);
+
+        if (hits == null || hits.Length == 0) {
+            detectedFloorY = floorY;
+            return false;
         }
 
-        detectedFloorY = floorY;
-        return false;
+        float selectedY = float.MaxValue;
+        bool foundCandidate = false;
+
+        for (int i = 0; i < hits.Length; i++) {
+            RaycastHit hit = hits[i];
+
+            if (hit.collider == null || hit.collider.transform.IsChildOf(transform)) {
+                continue;
+            }
+
+            if (hit.normal.y < minimumFloorNormalY) {
+                continue;
+            }
+
+            float candidateY = hit.point.y;
+
+            if (!foundCandidate) {
+                selectedY = candidateY;
+                foundCandidate = true;
+                continue;
+            }
+
+            if (preferLowestDetectedSurface) {
+                selectedY = Mathf.Min(selectedY, candidateY);
+            }
+            else {
+                selectedY = Mathf.Max(selectedY, candidateY);
+            }
+        }
+
+        if (!foundCandidate) {
+            detectedFloorY = floorY;
+            return false;
+        }
+
+        detectedFloorY = selectedY + floorSurfaceOffset;
+        return true;
     }
 
     void SetPuddleCenterAndFloor(Vector3 center, bool detectFloor) {
@@ -300,10 +368,35 @@ public class Solver : MonoBehaviour
             renderMat.SetBuffer("principle", principleBuffer);
         }
 
-        renderMat.SetColor("_PrimaryColor", primaryColor.linear);
-        renderMat.SetColor("_SecondaryColor", secondaryColor.linear);
+        renderMat.SetColor("_PrimaryColor", GetLitPrimaryColor().linear);
+        renderMat.SetColor("_SecondaryColor", GetLitSecondaryColor().linear);
+        if (renderMat.HasProperty("_FoamColor")) {
+            renderMat.SetColor("_FoamColor", GetFoamColor().linear);
+        }
+        if (renderMat.HasProperty("_SpecularColor")) {
+            renderMat.SetColor("_SpecularColor", GetSpecularColor().linear);
+        }
+        if (renderMat.HasProperty("_Opacity")) {
+            renderMat.SetFloat("_Opacity", Mathf.Clamp01(liquidLightingOpacityMultiplier));
+        }
         renderMat.SetInt("usePositionSmoothing", usePositionSmoothing ? 1 : 0);
         renderMat.SetFloat("radius", GetRenderRadius());
+    }
+
+    public void ApplyLightingResponse(Color tint, float brightness, float opacityMultiplier, float specularBoost, float nextFrozenProxyOpacityMultiplier)
+    {
+        liquidLightingTint = tint;
+        liquidLightingBrightness = Mathf.Max(0.1f, brightness);
+        liquidLightingOpacityMultiplier = Mathf.Clamp(opacityMultiplier, 0.05f, 2f);
+        liquidLightingSpecularBoost = Mathf.Max(0.1f, specularBoost);
+        frozenProxyOpacityMultiplier = Mathf.Clamp(nextFrozenProxyOpacityMultiplier, 0.05f, 2f);
+        RefreshRenderMaterialBindings();
+        UpdateFrozenProxyAppearance();
+    }
+
+    public void ResetLightingResponse()
+    {
+        ApplyLightingResponse(Color.white, 1f, 1f, 1f, 1f);
     }
 
     void ReleaseRuntimeRenderMaterial() {
@@ -345,6 +438,10 @@ public class Solver : MonoBehaviour
     }
 
     void SetCommandBufferActive(bool active) {
+        if (!useGpuParticleRenderer) {
+            active = false;
+        }
+
         Camera mainCamera = GetMainCamera();
         if (mainCamera == null || commandBuffer == null) {
             return;
@@ -387,7 +484,80 @@ public class Solver : MonoBehaviour
         mesh.triangles = triangles;
         mesh.RecalculateNormals();
         mesh.RecalculateBounds();
+        // Give the otherwise-flat disc a small thickness in bounds so frustum culling
+        // does not drop it when viewed at shallow angles.
+        mesh.bounds = new Bounds(Vector3.zero, new Vector3(2.1f, 0.08f, 2.1f));
         return mesh;
+    }
+
+    Material CreateVisibleProxyMaterial()
+    {
+        Shader proxyShader = Shader.Find("Sprites/Default");
+        if (proxyShader == null) {
+            proxyShader = Shader.Find("Unlit/Color");
+        }
+        if (proxyShader == null) {
+            proxyShader = Shader.Find("Universal Render Pipeline/Unlit");
+        }
+        if (proxyShader == null) {
+            proxyShader = Shader.Find("Universal Render Pipeline/Simple Lit");
+        }
+        if (proxyShader == null) {
+            proxyShader = Shader.Find("Universal Render Pipeline/Lit");
+        }
+        if (proxyShader == null) {
+            proxyShader = Shader.Find("Standard");
+        }
+
+        if (proxyShader == null) {
+            return null;
+        }
+
+        Material material = new Material(proxyShader);
+        material.name = $"{name} Visible Proxy";
+
+        if (material.HasProperty("_Surface")) {
+            material.SetFloat("_Surface", 1f);
+        }
+        if (material.HasProperty("_Blend")) {
+            material.SetFloat("_Blend", 0f);
+        }
+        if (material.HasProperty("_AlphaClip")) {
+            material.SetFloat("_AlphaClip", 0f);
+        }
+        if (material.HasProperty("_SrcBlend")) {
+            material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+        }
+        if (material.HasProperty("_DstBlend")) {
+            material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+        }
+        if (material.HasProperty("_ZWrite")) {
+            material.SetFloat("_ZWrite", 1f);
+        }
+        if (material.HasProperty("_Cull")) {
+            material.SetFloat("_Cull", (float)CullMode.Off);
+        }
+        if (material.HasProperty("_Smoothness")) {
+            material.SetFloat("_Smoothness", 0.72f);
+        }
+        if (material.HasProperty("_Metallic")) {
+            material.SetFloat("_Metallic", 0f);
+        }
+        if (material.HasProperty("_SpecColor")) {
+            material.SetColor("_SpecColor", Color.white * 0.25f);
+        }
+        if (material.HasProperty("_EmissionColor")) {
+            material.SetColor("_EmissionColor", Color.black);
+        }
+        if (material.HasProperty("_MainTex")) {
+            material.SetTexture("_MainTex", Texture2D.whiteTexture);
+        }
+        if (material.HasProperty("_BaseMap")) {
+            material.SetTexture("_BaseMap", Texture2D.whiteTexture);
+        }
+
+        material.renderQueue = 3000;
+        return material;
     }
 
     void EnsureFrozenProxyRenderer() {
@@ -395,36 +565,75 @@ public class Solver : MonoBehaviour
             return;
         }
 
-        frozenProxyObject = new GameObject($"{name}_FrozenProxy");
+        frozenProxyObject = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        frozenProxyObject.name = $"{name}_FrozenProxy";
         frozenProxyObject.transform.SetParent(transform, false);
+        Collider frozenCollider = frozenProxyObject.GetComponent<Collider>();
+        if (frozenCollider != null) {
+            Destroy(frozenCollider);
+        }
 
-        frozenProxyMeshFilter = frozenProxyObject.AddComponent<MeshFilter>();
-        frozenProxyMeshRenderer = frozenProxyObject.AddComponent<MeshRenderer>();
+        frozenProxyMeshFilter = frozenProxyObject.GetComponent<MeshFilter>();
+        frozenProxyMeshRenderer = frozenProxyObject.GetComponent<MeshRenderer>();
 
-        frozenProxyMesh = CreateFrozenProxyMesh();
-        frozenProxyMesh.name = $"{name}_FrozenProxyMesh";
-        frozenProxyMeshFilter.sharedMesh = frozenProxyMesh;
-
-        Shader proxyShader = Shader.Find("Hidden/FrozenPuddle");
-
-        if (proxyShader != null) {
-            frozenProxyMaterial = new Material(proxyShader);
-            frozenProxyMaterial.name = $"{name} Frozen Proxy";
+        frozenProxyMaterial = CreateVisibleProxyMaterial();
+        if (frozenProxyMaterial != null) {
             frozenProxyMeshRenderer.sharedMaterial = frozenProxyMaterial;
         }
 
         frozenProxyMeshRenderer.shadowCastingMode = ShadowCastingMode.Off;
         frozenProxyMeshRenderer.receiveShadows = false;
         frozenProxyMeshRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
-        frozenProxyMeshRenderer.enabled = proxyShader != null;
+        frozenProxyMeshRenderer.allowOcclusionWhenDynamic = false;
+        frozenProxyMeshRenderer.enabled = frozenProxyMaterial != null;
 
-        if (proxyShader == null) {
-            Debug.LogWarning("Hidden/FrozenPuddle shader was not found. Edge fill mask has been disabled.");
+        if (frozenProxyMaterial == null) {
+            Debug.LogWarning("A visible puddle proxy shader could not be created. Liquid proxy rendering has been disabled.");
             useFrozenProxyRenderer = false;
         }
 
-        frozenProxyObject.SetActive(useFrozenProxyRenderer && proxyShader != null);
+        frozenProxyObject.SetActive(useFrozenProxyRenderer && frozenProxyMaterial != null);
         UpdateFrozenProxyAppearance();
+    }
+
+    void EnsureDiagnosticMarker()
+    {
+        if (diagnosticMarkerObject != null) {
+            return;
+        }
+
+        diagnosticMarkerObject = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        diagnosticMarkerObject.name = $"{name}_DiagnosticMarker";
+        diagnosticMarkerObject.transform.SetParent(transform, false);
+
+        Collider diagnosticCollider = diagnosticMarkerObject.GetComponent<Collider>();
+        if (diagnosticCollider != null) {
+            Destroy(diagnosticCollider);
+        }
+
+        diagnosticMarkerMeshFilter = diagnosticMarkerObject.GetComponent<MeshFilter>();
+        diagnosticMarkerRenderer = diagnosticMarkerObject.GetComponent<MeshRenderer>();
+
+        Shader diagnosticShader = Shader.Find("Sprites/Default");
+        if (diagnosticShader == null) {
+            diagnosticShader = Shader.Find("Unlit/Color");
+        }
+        if (diagnosticShader != null) {
+            diagnosticMarkerMaterial = new Material(diagnosticShader);
+            diagnosticMarkerMaterial.name = $"{name} Diagnostic Marker";
+            if (diagnosticMarkerMaterial.HasProperty("_Color")) {
+                diagnosticMarkerMaterial.SetColor("_Color", debugProxyColor);
+            }
+            if (diagnosticMarkerMaterial.HasProperty("_MainTex")) {
+                diagnosticMarkerMaterial.SetTexture("_MainTex", Texture2D.whiteTexture);
+            }
+            diagnosticMarkerRenderer.sharedMaterial = diagnosticMarkerMaterial;
+        }
+
+        diagnosticMarkerRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        diagnosticMarkerRenderer.receiveShadows = false;
+        diagnosticMarkerRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+        diagnosticMarkerObject.SetActive(false);
     }
 
     void UpdateFrozenProxyAppearance() {
@@ -432,12 +641,21 @@ public class Solver : MonoBehaviour
             return;
         }
 
-        frozenProxyObject.transform.position = new Vector3(puddleCenter.x, floorY + frozenProxyHeightOffset, puddleCenter.z);
+        float effectiveHeightOffset = frozenProxyHeightOffset;
+        if (!useGpuParticleRenderer) {
+            effectiveHeightOffset += proxyExtraHeightWhenGpuDisabled;
+        }
+
+        float aspectX = 1f + puddleEllipticity;
+        float aspectZ = Mathf.Max(0.6f, 1f - puddleEllipticity * 0.75f);
+
+        frozenProxyObject.transform.position = new Vector3(puddleCenter.x, floorY + effectiveHeightOffset, puddleCenter.z);
         frozenProxyObject.transform.rotation = Quaternion.identity;
+        float proxyThickness = Mathf.Clamp(settledSurfaceHeight * 0.075f, 0.0018f, 0.008f);
         frozenProxyObject.transform.localScale = new Vector3(
-            puddleRadius * frozenProxyRadiusScale,
-            1f,
-            puddleRadius * frozenProxyRadiusScale
+            puddleRadius * frozenProxyRadiusScale * aspectX * 2.03f,
+            proxyThickness,
+            puddleRadius * frozenProxyRadiusScale * aspectZ * 2.03f
         );
         frozenProxyObject.SetActive(useFrozenProxyRenderer);
 
@@ -445,19 +663,21 @@ public class Solver : MonoBehaviour
             return;
         }
 
-        float centerHash = Mathf.Abs(Mathf.Sin(Vector3.Dot(puddleCenter, new Vector3(12.9898f, 78.233f, 37.719f))) * 43758.5453f);
-        float rotation = Mathf.Repeat(centerHash * 4.7123f, Mathf.PI * 2f);
-        float aspectX = 1f + puddleEllipticity;
-        float aspectZ = Mathf.Max(0.6f, 1f - puddleEllipticity * 0.75f);
-        float irregularity = Mathf.Clamp01(puddleEdgeIrregularity);
-        float edgeWidth = Mathf.Lerp(0.07f, 0.16f, irregularity);
-        float fillFeather = Mathf.Lerp(0.2f, 0.38f, irregularity);
+        Color litPrimaryColor = GetLitPrimaryColor();
+        Color litSecondaryColor = GetLitSecondaryColor();
+        Color fillColor = Color.Lerp(litPrimaryColor, litSecondaryColor, 0.35f);
 
-        Color fillColor = Color.Lerp(primaryColor, secondaryColor, 0.35f);
-        fillColor = Color.Lerp(fillColor, Color.white, 0.14f);
-        fillColor.a = 1f;
-        Color edgeColor = Color.Lerp(primaryColor, Color.black, 0.22f);
-        edgeColor.a = 1f;
+        float opacity = frozenProxyOpacity * frozenProxyOpacityMultiplier;
+        if (!useGpuParticleRenderer) {
+            opacity = Mathf.Max(proxyMinOpacityWhenGpuDisabled, opacity * proxyVisibilityBoostWhenGpuDisabled);
+        }
+
+        if (debugForceOpaqueProxy) {
+            fillColor = debugProxyColor;
+            opacity = Mathf.Max(opacity, debugProxyColor.a);
+        }
+
+        fillColor.a = Mathf.Clamp01(opacity);
 
         if (frozenProxyMaterial.HasProperty("_BaseColor")) {
             frozenProxyMaterial.SetColor("_BaseColor", fillColor);
@@ -465,41 +685,91 @@ public class Solver : MonoBehaviour
         if (frozenProxyMaterial.HasProperty("_Color")) {
             frozenProxyMaterial.SetColor("_Color", fillColor);
         }
-        if (frozenProxyMaterial.HasProperty("_FillColor")) {
-            frozenProxyMaterial.SetColor("_FillColor", fillColor);
-        }
-        if (frozenProxyMaterial.HasProperty("_EdgeColor")) {
-            frozenProxyMaterial.SetColor("_EdgeColor", edgeColor);
+        if (frozenProxyMaterial.HasProperty("_BaseMap")) {
+            frozenProxyMaterial.SetTexture("_BaseMap", Texture2D.whiteTexture);
         }
         if (frozenProxyMaterial.HasProperty("_Opacity")) {
-            frozenProxyMaterial.SetFloat("_Opacity", frozenProxyOpacity);
+            frozenProxyMaterial.SetFloat("_Opacity", Mathf.Clamp01(opacity));
         }
-        if (frozenProxyMaterial.HasProperty("_ShapeParams")) {
-            frozenProxyMaterial.SetVector("_ShapeParams", new Vector4(aspectX, aspectZ, edgeWidth, fillFeather));
-        }
-        if (frozenProxyMaterial.HasProperty("_NoiseParams")) {
-            frozenProxyMaterial.SetVector("_NoiseParams", new Vector4(centerHash * 4.2f + 0.31f, centerHash * 7.9f + 0.73f, irregularity, Mathf.Lerp(2.0f, 3.8f, irregularity)));
-        }
-        if (frozenProxyMaterial.HasProperty("_DetailParams")) {
-            frozenProxyMaterial.SetVector("_DetailParams", new Vector4(rotation, Mathf.Lerp(5.5f, 8.5f, irregularity), Mathf.Lerp(0.08f, 0.24f, irregularity), Mathf.Lerp(8f, 15f, irregularity)));
-        }
-        if (frozenProxyMaterial.HasProperty("_Surface")) {
-            frozenProxyMaterial.SetFloat("_Surface", 0f);
-        }
-        if (frozenProxyMaterial.HasProperty("_ZWrite")) {
-            frozenProxyMaterial.SetFloat("_ZWrite", 1f);
-        }
-        if (frozenProxyMaterial.HasProperty("_Smoothness")) {
-            frozenProxyMaterial.SetFloat("_Smoothness", 0.75f);
-        }
-        if (frozenProxyMaterial.HasProperty("_Metallic")) {
-            frozenProxyMaterial.SetFloat("_Metallic", 0f);
-        }
+
         frozenProxyMaterial.renderQueue = 3000;
+
+        if (debugUse3DMarker) {
+            EnsureDiagnosticMarker();
+        }
+
+        if (diagnosticMarkerObject != null) {
+            float markerRadius = Mathf.Max(0.08f, puddleRadius * frozenProxyRadiusScale * debugMarkerRadiusScale);
+            diagnosticMarkerObject.transform.position = new Vector3(
+                puddleCenter.x,
+                floorY + effectiveHeightOffset + debugMarkerHeight * 0.5f,
+                puddleCenter.z
+            );
+            diagnosticMarkerObject.transform.rotation = Quaternion.identity;
+            diagnosticMarkerObject.transform.localScale = new Vector3(markerRadius, debugMarkerHeight * 0.5f, markerRadius);
+            diagnosticMarkerObject.SetActive(debugForceOpaqueProxy && debugUse3DMarker);
+
+            if (diagnosticMarkerMaterial != null && diagnosticMarkerMaterial.HasProperty("_Color")) {
+                diagnosticMarkerMaterial.SetColor("_Color", debugProxyColor);
+            }
+        }
+    }
+
+    Color GetLitPrimaryColor()
+    {
+        return ApplyLightingToColor(primaryColor);
+    }
+
+    Color GetLitSecondaryColor()
+    {
+        return ApplyLightingToColor(secondaryColor);
+    }
+
+    Color GetFoamColor()
+    {
+        Color foamColor = Color.Lerp(GetLitPrimaryColor(), Color.white, 0.4f);
+        foamColor.a = Mathf.Clamp01(Mathf.Max(primaryColor.a, secondaryColor.a));
+        return foamColor;
+    }
+
+    Color GetSpecularColor()
+    {
+        Color specularColor = Color.Lerp(liquidLightingTint, Color.white, 0.45f);
+        specularColor *= Mathf.Max(0.1f, liquidLightingBrightness * liquidLightingSpecularBoost);
+        specularColor.a = 1f;
+        return specularColor;
+    }
+
+    Color ApplyLightingToColor(Color baseColor)
+    {
+        Color litColor = new Color(
+            baseColor.r * liquidLightingTint.r,
+            baseColor.g * liquidLightingTint.g,
+            baseColor.b * liquidLightingTint.b,
+            baseColor.a
+        );
+        litColor *= liquidLightingBrightness;
+        litColor.a = baseColor.a;
+        return litColor;
+    }
+
+    void ToggleProxyDiagnosticMode()
+    {
+        debugForceOpaqueProxy = !debugForceOpaqueProxy;
+        UpdateFrozenProxyAppearance();
+
+        string shaderName = frozenProxyMaterial != null && frozenProxyMaterial.shader != null
+            ? frozenProxyMaterial.shader.name
+            : "None";
+
+        Debug.Log(
+            $"{name} proxy diagnostic {(debugForceOpaqueProxy ? "ON" : "OFF")} | " +
+            $"active={useFrozenProxyRenderer} shader={shaderName} " +
+            $"pos={frozenProxyObject?.transform.position} scale={frozenProxyObject?.transform.localScale}");
     }
 
     void SetFrozenRenderMode(bool frozen) {
-        SetCommandBufferActive(true);
+        SetCommandBufferActive(useGpuParticleRenderer);
         EnsureFrozenProxyRenderer();
         UpdateFrozenProxyAppearance();
 
@@ -538,6 +808,9 @@ public class Solver : MonoBehaviour
         solverShader.SetFloat("spreadLimitStrength", spreadLimitStrength);
         solverShader.SetFloat("settledSurfaceHeight", settledSurfaceHeight);
         solverShader.SetFloat("surfaceFlattenStrength", surfaceFlattenStrength);
+        solverShader.SetFloat("edgeHeightDrop", edgeHeightDrop);
+        solverShader.SetFloat("edgeHeightStartNormalized", edgeHeightStartNormalized);
+        solverShader.SetFloat("edgeHeightExponent", edgeHeightExponent);
         solverShader.SetVector("puddleCenter", new Vector4(puddleCenter.x, puddleCenter.y, puddleCenter.z, 0));
         solverShader.SetFloat("moveAreaSize", clickSpawnSize);
 
@@ -639,9 +912,7 @@ public class Solver : MonoBehaviour
             float theta = sample * goldenAngle;
             float edgeWave = EvaluateOutlineScale(theta, irregularity, centerHash, phaseA, phaseB);
 
-            float packedT = Mathf.Pow(t, 0.38f);
-            float edgeShellBase = 1f - Mathf.Pow(1f - t, 2.1f) * 0.06f;
-            packedT = Mathf.Lerp(packedT, edgeShellBase, edgeBand * 0.88f);
+            float packedT = Mathf.Sqrt(t);
 
             float baseRadius = Mathf.Max(0.08f, puddleRadius) * Mathf.Lerp(1f, edgeWave, edgeBlend);
             Vector2 planarLocal = new Vector2(
@@ -649,14 +920,13 @@ public class Solver : MonoBehaviour
                 Mathf.Sin(theta) * packedT * baseRadius * aspectZ
             );
 
-            float shellPhase = Mathf.Repeat(sample * 0.6180339f + layer * 0.173f + centerHash * 1.91f, 1f);
-            float shellInset = Mathf.Lerp(0.995f, Mathf.Lerp(0.985f, 0.935f, shellPhase), edgeBand);
-            planarLocal *= shellInset;
+            float edgeInset = Mathf.Lerp(0.998f, 0.972f, edgeBand);
+            planarLocal *= edgeInset;
 
-            float localJitter = Mathf.Lerp(jitter * 0.16f, jitter * 0.012f, edgeBlend);
+            float localJitter = Mathf.Lerp(jitter * 0.11f, jitter * 0.02f, edgeBlend);
             planarLocal += Random.insideUnitCircle * localJitter;
 
-            float inset = Mathf.Lerp(0.992f, 0.952f, edgeBlend);
+            float inset = Mathf.Lerp(0.996f, 0.972f, edgeBlend);
             float normalizedEdge = Mathf.Sqrt(
                 Mathf.Pow(planarLocal.x / Mathf.Max(0.0001f, baseRadius * aspectX * inset), 2f) +
                 Mathf.Pow(planarLocal.y / Mathf.Max(0.0001f, baseRadius * aspectZ * inset), 2f)
@@ -795,11 +1065,14 @@ public class Solver : MonoBehaviour
         };
         screenQuadMesh.triangles = new int[6] { 0, 1, 2, 2, 3, 0 };
 
-        commandBuffer = new CommandBuffer();
-        commandBuffer.name = "Fluid Render";
+        if (useGpuParticleRenderer) {
+            commandBuffer = new CommandBuffer();
+            commandBuffer.name = "Fluid Render";
 
-        UpdateCommandBuffer();
-        SetCommandBufferActive(true);
+            UpdateCommandBuffer();
+            SetCommandBufferActive(true);
+        }
+
         EnsureFrozenProxyRenderer();
         UpdateFrozenProxyAppearance();
         SetFrozenRenderMode(false);
@@ -809,6 +1082,14 @@ public class Solver : MonoBehaviour
     void Update() {
             // Update solver.
         {
+            if (enableProxyDiagnosticsShortcut && Input.GetKeyDown(toggleProxyDiagnosticKey)) {
+                ToggleProxyDiagnosticMode();
+            }
+
+            if (!useGpuParticleRenderer && commandBufferAttached) {
+                SetCommandBufferActive(false);
+            }
+
             UpdateParams();
             if (!paused) {
                 simulationTime += Time.deltaTime;
@@ -924,6 +1205,10 @@ public class Solver : MonoBehaviour
     }
 
     void UpdateCommandBuffer() {
+        if (!useGpuParticleRenderer || commandBuffer == null) {
+            return;
+        }
+
         commandBuffer.Clear();
 
         int[] worldPosBufferIds = new int[] {
@@ -998,7 +1283,7 @@ public class Solver : MonoBehaviour
     }
 
     void LateUpdate() {
-        if (!commandBufferAttached) {
+        if (!useGpuParticleRenderer || !commandBufferAttached) {
             return;
         }
 
@@ -1037,6 +1322,8 @@ public class Solver : MonoBehaviour
         ReleaseRuntimeRenderMaterial();
         if (frozenProxyMaterial != null) Destroy(frozenProxyMaterial);
         if (frozenProxyMesh != null) Destroy(frozenProxyMesh);
+        if (diagnosticMarkerMaterial != null) Destroy(diagnosticMarkerMaterial);
+        if (diagnosticMarkerObject != null) Destroy(diagnosticMarkerObject);
         if (frozenProxyObject != null) Destroy(frozenProxyObject);
     }
 }
