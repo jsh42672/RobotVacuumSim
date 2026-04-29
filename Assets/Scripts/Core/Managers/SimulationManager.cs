@@ -43,7 +43,7 @@ public class SimulationManager : MonoBehaviour
     public bool enableRobotViewDebugOverlay = true;
     public bool debugOverlayVisibleOnStart = true;
     public RenderTexture robotViewDebugTexture;
-    public Vector2 debugOverlaySize = new Vector2(360f, 220f);
+    public Vector2 debugOverlaySize = new Vector2(512f, 512f);
     public Vector2 debugOverlayMargin = new Vector2(24f, 24f);
     public float debugOverlayTopSafeOffset = 32f;
     public KeyCode toggleRobotViewDebugOverlayKey = KeyCode.F2;
@@ -307,39 +307,28 @@ public class SimulationManager : MonoBehaviour
         panelRect.anchorMin = new Vector2(1f, 1f);
         panelRect.anchorMax = new Vector2(1f, 1f);
         panelRect.pivot = new Vector2(1f, 1f);
-        panelRect.sizeDelta = debugOverlaySize + new Vector2(24f, 96f);
+        panelRect.sizeDelta = debugOverlaySize + new Vector2(24f, 24f);
         panelRect.anchoredPosition = new Vector2(-debugOverlayMargin.x, -(debugOverlayMargin.y + debugOverlayTopSafeOffset));
 
         Image panelImage = panelRect.gameObject.AddComponent<Image>();
         panelImage.color = new Color(0f, 0f, 0f, 0.6f);
         panelImage.raycastTarget = false;
 
-        RectTransform labelRect = CreateUiElement("Label", panelRect).GetComponent<RectTransform>();
-        labelRect.anchorMin = new Vector2(0f, 1f);
-        labelRect.anchorMax = new Vector2(1f, 1f);
-        labelRect.pivot = new Vector2(0.5f, 1f);
-        labelRect.offsetMin = new Vector2(12f, -58f);
-        labelRect.offsetMax = new Vector2(-12f, -8f);
-
-        robotViewHeaderLabel = labelRect.gameObject.AddComponent<Text>();
-        robotViewHeaderLabel.alignment = TextAnchor.UpperLeft;
-        robotViewHeaderLabel.fontSize = 14;
-        robotViewHeaderLabel.color = new Color(0.92f, 0.95f, 1f, 0.95f);
-        robotViewHeaderLabel.raycastTarget = false;
-        robotViewHeaderLabel.font = GetBuiltInFont();
-        robotViewHeaderLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
-        robotViewHeaderLabel.verticalOverflow = VerticalWrapMode.Overflow;
+        robotViewHeaderLabel = null;
 
         RectTransform imageRect = CreateUiElement("Viewport", panelRect).GetComponent<RectTransform>();
         imageRect.anchorMin = new Vector2(0f, 0f);
         imageRect.anchorMax = new Vector2(1f, 1f);
         imageRect.pivot = new Vector2(0.5f, 0.5f);
         imageRect.offsetMin = new Vector2(12f, 12f);
-        imageRect.offsetMax = new Vector2(-12f, -64f);
+        imageRect.offsetMax = new Vector2(-12f, -12f);
 
         AspectRatioFitter aspectFitter = imageRect.gameObject.AddComponent<AspectRatioFitter>();
         aspectFitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-        aspectFitter.aspectRatio = debugOverlaySize.x / Mathf.Max(1f, debugOverlaySize.y);
+        RenderTexture robotTexture = ResolveRobotViewTexture();
+        aspectFitter.aspectRatio = robotTexture != null
+            ? robotTexture.width / Mathf.Max(1f, robotTexture.height)
+            : 1f;
 
         swappedFullscreenImage = CreateUiElement("SwappedFullscreenRobotView", robotViewDebugRoot.transform).AddComponent<RawImage>();
         StretchToParent(swappedFullscreenImage.rectTransform);
@@ -368,7 +357,7 @@ public class SimulationManager : MonoBehaviour
         shortcutRect.anchorMin = new Vector2(0f, 1f);
         shortcutRect.anchorMax = new Vector2(0f, 1f);
         shortcutRect.pivot = new Vector2(0f, 1f);
-        shortcutRect.sizeDelta = new Vector2(360f, 180f);
+        shortcutRect.sizeDelta = new Vector2(360f, 120f);
         shortcutRect.anchoredPosition = new Vector2(18f, -18f);
 
         Image shortcutBg = shortcutRect.gameObject.AddComponent<Image>();
@@ -754,15 +743,9 @@ public class SimulationManager : MonoBehaviour
             "Debug Shortcuts\n" +
             $"F1  화면 스왑 ({(isRobotViewSwappedToMainScreen ? "Robot Main" : "Robot Inset")})\n" +
             "F2  Robot View 표시/숨김\n" +
-            "F3  탐색률 HUD 표시/숨김\n" +
             $"F4  메인카메라 모드 전환 ({cameraMode})\n" +
             $"F5  로봇 수동 조종 전환 ({robotMode})\n" +
-            "F6  Robot View 새로고침\n" +
-            "F8  현재 프레임 저장\n" +
-            "F9  연속 저장 토글\n" +
-            "F10 발표 UI 토글\n" +
             $"F11 로봇 속도 토글 ({speedMode})\n" +
-            "F12 액체 프록시 진단 토글\n" +
             $"{speedKey}  배속 전환";
     }
 
