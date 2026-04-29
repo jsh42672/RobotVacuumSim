@@ -12,13 +12,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3d5ee3580d084a4f9d731e5941ec7c8f, type: 3}
   m_Name: LightingDebugCool
   m_EditorClassIdentifier: Assembly-CSharp::LightingProfile
-  displayName: Debug Cool Spot
+  displayName: Debug Cool Directional
   primaryLightLocalPosition: {x: 0, y: 2.85, z: 0}
-  primaryLightEulerAngles: {x: 90, y: 0, z: 0}
-  lightColor: {r: 0.92, g: 0.96, b: 1, a: 1}
+  primaryLightEulerAngles: {x: 50, y: -30, z: 0}
+  lightColor: {r: 1, g: 1, b: 1, a: 1}
   useColorTemperature: 1
-  colorTemperature: 7200
-  intensity: 8.5
+  colorTemperature: 6500
+  intensity: 1.5
   ambientLightColor: {r: 0.08, g: 0.09, b: 0.12, a: 1}
   ambientIntensity: 0.15
   fogColor: {r: 0.08, g: 0.09, b: 0.12, a: 1}

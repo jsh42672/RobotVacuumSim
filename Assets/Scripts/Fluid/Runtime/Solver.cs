@@ -77,8 +77,8 @@ public class Solver : MonoBehaviour
 
     [Header("Render Mode")]
     public bool useGpuParticleRenderer = false;
-    public float proxyVisibilityBoostWhenGpuDisabled = 0.95f;
-    public float proxyMinOpacityWhenGpuDisabled = 0.06f;
+    public float proxyVisibilityBoostWhenGpuDisabled = 1.35f;
+    public float proxyMinOpacityWhenGpuDisabled = 0.18f;
     public float proxyExtraHeightWhenGpuDisabled = 0.006f;
 
     [Header("Proxy Diagnostics")]
@@ -492,7 +492,10 @@ public class Solver : MonoBehaviour
 
     Material CreateVisibleProxyMaterial()
     {
-        Shader proxyShader = Shader.Find("Sprites/Default");
+        Shader proxyShader = Shader.Find("Hidden/FrozenPuddle");
+        if (proxyShader == null) {
+            proxyShader = Shader.Find("Sprites/Default");
+        }
         if (proxyShader == null) {
             proxyShader = Shader.Find("Unlit/Color");
         }
@@ -538,7 +541,16 @@ public class Solver : MonoBehaviour
             material.SetFloat("_Cull", (float)CullMode.Off);
         }
         if (material.HasProperty("_Smoothness")) {
-            material.SetFloat("_Smoothness", 0.72f);
+            material.SetFloat("_Smoothness", 0.92f);
+        }
+        if (material.HasProperty("_SceneColorBlend")) {
+            material.SetFloat("_SceneColorBlend", 0.55f);
+        }
+        if (material.HasProperty("_RefractionStrength")) {
+            material.SetFloat("_RefractionStrength", 0.025f);
+        }
+        if (material.HasProperty("_NormalStrength")) {
+            material.SetFloat("_NormalStrength", 0.7f);
         }
         if (material.HasProperty("_Metallic")) {
             material.SetFloat("_Metallic", 0f);
@@ -682,6 +694,14 @@ public class Solver : MonoBehaviour
         if (frozenProxyMaterial.HasProperty("_BaseColor")) {
             frozenProxyMaterial.SetColor("_BaseColor", fillColor);
         }
+        if (frozenProxyMaterial.HasProperty("_FillColor")) {
+            frozenProxyMaterial.SetColor("_FillColor", fillColor);
+        }
+        if (frozenProxyMaterial.HasProperty("_EdgeColor")) {
+            Color edgeColor = Color.Lerp(fillColor, Color.white, 0.35f);
+            edgeColor.a = Mathf.Clamp01(opacity * 0.75f);
+            frozenProxyMaterial.SetColor("_EdgeColor", edgeColor);
+        }
         if (frozenProxyMaterial.HasProperty("_Color")) {
             frozenProxyMaterial.SetColor("_Color", fillColor);
         }
@@ -690,6 +710,27 @@ public class Solver : MonoBehaviour
         }
         if (frozenProxyMaterial.HasProperty("_Opacity")) {
             frozenProxyMaterial.SetFloat("_Opacity", Mathf.Clamp01(opacity));
+        }
+        if (frozenProxyMaterial.HasProperty("_ShapeParams")) {
+            frozenProxyMaterial.SetVector("_ShapeParams", new Vector4(aspectX, aspectZ, 0.35f, 0.55f));
+        }
+        if (frozenProxyMaterial.HasProperty("_NoiseParams")) {
+            frozenProxyMaterial.SetVector("_NoiseParams", new Vector4(puddleCenter.x, puddleCenter.z, Mathf.Clamp01(puddleEdgeIrregularity), 2.4f));
+        }
+        if (frozenProxyMaterial.HasProperty("_DetailParams")) {
+            frozenProxyMaterial.SetVector("_DetailParams", new Vector4(0f, 6f, 0.2f, 11f));
+        }
+        if (frozenProxyMaterial.HasProperty("_SceneColorBlend")) {
+            frozenProxyMaterial.SetFloat("_SceneColorBlend", 0.55f);
+        }
+        if (frozenProxyMaterial.HasProperty("_RefractionStrength")) {
+            frozenProxyMaterial.SetFloat("_RefractionStrength", 0.025f);
+        }
+        if (frozenProxyMaterial.HasProperty("_NormalStrength")) {
+            frozenProxyMaterial.SetFloat("_NormalStrength", 0.7f);
+        }
+        if (frozenProxyMaterial.HasProperty("_Smoothness")) {
+            frozenProxyMaterial.SetFloat("_Smoothness", 0.92f);
         }
 
         frozenProxyMaterial.renderQueue = 3000;

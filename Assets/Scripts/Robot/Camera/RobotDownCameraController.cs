@@ -82,6 +82,9 @@ public class RobotDownCameraController : MonoBehaviour
         captureCamera.orthographicSize = orthographicSize;
         captureCamera.fieldOfView = fieldOfView;
         captureCamera.depth = 0f;
+        captureCamera.aspect = targetTexture != null
+            ? targetTexture.width / Mathf.Max(1f, targetTexture.height)
+            : 1f;
 
         if (audioListener != null) {
             audioListener.enabled = false;
