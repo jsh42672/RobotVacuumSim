@@ -3452,6 +3452,7 @@ Transform:
   - {fileID: 1960986798}
   - {fileID: 1944232231}
   - {fileID: 410378331}
+  - {fileID: 1396510171}
   - {fileID: 779837869}
   - {fileID: 920394271}
   - {fileID: 1234500104}
@@ -4540,21 +4541,25 @@ MonoBehaviour:
   initialWarpRadius: 3
   stopWhenNavMeshMissing: 1
   useHighQualityAgentAvoidance: 1
+  tuneAgentForNarrowPassages: 1
+  narrowPassageAgentRadius: 0.16
+  narrowPassageAgentHeight: 0.22
+  narrowPassageStoppingDistance: 0.03
   enableForwardObstacleAvoidance: 1
   obstacleLayerMask:
     serializedVersion: 2
     m_Bits: 4294967295
   obstacleProbeHeight: 0.16
-  obstacleProbeRadius: 0.2
-  obstacleProbeDistance: 0.85
+  obstacleProbeRadius: 0.13
+  obstacleProbeDistance: 0.55
   obstacleProbeInterval: 0.08
   ignoreLiquidTagAsObstacle: 1
   liquidTagToIgnore: Liquid
   avoidanceForwardDistance: 0.45
-  avoidanceSideStepDistance: 0.9
+  avoidanceSideStepDistance: 0.48
   avoidanceBackStepDistance: 0.35
-  avoidanceSampleRadius: 1.2
-  avoidanceTargetMinDistance: 0.45
+  avoidanceSampleRadius: 0.8
+  avoidanceTargetMinDistance: 0.25
   pickRandomTargetIfAvoidanceFails: 1
   allowManualDebugControl: 1
   toggleManualControlKey: 286
@@ -4569,11 +4574,12 @@ MonoBehaviour:
   liquidContactLayerMask:
     serializedVersion: 2
     m_Bits: 4294967295
-  liquidContactCheckOffset: {x: 0, y: 0.08, z: 0}
-  liquidContactCheckRadius: 0.35
+  liquidContactCheckOffset: {x: 0, y: 0.025, z: 0}
+  liquidContactCheckRadius: 0.12
   liquidContactCheckInterval: 0.05
+  liquidRendererBoundsPadding: 0.015
   liquidDetectedMessage: "\uC561\uCCB4 \uAC10\uC9C0 \uB428"
-  liquidMessageDuration: 1.2
+  liquidMessageDuration: 0.5
   liquidMessageColor: {r: 0.15, g: 0.85, b: 1, a: 0.95}
   liquidMessageAnchoredPosition: {x: 0, y: -82}
   liquidMessageFontSize: 34
@@ -5023,7 +5029,7 @@ Transform:
   m_GameObject: {fileID: 1234500100}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0.12956, y: -0.099999905, z: 12.30474}
+  m_LocalPosition: {x: 0.2795596, y: -0.1500001, z: 11.85474}
   m_LocalScale: {x: 12.3, y: 0.2, z: 12.3}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -5475,6 +5481,118 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 2774220344278030320, guid: 54f4bdab5f7f4a646839876ae5be694d, type: 3}
   m_PrefabInstance: {fileID: 414740088}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1396510170
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1396510171}
+  - component: {fileID: 1396510174}
+  - component: {fileID: 1396510173}
+  - component: {fileID: 1396510172}
+  m_Layer: 0
+  m_Name: Cube (5)
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1396510171
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1396510170}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: 0.7071068, z: -0, w: 0.7071068}
+  m_LocalPosition: {x: 0.27456143, y: -1.75, z: -5.845261}
+  m_LocalScale: {x: 0.3, y: 3, z: 12.290001}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 913956223}
+  m_LocalEulerAnglesHint: {x: 0, y: 90, z: 0}
+--- !u!65 &1396510172
+BoxCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1396510170}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 0
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 3
+  m_Size: {x: 1, y: 1, z: 1}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!23 &1396510173
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1396510170}
+  m_Enabled: 1
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 882ca196d0fbac54da4fb0e6ebc172ef, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1396510174
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1396510170}
+  m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
 --- !u!1001 &1411820527
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -6420,7 +6538,7 @@ Transform:
   m_GameObject: {fileID: 1674711435}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0.12956, y: -0.099999905, z: 0.0047397614}
+  m_LocalPosition: {x: 0.2795601, y: -0.3499999, z: 0.45474052}
   m_LocalScale: {x: 12.3, y: 0.2, z: 12.3}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -8460,7 +8578,7 @@ MonoBehaviour:
   m_OverrideTileSize: 0
   m_TileSize: 256
   m_OverrideVoxelSize: 0
-  m_VoxelSize: 0.16666667
+  m_VoxelSize: 0.060000002
   m_MinRegionArea: 2
   m_NavMeshData: {fileID: 23800000, guid: 21a61451e594caf428e4c7e19e6931b0, type: 2}
   m_BuildHeightMesh: 0
@@ -8514,6 +8632,8 @@ MonoBehaviour:
   addBoxColliderWhenMissing: 1
   horizontalPadding: 0.08
   verticalPadding: 0.04
+  clampPaddingForNarrowPassages: 1
+  maxHorizontalPadding: 0.025
   minObstacleHeight: 0.25
   addNavMeshObstacle: 1
   carveNavMesh: 1

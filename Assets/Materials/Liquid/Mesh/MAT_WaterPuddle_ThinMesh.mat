@@ -25,7 +25,7 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _Alpha: 0.15
+    - _Alpha: 0.06
     - _EdgeAlphaBoost: 0.085
     - _FresnelPower: 4
     - _FresnelStrength: 0.16
