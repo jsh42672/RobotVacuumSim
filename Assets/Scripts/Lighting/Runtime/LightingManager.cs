@@ -10,6 +10,11 @@ public class LightingManager : MonoBehaviour
     public bool applyOnStart = true;
     public bool randomizeOnApply = true;
 
+    [Header("Generated Indoor Lights")]
+    public Transform generatedLightsRoot;
+    public string generatedLightPrefix = "ScenarioLight_";
+    public bool clearGeneratedLightsBeforeApply = true;
+
     [Header("Runtime Variation")]
     public bool allowRuntimeVariation;
     public Vector2 intensityMultiplierRange = new Vector2(0.9f, 1.1f);
@@ -32,6 +37,7 @@ public class LightingManager : MonoBehaviour
     private float appliedLiquidOpacityMultiplier = 1f;
     private float appliedLiquidSpecularBoost = 1f;
     private float appliedFrozenProxyOpacityMultiplier = 1f;
+    private readonly List<Light> generatedLocalLights = new List<Light>();
 
     void Start()
     {
@@ -54,6 +60,7 @@ public class LightingManager : MonoBehaviour
             ApplyRandomVariation(activeProfile);
         }
 
+        ApplyRandomLocalLights(activeProfile);
         ApplyCurrentLiquidLighting();
     }
 
@@ -68,11 +75,13 @@ public class LightingManager : MonoBehaviour
         ApplyProfile(activeProfile);
 
         if (!allowRuntimeVariation) {
+            ApplyRandomLocalLights(activeProfile);
             ApplyCurrentLiquidLighting();
             return;
         }
 
         ApplyRandomVariation(activeProfile);
+        ApplyRandomLocalLights(activeProfile);
         ApplyCurrentLiquidLighting();
     }
 
@@ -117,6 +126,150 @@ public class LightingManager : MonoBehaviour
         RenderSettings.ambientIntensity = profile.ambientIntensity;
         RenderSettings.fog = profile.enableFog;
         RenderSettings.fogColor = profile.fogColor;
+    }
+
+    void ApplyRandomLocalLights(LightingProfile profile)
+    {
+        if (profile == null || !profile.randomizeLocalLights) {
+            ClearGeneratedLightsIfNeeded();
+            return;
+        }
+
+        if (clearGeneratedLightsBeforeApply) {
+            ClearGeneratedLightsIfNeeded();
+        }
+
+        Transform root = GetOrCreateGeneratedLightsRoot();
+        int minCount = Mathf.Min(profile.localLightCountRange.x, profile.localLightCountRange.y);
+        int maxCount = Mathf.Max(profile.localLightCountRange.x, profile.localLightCountRange.y);
+        int lightCount = Random.Range(minCount, maxCount + 1);
+
+        for (int i = 0; i < lightCount; i++) {
+            GameObject lightObject = new GameObject($"{generatedLightPrefix}{i + 1:00}");
+            lightObject.transform.SetParent(root, false);
+
+            Vector3 localPosition = profile.localLightAreaCenter + new Vector3(
+                Random.Range(-profile.localLightAreaHalfExtents.x, profile.localLightAreaHalfExtents.x),
+                Random.Range(-profile.localLightAreaHalfExtents.y, profile.localLightAreaHalfExtents.y),
+                Random.Range(-profile.localLightAreaHalfExtents.z, profile.localLightAreaHalfExtents.z)
+            );
+
+            lightObject.transform.localPosition = localPosition;
+
+            Light lightComponent = lightObject.AddComponent<Light>();
+            bool useSpotLight = Random.value <= profile.spotLightProbability;
+            lightComponent.type = useSpotLight ? LightType.Spot : LightType.Point;
+            lightComponent.intensity = Random.Range(
+                Mathf.Min(profile.localLightIntensityRange.x, profile.localLightIntensityRange.y),
+                Mathf.Max(profile.localLightIntensityRange.x, profile.localLightIntensityRange.y)
+            );
+            lightComponent.range = Random.Range(
+                Mathf.Min(profile.localLightRangeRange.x, profile.localLightRangeRange.y),
+                Mathf.Max(profile.localLightRangeRange.x, profile.localLightRangeRange.y)
+            );
+            lightComponent.shadows = profile.localLightsCastShadows ? LightShadows.Soft : LightShadows.None;
+            lightComponent.useColorTemperature = true;
+            lightComponent.colorTemperature = Random.Range(
+                Mathf.Min(profile.localLightColorTemperatureRange.x, profile.localLightColorTemperatureRange.y),
+                Mathf.Max(profile.localLightColorTemperatureRange.x, profile.localLightColorTemperatureRange.y)
+            );
+
+            float temperature01 = Mathf.InverseLerp(
+                profile.localLightColorTemperatureRange.x,
+                profile.localLightColorTemperatureRange.y,
+                lightComponent.colorTemperature
+            );
+            lightComponent.color = Color.Lerp(profile.localLightWarmColor, profile.localLightCoolColor, temperature01);
+
+            if (useSpotLight) {
+                lightComponent.spotAngle = Random.Range(
+                    Mathf.Min(profile.localLightSpotAngleRange.x, profile.localLightSpotAngleRange.y),
+                    Mathf.Max(profile.localLightSpotAngleRange.x, profile.localLightSpotAngleRange.y)
+                );
+
+                Vector3 targetLocalPosition = new Vector3(
+                    localPosition.x + Random.Range(-1.1f, 1.1f),
+                    0f,
+                    localPosition.z + Random.Range(-1.1f, 1.1f)
+                );
+                Vector3 localDirection = targetLocalPosition - localPosition;
+                if (localDirection.sqrMagnitude > 0.0001f) {
+                    lightObject.transform.localRotation = Quaternion.LookRotation(localDirection.normalized, Vector3.up);
+                }
+            }
+
+            generatedLocalLights.Add(lightComponent);
+            if (!controlledLights.Contains(lightComponent)) {
+                controlledLights.Add(lightComponent);
+            }
+        }
+    }
+
+    Transform GetOrCreateGeneratedLightsRoot()
+    {
+        if (generatedLightsRoot != null) {
+            return generatedLightsRoot;
+        }
+
+        Transform existing = transform.Find("__GeneratedScenarioLights");
+        if (existing != null) {
+            generatedLightsRoot = existing;
+            return generatedLightsRoot;
+        }
+
+        GameObject rootObject = new GameObject("__GeneratedScenarioLights");
+        rootObject.transform.SetParent(transform, false);
+        generatedLightsRoot = rootObject.transform;
+        return generatedLightsRoot;
+    }
+
+    void ClearGeneratedLightsIfNeeded()
+    {
+        if (generatedLightsRoot == null) {
+            Transform existing = transform.Find("__GeneratedScenarioLights");
+            if (existing != null) {
+                generatedLightsRoot = existing;
+            }
+        }
+
+        for (int i = generatedLocalLights.Count - 1; i >= 0; i--) {
+            Light lightComponent = generatedLocalLights[i];
+            if (lightComponent == null) {
+                generatedLocalLights.RemoveAt(i);
+                continue;
+            }
+
+            controlledLights.Remove(lightComponent);
+            DestroyLightObject(lightComponent.gameObject);
+            generatedLocalLights.RemoveAt(i);
+        }
+
+        if (generatedLightsRoot == null) {
+            return;
+        }
+
+        for (int i = generatedLightsRoot.childCount - 1; i >= 0; i--) {
+            Transform child = generatedLightsRoot.GetChild(i);
+            Light lightComponent = child.GetComponent<Light>();
+            if (lightComponent != null && child.name.StartsWith(generatedLightPrefix)) {
+                controlledLights.Remove(lightComponent);
+                DestroyLightObject(child.gameObject);
+            }
+        }
+    }
+
+    void DestroyLightObject(GameObject lightObject)
+    {
+        if (lightObject == null) {
+            return;
+        }
+
+        if (Application.isPlaying) {
+            Destroy(lightObject);
+        }
+        else {
+            DestroyImmediate(lightObject);
+        }
     }
 
     void ApplyRandomVariation(LightingProfile profile)

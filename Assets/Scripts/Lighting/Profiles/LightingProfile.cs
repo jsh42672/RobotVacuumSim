@@ -19,6 +19,20 @@ public class LightingProfile : ScriptableObject
     public Color fogColor = new Color(0.85f, 0.88f, 0.92f, 1f);
     public bool enableFog;
 
+    [Header("Indoor Random Local Lights")]
+    public bool randomizeLocalLights = true;
+    public Vector2Int localLightCountRange = new Vector2Int(1, 4);
+    public Vector3 localLightAreaCenter = new Vector3(0f, 2.4f, 0f);
+    public Vector3 localLightAreaHalfExtents = new Vector3(4f, 0.35f, 4f);
+    [Range(0f, 1f)] public float spotLightProbability = 0.85f;
+    public Vector2 localLightIntensityRange = new Vector2(0.8f, 2.6f);
+    public Vector2 localLightRangeRange = new Vector2(2.5f, 6f);
+    public Vector2 localLightSpotAngleRange = new Vector2(35f, 75f);
+    public Vector2 localLightColorTemperatureRange = new Vector2(3000f, 7200f);
+    public Color localLightWarmColor = new Color(1f, 0.82f, 0.62f, 1f);
+    public Color localLightCoolColor = new Color(0.72f, 0.86f, 1f, 1f);
+    public bool localLightsCastShadows;
+
     [Header("Liquid Response")]
     public bool affectLiquids = true;
     public Color liquidTint = Color.white;
