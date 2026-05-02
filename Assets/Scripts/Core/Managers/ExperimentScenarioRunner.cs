@@ -10,6 +10,8 @@ public class ExperimentScenarioRunner : MonoBehaviour
     public RoomBuilder roomBuilder;
     public SceneAutoLayout sceneAutoLayout;
     public EnvironmentRandomizer environmentRandomizer;
+    public FloorMaterialRandomizer floorMaterialRandomizer;
+    public RobotStartRandomizer robotStartRandomizer;
     public NavMeshSurface navMeshSurface;
     public LiquidSpawner liquidSpawner;
     public LightingManager lightingManager;
@@ -24,6 +26,8 @@ public class ExperimentScenarioRunner : MonoBehaviour
     public bool rebuildEnvironment;
     public bool applyFixedLayoutBeforeRandomization;
     public bool randomizeEnvironment = true;
+    public bool randomizeFloorMaterial = true;
+    public bool randomizeRobotStart = true;
     public bool rebuildNavMesh = true;
     public bool spawnRandomLiquids = true;
     public bool randomizeLighting = true;
@@ -74,6 +78,10 @@ public class ExperimentScenarioRunner : MonoBehaviour
             environmentRandomizer.ApplyRandomization();
         }
 
+        if (randomizeFloorMaterial && floorMaterialRandomizer != null) {
+            floorMaterialRandomizer.RandomizeFloorMaterials();
+        }
+
         if (spawnRandomLiquids && liquidSpawner != null) {
             liquidSpawner.SpawnLiquids();
         }
@@ -93,7 +101,10 @@ public class ExperimentScenarioRunner : MonoBehaviour
         }
 
         if (initializeRobot && robotController != null) {
-            ResetRobotTransformIfNeeded();
+            if (!TryRandomizeRobotStartIfNeeded()) {
+                ResetRobotTransformIfNeeded();
+            }
+
             robotController.InitializeRobot();
         }
 
@@ -172,7 +183,24 @@ public class ExperimentScenarioRunner : MonoBehaviour
             environmentRandomizer = gameObject.AddComponent<EnvironmentRandomizer>();
         }
 
+        if (floorMaterialRandomizer == null) {
+            floorMaterialRandomizer = GetComponent<FloorMaterialRandomizer>();
+        }
+
+        if (floorMaterialRandomizer == null) {
+            floorMaterialRandomizer = gameObject.AddComponent<FloorMaterialRandomizer>();
+        }
+
+        if (robotStartRandomizer == null) {
+            robotStartRandomizer = GetComponent<RobotStartRandomizer>();
+        }
+
+        if (robotStartRandomizer == null) {
+            robotStartRandomizer = gameObject.AddComponent<RobotStartRandomizer>();
+        }
+
         ConfigureDefaultEnvironmentRandomizer();
+        ConfigureDefaultRobotStartRandomizer();
     }
 
     void ConfigureDefaultEnvironmentRandomizer()
@@ -200,6 +228,41 @@ public class ExperimentScenarioRunner : MonoBehaviour
         if (!environmentRandomizer.excludedRootNames.Contains("Plane")) environmentRandomizer.excludedRootNames.Add("Plane");
         if (!environmentRandomizer.excludedRootNames.Contains("SimulationSystems")) environmentRandomizer.excludedRootNames.Add("SimulationSystems");
         if (!environmentRandomizer.excludedRootNames.Contains("FluidSystem")) environmentRandomizer.excludedRootNames.Add("FluidSystem");
+    }
+
+    bool TryRandomizeRobotStartIfNeeded()
+    {
+        if (!randomizeRobotStart || robotStartRandomizer == null) {
+            return false;
+        }
+
+        return robotStartRandomizer.TryRandomizeStart(out _, out _);
+    }
+
+    void ConfigureDefaultRobotStartRandomizer()
+    {
+        if (robotStartRandomizer == null) {
+            return;
+        }
+
+        Collider floorCollider = environmentRandomizer != null ? environmentRandomizer.floorCollider : null;
+        Renderer floorRenderer = environmentRandomizer != null ? environmentRandomizer.floorRenderer : null;
+        Transform fallbackBounds = environmentRandomizer != null ? environmentRandomizer.fallbackBoundsTransform : null;
+
+        if (floorCollider == null || floorRenderer == null) {
+            GameObject floor = GameObject.Find("Plane");
+            if (floor != null) {
+                floorCollider ??= floor.GetComponent<Collider>();
+                floorRenderer ??= floor.GetComponent<Renderer>();
+            }
+        }
+
+        robotStartRandomizer.ConfigureDefaults(
+            robotController != null ? robotController.transform : null,
+            floorCollider,
+            floorRenderer,
+            fallbackBounds
+        );
     }
 
     void RandomizeExistingLiquids()
