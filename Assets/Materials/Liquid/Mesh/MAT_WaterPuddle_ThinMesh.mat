@@ -25,14 +25,14 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _Alpha: 0.06
+    - _Alpha: 0.158
     - _EdgeAlphaBoost: 0.085
     - _FresnelPower: 4
     - _FresnelStrength: 0.16
     - _NoiseScale: 1.35
     - _NormalStrength: 0.025
     - _SideAlphaBoost: 0.074
-    - _Smoothness: 0.96
+    - _Smoothness: 1
     - _SpecularAlphaBoost: 0.22
     - _SpecularStrength: 1.52
     - _ThicknessTint: 0.18
