@@ -12,6 +12,7 @@ public class ExperimentScenarioRunner : MonoBehaviour
     public EnvironmentRandomizer environmentRandomizer;
     public FloorMaterialRandomizer floorMaterialRandomizer;
     public RobotStartRandomizer robotStartRandomizer;
+    public SimulationBatchLoop simulationBatchLoop;
     public NavMeshSurface navMeshSurface;
     public LiquidSpawner liquidSpawner;
     public LightingManager lightingManager;
@@ -197,6 +198,14 @@ public class ExperimentScenarioRunner : MonoBehaviour
 
         if (robotStartRandomizer == null) {
             robotStartRandomizer = gameObject.AddComponent<RobotStartRandomizer>();
+        }
+
+        if (simulationBatchLoop == null) {
+            simulationBatchLoop = GetComponent<SimulationBatchLoop>();
+        }
+
+        if (simulationBatchLoop == null) {
+            simulationBatchLoop = gameObject.AddComponent<SimulationBatchLoop>();
         }
 
         ConfigureDefaultEnvironmentRandomizer();
