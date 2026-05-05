@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -9,7 +9,7 @@ public class PresentationWireframeUI : MonoBehaviour
 
     [Header("Auto Bootstrap")]
     public bool autoBindSceneReferences = true;
-    public bool visibleOnStart = false;
+    public bool visibleOnStart = true;
     public bool startOnSetupPage = true;
 
     [Header("Shortcuts")]
@@ -21,21 +21,24 @@ public class PresentationWireframeUI : MonoBehaviour
 
     [Header("Scene References")]
     public SimulationManager simulationManager;
-    public RobotController robotController;
+    public BasicRobotNavMovement robotMovement;
     public LightingManager lightingManager;
+    public RobotViewSegmentationSentisDetector segmentationDetector;
 
     [Header("Setup Values")]
     public string modelFileName = "SegFormer.onnx";
-    public string inputResolutionLabel = "512 × 512";
-    public string environmentLabel = "맵 A (실내)";
-    public string floorSurfaceLabel = "타일";
-    public string[] liquidLabels = { "물", "우유", "꿀", "알로에" };
+    public string inputResolutionLabel = "512 x 512";
+    public string environmentLabel = "? A (??)";
+    public string floorSurfaceLabel = "??";
+    public string[] floorLabels = { "??", "??", "???" };
+    public string[] liquidLabels = { "?", "??", "?", "???" };
+    public int selectedFloorIndex = 0;
     public int selectedLiquidIndex = 0;
     [Range(1, 5)] public int configuredLiquidCount = 3;
-    [Range(0f, 1f)] public float setupLightIntensity01 = 0.4f;
-    [Range(0f, 1f)] public float setupLightTemperature01 = 0.6f;
+    [Range(0f, 1f)] public float setupLightIntensity01 = 0.42f;
+    [Range(0f, 1f)] public float setupLightTemperature01 = 0.58f;
     public bool setupUseFixedLightPosition = true;
-    public bool setupSensitiveModeEnabled = false;
+    public bool setupNightModeEnabled = false;
     public bool setupUseRandomLiquidPlacement = true;
     public bool setupUseRandomLiquidShape = true;
 
@@ -45,7 +48,7 @@ public class PresentationWireframeUI : MonoBehaviour
     public float demoRecall = 0.79f;
     public float demoF1 = 0.83f;
     public float demoFps = 24f;
-    [Range(0f, 1f)] public float demoCoverage = 0.55f;
+    [Range(0f, 1f)] public float demoCoverage = 0.38f;
     public int demoSuccessCount = 2;
     public int demoMissedCount = 1;
     public int demoFalsePositiveCount = 0;
@@ -53,83 +56,108 @@ public class PresentationWireframeUI : MonoBehaviour
     public int demoCapturedFrames = 842;
     public string demoScenarioSeedLabel = "#0042";
 
-    // ── Colors ──────────────────────────────────────────────────────────────
-    static readonly Color CBg      = new(0.965f, 0.960f, 0.952f, 0.97f);
-    static readonly Color CSurface = new(1f, 1f, 1f, 1f);
-    static readonly Color CPanel   = new(0.985f, 0.984f, 0.980f, 1f);
-    static readonly Color CAccent  = new(0.16f, 0.44f, 0.90f, 1f);
-    static readonly Color CDark    = new(0.08f, 0.08f, 0.08f, 1f);
-    static readonly Color CMuted   = new(0.90f, 0.89f, 0.87f, 1f);
-    static readonly Color CLine    = new(0f, 0f, 0f, 0.08f);
-    static readonly Color CTextPri = new(0.10f, 0.10f, 0.10f, 1f);
-    static readonly Color CTextSec = new(0.50f, 0.50f, 0.50f, 1f);
-    static readonly Color CTextTri = new(0.65f, 0.65f, 0.65f, 1f);
-    static readonly Color CGreen   = new(0.12f, 0.55f, 0.18f, 1f);
-    static readonly Color COrange  = new(0.68f, 0.40f, 0.05f, 1f);
-    static readonly Color CBlue    = new(0.09f, 0.37f, 0.64f, 1f);
+    static readonly Color Bg = new Color(0.972f, 0.968f, 0.956f, 1f);
+    static readonly Color Surface = Color.white;
+    static readonly Color Chrome = new Color(0.942f, 0.936f, 0.910f, 1f);
+    static readonly Color Panel = new Color(0.965f, 0.962f, 0.940f, 1f);
+    static readonly Color Border = new Color(0f, 0f, 0f, 0.18f);
+    static readonly Color StrongBorder = new Color(0.05f, 0.05f, 0.05f, 1f);
+    static readonly Color TextPrimary = new Color(0.08f, 0.08f, 0.08f, 1f);
+    static readonly Color TextSecondary = new Color(0.36f, 0.36f, 0.36f, 1f);
+    static readonly Color TextTertiary = new Color(0.62f, 0.62f, 0.62f, 1f);
+    static readonly Color ChipActive = new Color(0.06f, 0.06f, 0.06f, 1f);
+    static readonly Color Ok = new Color(0.23f, 0.43f, 0.07f, 1f);
+    static readonly Color OkBg = new Color(0.918f, 0.957f, 0.870f, 1f);
+    static readonly Color Warn = new Color(0.52f, 0.31f, 0.04f, 1f);
+    static readonly Color WarnBg = new Color(0.980f, 0.930f, 0.840f, 1f);
+    static readonly Color Info = new Color(0.09f, 0.37f, 0.64f, 1f);
+    static readonly Color InfoBg = new Color(0.900f, 0.945f, 0.985f, 1f);
 
-    // ── Runtime state ───────────────────────────────────────────────────────
-    PresentationPage _page = PresentationPage.Setup;
-    SimulationViewMode _viewMode = SimulationViewMode.TopView;
-    bool _isVisible;
-    Font _font;
+    PresentationPage page = PresentationPage.Setup;
+    SimulationViewMode viewMode = SimulationViewMode.TopView;
+    bool isVisible;
+    Font font;
 
-    // Canvas
-    GameObject _canvasRoot;
-    RectTransform _screenBody;
+    GameObject canvasRoot;
+    RectTransform appRoot;
+    Text sectionTagText;
+    Text sectionTitleText;
+    Text windowTitleText;
+    RectTransform screenBody;
 
-    // Tabs / page header
-    Text _pageTagText, _pageTitleText;
-    Button _tabSetup, _tabSim, _tabResult;
+    GameObject setupRoot;
+    GameObject simRoot;
+    GameObject resultRoot;
 
-    // Page roots
-    GameObject _setupRoot, _simRoot, _resultRoot;
+    Text setupModelFileText;
+    Text setupInputResolutionText;
+    Text lightIntensityValueText;
+    Text lightTempValueText;
+    Text liquidCountValueText;
+    Image nightModeTrack;
+    readonly List<Image> lightPositionChips = new List<Image>();
+    readonly List<Image> floorChips = new List<Image>();
+    readonly List<Image> liquidTypeChips = new List<Image>();
+    readonly List<Image> placementChips = new List<Image>();
+    readonly List<Image> shapeChips = new List<Image>();
 
-    // ── Setup page ──────────────────────────────────────────────────────────
-    Text _startBtnLabel;
-    Slider _sliderLightIntensity, _sliderLightTemp, _sliderLiquidCount;
-    Text _lblLightIntensityVal, _lblLightTempVal, _lblLiquidCountVal;
-    readonly List<Image> _chipsLightPos  = new();
-    readonly List<Image> _chipsLiquidType = new();
-    readonly List<Image> _chipsPlacement = new();
-    readonly List<Image> _chipsShape     = new();
-    Image _sensitiveTrack;
+    Text simStateText;
+    Image simStateBg;
+    Text simCenterTitle;
+    Text simCenterSub;
+    RawImage simRobotView;
+    Text simMapValue;
+    Text simLightValue;
+    Text simLiquidValue;
+    Text simFloorValue;
+    Text simProgressText;
+    Image simProgressFill;
+    readonly List<Text> simLogRows = new List<Text>();
+    Button topViewButton;
+    Button sceneViewButton;
+    Button robotViewButton;
 
-    // ── Simulation page ─────────────────────────────────────────────────────
-    Text _simStatePill, _simPlaceholderTitle, _simPlaceholderSub;
-    Text _simProgressText, _simMapVal, _simLightVal, _simLiquidVal;
-    Image _simStatePillBg, _simProgressFill;
-    RawImage _simRobotCamImage;
-    readonly List<Text> _simLogTexts = new();
-    Button _btnTopView, _btnScene3D, _btnRobotCam;
-
-    // ── Result page ─────────────────────────────────────────────────────────
-    Text _resultCondition;
-    Text _resultMiou, _resultPrecision, _resultRecall, _resultF1, _resultFps, _resultCoverage;
-    Text _resultDetSummary, _resultElapsed, _resultCaptures, _resultSeed;
-
-    // ════════════════════════════════════════════════════════════════════════
-    // Bootstrap
-    // ════════════════════════════════════════════════════════════════════════
+    Text resultConditionText;
+    Text resultMiouText;
+    Text resultPrecisionText;
+    Text resultRecallText;
+    Text resultF1Text;
+    Text resultFpsText;
+    Text resultCoverageText;
+    Text resultSuccessText;
+    Text resultMissedText;
+    Text resultFalsePositiveText;
+    Text resultElapsedText;
+    Text resultCapturesText;
+    Text resultSeedText;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Bootstrap()
     {
-        if (!Application.isPlaying) return;
-        if (FindAnyObjectByType<PresentationWireframeUI>() != null) return;
+        if (!Application.isPlaying) {
+            return;
+        }
+
+        if (FindAnyObjectByType<PresentationWireframeUI>() != null) {
+            return;
+        }
+
         SimulationManager sim = FindAnyObjectByType<SimulationManager>();
-        if (sim == null) return;
-        sim.gameObject.AddComponent<PresentationWireframeUI>();
+        if (sim != null) {
+            sim.gameObject.AddComponent<PresentationWireframeUI>();
+        }
     }
 
     void Awake()
     {
-        if (autoBindSceneReferences) BindRefs();
+        if (autoBindSceneReferences) {
+            BindRefs();
+        }
     }
 
     void Start()
     {
-        _page = startOnSetupPage ? PresentationPage.Setup : PresentationPage.Simulation;
+        page = startOnSetupPage ? PresentationPage.Setup : PresentationPage.Simulation;
         BuildUi();
         SetVisible(visibleOnStart);
         RefreshAll();
@@ -137,17 +165,20 @@ public class PresentationWireframeUI : MonoBehaviour
 
     void Update()
     {
-        if (Input.GetKeyDown(toggleOverlayKey))  SetVisible(!_isVisible);
-        if (!_isVisible) return;
+        if (Input.GetKeyDown(toggleOverlayKey)) {
+            SetVisible(!isVisible);
+        }
 
-        if (Input.GetKeyDown(setupPageKey))      SetPage(PresentationPage.Setup);
+        if (!isVisible) {
+            return;
+        }
+
+        if (Input.GetKeyDown(setupPageKey)) SetPage(PresentationPage.Setup);
         if (Input.GetKeyDown(simulationPageKey)) SetPage(PresentationPage.Simulation);
-        if (Input.GetKeyDown(resultPageKey))     SetPage(PresentationPage.Result);
+        if (Input.GetKeyDown(resultPageKey)) SetPage(PresentationPage.Result);
 
         if (Input.GetKeyDown(cycleSimulationViewKey)) {
-            _viewMode = (SimulationViewMode)(((int)_viewMode + 1) % 3);
-            RefreshViewModeButtons();
-            RefreshSimPage();
+            SetViewMode((SimulationViewMode)(((int)viewMode + 1) % 3));
         }
 
         RefreshAll();
@@ -156,631 +187,556 @@ public class PresentationWireframeUI : MonoBehaviour
     void BindRefs()
     {
         if (simulationManager == null) simulationManager = FindAnyObjectByType<SimulationManager>();
-        if (robotController   == null) robotController   = FindAnyObjectByType<RobotController>();
-        if (lightingManager   == null) lightingManager   = FindAnyObjectByType<LightingManager>();
+        if (robotMovement == null) robotMovement = FindAnyObjectByType<BasicRobotNavMovement>();
+        if (lightingManager == null) lightingManager = FindAnyObjectByType<LightingManager>();
+        if (segmentationDetector == null) segmentationDetector = FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
     }
-
-    // ════════════════════════════════════════════════════════════════════════
-    // Build UI
-    // ════════════════════════════════════════════════════════════════════════
 
     void BuildUi()
     {
-        if (_canvasRoot != null) return;
-        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        if (canvasRoot != null) {
+            return;
+        }
 
-        _canvasRoot = new GameObject("PresentationWireframeUI",
-            typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        DontDestroyOnLoad(_canvasRoot);
+        font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        canvasRoot = new GameObject("PresentationWireframeUI", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        DontDestroyOnLoad(canvasRoot);
 
-        Canvas canvas = _canvasRoot.GetComponent<Canvas>();
+        Canvas canvas = canvasRoot.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 1200;
+        canvas.sortingOrder = 1400;
 
-        CanvasScaler scaler = _canvasRoot.GetComponent<CanvasScaler>();
+        CanvasScaler scaler = canvasRoot.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.referenceResolution = new Vector2(1000f, 700f);
         scaler.matchWidthOrHeight = 0.5f;
 
-        // Dim backdrop
-        RectTransform backdrop = MkRect("Backdrop", _canvasRoot.transform);
-        Stretch(backdrop);
-        AddImg(backdrop.gameObject, new Color(0f, 0f, 0f, 0.38f));
+        RectTransform bg = CreateRect("Background", canvasRoot.transform);
+        Stretch(bg);
+        AddImage(bg.gameObject, Bg);
 
-        // Frame card
-        RectTransform frame = MkRect("Frame", _canvasRoot.transform);
-        frame.anchorMin = frame.anchorMax = frame.pivot = new Vector2(0.5f, 0.5f);
-        frame.sizeDelta = new Vector2(1120f, 760f);
-        Image frameImg = AddImg(frame.gameObject, CBg);
-        AddOutline(frame.gameObject, new Color(0f, 0f, 0f, 0.18f));
+        appRoot = CreateRect("AppRoot", canvasRoot.transform);
+        appRoot.anchorMin = appRoot.anchorMax = appRoot.pivot = new Vector2(0.5f, 0.5f);
+        appRoot.sizeDelta = new Vector2(860f, 620f);
+        appRoot.anchoredPosition = Vector2.zero;
 
-        BuildHeader(frame);
-        BuildTabRow(frame);
-        BuildPageMeta(frame);
-        BuildScreenArea(frame);
+        sectionTagText = CreateText("SectionTag", appRoot, "W-01", 10, TextTertiary, TextAnchor.UpperLeft, new Vector2(0f, -4f), new Vector2(120f, -22f));
+        sectionTitleText = CreateText("SectionTitle", appRoot, "Setup - ?쒕??덉씠???ㅼ젙", 15, TextPrimary, TextAnchor.UpperLeft, new Vector2(0f, -26f), new Vector2(520f, -50f));
+
+        RectTransform screen = CreateRect("Screen", appRoot);
+        screen.anchorMin = new Vector2(0f, 0f);
+        screen.anchorMax = new Vector2(1f, 1f);
+        screen.offsetMin = new Vector2(0f, 56f);
+        screen.offsetMax = new Vector2(0f, -64f);
+        AddImage(screen.gameObject, Surface);
+        AddOutline(screen.gameObject, StrongBorder, new Vector2(1.4f, -1.4f));
+
+        RectTransform chrome = CreateRect("WindowBar", screen);
+        chrome.anchorMin = new Vector2(0f, 1f);
+        chrome.anchorMax = new Vector2(1f, 1f);
+        chrome.pivot = new Vector2(0.5f, 1f);
+        chrome.sizeDelta = new Vector2(0f, 32f);
+        AddImage(chrome.gameObject, Chrome);
+        AddBottomLine(chrome, Border);
+
+        for (int i = 0; i < 3; i++) {
+            RectTransform dot = CreateRect("Dot" + i, chrome);
+            dot.anchorMin = dot.anchorMax = new Vector2(0f, 0.5f);
+            dot.pivot = new Vector2(0.5f, 0.5f);
+            dot.sizeDelta = new Vector2(8f, 8f);
+            dot.anchoredPosition = new Vector2(18f + i * 14f, 0f);
+            AddImage(dot.gameObject, new Color(0f, 0f, 0f, 0.22f));
+        }
+
+        windowTitleText = CreateText("WindowTitle", chrome, "Setup", 11, TextSecondary, TextAnchor.MiddleLeft, new Vector2(62f, -4f), new Vector2(-12f, -28f));
+
+        screenBody = CreateRect("ScreenBody", screen);
+        screenBody.anchorMin = new Vector2(0f, 0f);
+        screenBody.anchorMax = new Vector2(1f, 1f);
+        screenBody.offsetMin = new Vector2(14f, 14f);
+        screenBody.offsetMax = new Vector2(-14f, -46f);
 
         BuildSetupPage();
-        BuildSimPage();
+        BuildSimulationPage();
         BuildResultPage();
     }
 
-    void BuildHeader(RectTransform frame)
-    {
-        RectTransform h = MkRect("Header", frame);
-        h.anchorMin = new Vector2(0f, 1f);
-        h.anchorMax = new Vector2(1f, 1f);
-        h.pivot     = new Vector2(0.5f, 1f);
-        h.sizeDelta = new Vector2(0f, 96f);
-        h.anchoredPosition = Vector2.zero;
-
-        // Left accent bar
-        RectTransform accent = MkRect("Accent", h);
-        accent.anchorMin = new Vector2(0f, 0f);
-        accent.anchorMax = new Vector2(0f, 1f);
-        accent.offsetMin = Vector2.zero;
-        accent.offsetMax = new Vector2(4f, 0f);
-        AddImg(accent.gameObject, CAccent);
-
-        MkText("DocLabel",  h, "ROBOT VACUUM LIQUID DETECTION", 13, CTextTri,  TextAnchor.UpperLeft,  new Vector2(20f, -14f), new Vector2(-20f, -34f));
-        MkText("DocTitle",  h, "Unity 시연용 발표 UI",             30, CTextPri,  TextAnchor.UpperLeft,  new Vector2(20f, -38f), new Vector2(-20f, -76f));
-        MkText("DocSub",    h, "Setup / Simulation / Result 화면 발표 시연",
-                                                                  14, CTextSec, TextAnchor.UpperLeft,  new Vector2(20f, -74f), new Vector2(-20f, -96f));
-
-        // Bottom separator line
-        RectTransform line = MkRect("Line", h);
-        line.anchorMin = new Vector2(0f, 0f);
-        line.anchorMax = new Vector2(1f, 0f);
-        line.offsetMin = new Vector2(0f, -1f);
-        line.offsetMax = new Vector2(0f, 0f);
-        AddImg(line.gameObject, CLine);
-    }
-
-    void BuildTabRow(RectTransform frame)
-    {
-        RectTransform row = MkRect("Tabs", frame);
-        row.anchorMin = new Vector2(0f, 1f);
-        row.anchorMax = new Vector2(1f, 1f);
-        row.pivot     = new Vector2(0.5f, 1f);
-        row.sizeDelta = new Vector2(0f, 44f);
-        row.anchoredPosition = new Vector2(0f, -96f);
-        AddImg(row.gameObject, new Color(0.945f, 0.94f, 0.93f, 1f));
-
-        _tabSetup  = MkTabBtn(row, "Setup",      new Vector2(0f,    0f), 0);
-        _tabSim    = MkTabBtn(row, "Simulation", new Vector2(120f,  0f), 1);
-        _tabResult = MkTabBtn(row, "Result",     new Vector2(268f,  0f), 2);
-
-        _tabSetup.onClick.AddListener(()  => SetPage(PresentationPage.Setup));
-        _tabSim.onClick.AddListener(()    => SetPage(PresentationPage.Simulation));
-        _tabResult.onClick.AddListener(() => SetPage(PresentationPage.Result));
-    }
-
-    void BuildPageMeta(RectTransform frame)
-    {
-        RectTransform meta = MkRect("Meta", frame);
-        meta.anchorMin = new Vector2(0f, 1f);
-        meta.anchorMax = new Vector2(1f, 1f);
-        meta.pivot     = new Vector2(0.5f, 1f);
-        meta.sizeDelta = new Vector2(0f, 48f);
-        meta.anchoredPosition = new Vector2(0f, -140f);
-
-        _pageTagText   = MkText("Tag",   meta, "", 12, CTextTri, TextAnchor.UpperLeft,  new Vector2(20f, -6f),  new Vector2(-20f, -24f));
-        _pageTitleText = MkText("Title", meta, "", 22, CTextPri, TextAnchor.UpperLeft,  new Vector2(20f, -22f), new Vector2(-20f, -46f));
-    }
-
-    void BuildScreenArea(RectTransform frame)
-    {
-        RectTransform screen = MkRect("Screen", frame);
-        screen.anchorMin = new Vector2(0f, 0f);
-        screen.anchorMax = new Vector2(1f, 1f);
-        screen.offsetMin = new Vector2(20f, 56f);
-        screen.offsetMax = new Vector2(-20f, -190f);
-        AddImg(screen.gameObject, CSurface);
-        AddOutline(screen.gameObject, CLine);
-
-        // Window chrome bar
-        RectTransform bar = MkRect("Bar", screen);
-        bar.anchorMin = new Vector2(0f, 1f);
-        bar.anchorMax = new Vector2(1f, 1f);
-        bar.pivot     = new Vector2(0.5f, 1f);
-        bar.sizeDelta = new Vector2(0f, 30f);
-        AddImg(bar.gameObject, CMuted);
-
-        for (int i = 0; i < 3; i++) {
-            RectTransform dot = MkRect($"D{i}", bar);
-            dot.anchorMin = dot.anchorMax = new Vector2(0f, 0.5f);
-            dot.pivot     = new Vector2(0f, 0.5f);
-            dot.sizeDelta = new Vector2(9f, 9f);
-            dot.anchoredPosition = new Vector2(12f + i * 14f, 0f);
-            AddImg(dot.gameObject, new Color(0f, 0f, 0f, 0.14f + i * 0.04f));
-        }
-
-        MkText("BarTitle", bar, "Presentation Demo", 13, CTextSec, TextAnchor.MiddleLeft, new Vector2(58f, -2f), new Vector2(-16f, -28f));
-
-        _screenBody = MkRect("Body", screen);
-        _screenBody.anchorMin = new Vector2(0f, 0f);
-        _screenBody.anchorMax = new Vector2(1f, 1f);
-        _screenBody.offsetMin = new Vector2(14f, 14f);
-        _screenBody.offsetMax = new Vector2(-14f, -42f);
-    }
-
-    // ════════════════════════════════════════════════════════════════════════
-    // Setup Page
-    // ════════════════════════════════════════════════════════════════════════
-
     void BuildSetupPage()
     {
-        _setupRoot = MkRect("SetupPage", _screenBody).gameObject;
-        Stretch(_setupRoot.GetComponent<RectTransform>());
+        setupRoot = CreateRect("SetupPage", screenBody).gameObject;
+        Stretch(setupRoot.GetComponent<RectTransform>());
+        RectTransform root = setupRoot.GetComponent<RectTransform>();
 
-        RectTransform root = _setupRoot.GetComponent<RectTransform>();
+        RectTransform modelPanel = CreatePanel(root, "?? ??", new Vector2(0f, 0.18f), new Vector2(0.19f, 1f), new Vector2(0f, 0f), new Vector2(-8f, 0f));
+        RectTransform envPanel = CreatePanel(root, "?? ??", new Vector2(0.205f, 0.18f), new Vector2(0.77f, 1f), new Vector2(8f, 0f), new Vector2(-8f, 0f));
+        RectTransform liquidPanel = CreatePanel(root, "?? ??", new Vector2(0.785f, 0.18f), new Vector2(1f, 1f), new Vector2(8f, 0f), Vector2.zero);
 
-        // ── Left column: 환경 및 조명 ─────────────────────────────────────
-        RectTransform leftPanel = MkSectionPanel(root, "환경 및 조명", new Vector2(0f, 0f), new Vector2(0.49f, 1f));
+        float y = 40f;
+        Button uploadButton = CreateOutlineButton(modelPanel, "+ ONNX ?? ???", y, 26f);
+        uploadButton.interactable = false;
+        y += 42f;
+        CreateLabel(modelPanel, "???", y);
+        y += 18f;
+        setupModelFileText = CreateField(modelPanel, modelFileName, y);
+        y += 44f;
+        CreateLabel(modelPanel, "?? ???", y);
+        y += 18f;
+        setupInputResolutionText = CreateField(modelPanel, inputResolutionLabel, y);
 
-        float yOff = 42f;
+        y = 40f;
+        CreateField(envPanel, environmentLabel, y, 30f);
+        y += 48f;
+        CreateLabel(envPanel, "?? ??", y);
+        y += 20f;
+        CreateSlider(envPanel, y, setupLightIntensity01, out lightIntensityValueText, v => setupLightIntensity01 = v);
+        y += 34f;
+        CreateLabel(envPanel, "???", y);
+        y += 20f;
+        CreateSlider(envPanel, y, setupLightTemperature01, out lightTempValueText, v => setupLightTemperature01 = v);
+        y += 34f;
+        CreateLabel(envPanel, "?? ??", y);
+        y += 22f;
+        CreateChipRow(envPanel, new[] { "??", "??" }, y, lightPositionChips, i => {
+            setupUseFixedLightPosition = i == 0;
+            RefreshChips(lightPositionChips, i);
+        });
+        y += 34f;
+        CreateLabel(envPanel, "?? ?? (?? ??? ON)", y);
+        CreateToggle(envPanel, y, out nightModeTrack, () => {
+            setupNightModeEnabled = !setupNightModeEnabled;
+            RefreshNightToggle();
+        });
+        y += 38f;
+        CreateLabel(envPanel, "?? ??", y);
+        y += 22f;
+        CreateChipRow(envPanel, floorLabels, y, floorChips, i => {
+            selectedFloorIndex = i;
+            floorSurfaceLabel = floorLabels[Mathf.Clamp(i, 0, floorLabels.Length - 1)];
+            RefreshChips(floorChips, i);
+        });
 
-        MkFieldLabel(leftPanel, "환경 맵", yOff);
-        yOff += 22f;
-        MkDisplayField(leftPanel, environmentLabel, yOff); yOff += 34f;
+        y = 40f;
+        CreateLabel(liquidPanel, "醫낅쪟", y);
+        y += 22f;
+        CreateChipRow(liquidPanel, liquidLabels, y, liquidTypeChips, i => {
+            selectedLiquidIndex = i;
+            RefreshChips(liquidTypeChips, i);
+        }, 44f);
+        y += 64f;
+        CreateLabel(liquidPanel, "媛쒖닔 (1-5)", y);
+        y += 20f;
+        CreateSlider(liquidPanel, y, Mathf.InverseLerp(1f, 5f, configuredLiquidCount), out liquidCountValueText, v => {
+            configuredLiquidCount = Mathf.RoundToInt(Mathf.Lerp(1f, 5f, v));
+        });
+        y += 36f;
+        CreateLabel(liquidPanel, "?? ??", y);
+        y += 22f;
+        CreateChipRow(liquidPanel, new[] { "??", "??" }, y, placementChips, i => {
+            setupUseRandomLiquidPlacement = i == 1;
+            RefreshChips(placementChips, i);
+        });
+        y += 34f;
+        CreateLabel(liquidPanel, "?? ??", y);
+        y += 22f;
+        CreateChipRow(liquidPanel, new[] { "??", "?? A" }, y, shapeChips, i => {
+            setupUseRandomLiquidShape = i == 0;
+            RefreshChips(shapeChips, i);
+        });
 
-        MkFieldLabel(leftPanel, "바닥 재질", yOff); yOff += 22f;
-        MkDisplayField(leftPanel, floorSurfaceLabel, yOff); yOff += 34f;
-
-        MkDivider(leftPanel, yOff); yOff += 14f;
-
-        MkFieldLabel(leftPanel, "조명 밝기", yOff); yOff += 20f;
-        (_sliderLightIntensity, _lblLightIntensityVal) = MkSlider(leftPanel, yOff, setupLightIntensity01,
-            v => { setupLightIntensity01 = v; RefreshSliderLabel(_lblLightIntensityVal, v, null); });
-        yOff += 30f;
-
-        MkFieldLabel(leftPanel, "색온도", yOff); yOff += 20f;
-        (_sliderLightTemp, _lblLightTempVal) = MkSlider(leftPanel, yOff, setupLightTemperature01,
-            v => { setupLightTemperature01 = v; RefreshSliderLabel(_lblLightTempVal, v, null); });
-        yOff += 30f;
-
-        MkDivider(leftPanel, yOff); yOff += 14f;
-
-        MkFieldLabel(leftPanel, "조명 위치", yOff); yOff += 22f;
-        MkChipRow(leftPanel, new[] { "고정", "랜덤" }, yOff, _chipsLightPos,
-            i => { setupUseFixedLightPosition = (i == 0); RefreshChips(_chipsLightPos, i); });
-        yOff += 30f;
-
-        MkFieldLabel(leftPanel, "민감 모드", yOff);
-        MkToggleRow(leftPanel, yOff, setupSensitiveModeEnabled,
-            out _sensitiveTrack, () => {
-                setupSensitiveModeEnabled = !setupSensitiveModeEnabled;
-                RefreshSensitiveToggle();
-            });
-
-        // ── Right column: 모델 및 액체 ────────────────────────────────────
-        RectTransform rightPanel = MkSectionPanel(root, "모델 및 액체", new Vector2(0.51f, 0f), new Vector2(1f, 1f));
-
-        yOff = 42f;
-
-        MkFieldLabel(rightPanel, "모델 파일", yOff); yOff += 22f;
-        MkDisplayField(rightPanel, modelFileName, yOff); yOff += 34f;
-
-        MkFieldLabel(rightPanel, "입력 해상도", yOff); yOff += 22f;
-        MkDisplayField(rightPanel, inputResolutionLabel, yOff); yOff += 34f;
-
-        MkDivider(rightPanel, yOff); yOff += 14f;
-
-        MkFieldLabel(rightPanel, "액체 종류", yOff); yOff += 22f;
-        MkChipRow(rightPanel, liquidLabels, yOff, _chipsLiquidType,
-            i => { selectedLiquidIndex = i; RefreshChips(_chipsLiquidType, i); });
-        yOff += 30f;
-
-        MkFieldLabel(rightPanel, "액체 개수", yOff); yOff += 20f;
-        (_sliderLiquidCount, _lblLiquidCountVal) = MkSlider(rightPanel, yOff, Mathf.InverseLerp(1f, 5f, configuredLiquidCount),
-            v => {
-                configuredLiquidCount = Mathf.RoundToInt(Mathf.Lerp(1f, 5f, v));
-                RefreshSliderLabel(_lblLiquidCountVal, v, $"{configuredLiquidCount}개");
-            });
-        yOff += 30f;
-
-        MkDivider(rightPanel, yOff); yOff += 14f;
-
-        MkFieldLabel(rightPanel, "배치 방식", yOff); yOff += 22f;
-        MkChipRow(rightPanel, new[] { "고정", "랜덤" }, yOff, _chipsPlacement,
-            i => { setupUseRandomLiquidPlacement = (i == 1); RefreshChips(_chipsPlacement, i); });
-        yOff += 30f;
-
-        MkFieldLabel(rightPanel, "액체 형상", yOff); yOff += 22f;
-        MkChipRow(rightPanel, new[] { "랜덤", "고정 A" }, yOff, _chipsShape,
-            i => { setupUseRandomLiquidShape = (i == 0); RefreshChips(_chipsShape, i); });
-
-        // ── Footer ────────────────────────────────────────────────────────
-        RectTransform footer = MkFooter(root);
-        MkText("HintText", footer, $"F10 숨기기  ·  1/2/3 탭 전환", 12, CTextTri, TextAnchor.MiddleLeft, new Vector2(16f, -4f), new Vector2(300f, -36f));
-        Button startBtn = MkPrimaryButton(footer, "시연 시작  →", new Vector2(-20f, 0f));
-        _startBtnLabel = startBtn.GetComponentInChildren<Text>();
-        startBtn.onClick.AddListener(OnStartClicked);
+        RectTransform footer = CreateFooter(root);
+        Button startButton = CreatePrimaryButton(footer, "????? ??", new Vector2(-14f, 0f), 150f);
+        startButton.onClick.AddListener(OnStartClicked);
     }
 
-    // ════════════════════════════════════════════════════════════════════════
-    // Simulation Page
-    // ════════════════════════════════════════════════════════════════════════
-
-    void BuildSimPage()
+    void BuildSimulationPage()
     {
-        _simRoot = MkRect("SimulationPage", _screenBody).gameObject;
-        Stretch(_simRoot.GetComponent<RectTransform>());
-        RectTransform root = _simRoot.GetComponent<RectTransform>();
+        simRoot = CreateRect("SimulationPage", screenBody).gameObject;
+        Stretch(simRoot.GetComponent<RectTransform>());
+        RectTransform root = simRoot.GetComponent<RectTransform>();
 
-        // Scene area (left 71%)
-        RectTransform sceneArea = MkRect("SceneArea", root);
-        sceneArea.anchorMin = new Vector2(0f, 0f);
-        sceneArea.anchorMax = new Vector2(0.71f, 1f);
-        sceneArea.offsetMin = Vector2.zero;
-        sceneArea.offsetMax = new Vector2(-8f, 0f);
-        AddImg(sceneArea.gameObject, CPanel);
-        AddOutline(sceneArea.gameObject, CLine);
+        RectTransform scene = CreateRect("ScenePanel", root);
+        scene.anchorMin = new Vector2(0f, 0.18f);
+        scene.anchorMax = new Vector2(0.76f, 1f);
+        scene.offsetMin = Vector2.zero;
+        scene.offsetMax = new Vector2(-10f, 0f);
+        AddImage(scene.gameObject, Panel);
+        AddOutline(scene.gameObject, Border);
 
-        // Toolbar
-        RectTransform toolbar = MkRect("Toolbar", sceneArea);
+        RectTransform toolbar = CreateRect("Toolbar", scene);
         toolbar.anchorMin = new Vector2(0f, 1f);
         toolbar.anchorMax = new Vector2(1f, 1f);
+        toolbar.pivot = new Vector2(0.5f, 1f);
         toolbar.sizeDelta = new Vector2(0f, 36f);
-        toolbar.anchoredPosition = Vector2.zero;
-        AddImg(toolbar.gameObject, CMuted);
+        AddImage(toolbar.gameObject, Surface);
+        AddBottomLine(toolbar, Border);
 
-        _btnTopView  = MkSmallButton(toolbar, "탑뷰",    new Vector2(8f,  -6f));
-        _btnScene3D  = MkSmallButton(toolbar, "3D뷰",    new Vector2(76f, -6f));
-        _btnRobotCam = MkSmallButton(toolbar, "로봇 카메라", new Vector2(146f,-6f));
-        _btnTopView.onClick.AddListener(()  => SetViewMode(SimulationViewMode.TopView));
-        _btnScene3D.onClick.AddListener(()  => SetViewMode(SimulationViewMode.Scene3D));
-        _btnRobotCam.onClick.AddListener(() => SetViewMode(SimulationViewMode.RobotCamera));
+        topViewButton = CreateSmallButton(toolbar, "??", new Vector2(12f, -7f));
+        sceneViewButton = CreateSmallButton(toolbar, "3??", new Vector2(72f, -7f));
+        robotViewButton = CreateSmallButton(toolbar, "?? ???", new Vector2(132f, -7f), false, 110f);
+        topViewButton.onClick.AddListener(() => SetViewMode(SimulationViewMode.TopView));
+        sceneViewButton.onClick.AddListener(() => SetViewMode(SimulationViewMode.Scene3D));
+        robotViewButton.onClick.AddListener(() => SetViewMode(SimulationViewMode.RobotCamera));
 
-        // Viewport
-        RectTransform viewport = MkRect("Viewport", sceneArea);
-        viewport.anchorMin = new Vector2(0f, 0f);
-        viewport.anchorMax = new Vector2(1f, 1f);
-        viewport.offsetMin = new Vector2(12f, 50f);
-        viewport.offsetMax = new Vector2(-12f, -50f);
-        AddImg(viewport.gameObject, CMuted);
+        RectTransform viewport = CreateRect("Viewport", scene);
+        viewport.anchorMin = Vector2.zero;
+        viewport.anchorMax = Vector2.one;
+        viewport.offsetMin = new Vector2(14f, 50f);
+        viewport.offsetMax = new Vector2(-14f, -14f);
+        AddImage(viewport.gameObject, Chrome);
+        AddOutline(viewport.gameObject, Border);
 
-        RectTransform viewportContent = MkRect("ViewportContent", viewport);
-        Stretch(viewportContent);
-        _simRobotCamImage = viewportContent.gameObject.AddComponent<RawImage>();
-        _simRobotCamImage.color = Color.white;
-        _simRobotCamImage.raycastTarget = false;
+        RectTransform robotViewLayer = CreateRect("RobotViewLayer", viewport);
+        Stretch(robotViewLayer);
+        simRobotView = robotViewLayer.gameObject.AddComponent<RawImage>();
+        simRobotView.color = Color.white;
+        simRobotView.raycastTarget = false;
 
-        // Status pill
-        RectTransform pill = MkRect("Pill", viewportContent);
-        pill.anchorMin = new Vector2(0.5f, 1f);
-        pill.anchorMax = new Vector2(0.5f, 1f);
-        pill.pivot     = new Vector2(0.5f, 1f);
-        pill.sizeDelta = new Vector2(120f, 28f);
-        pill.anchoredPosition = new Vector2(0f, -14f);
-        _simStatePillBg = AddImg(pill.gameObject, CBlue);
-        _simStatePill = MkText("Lbl", pill, "대기", 14, Color.white, TextAnchor.MiddleCenter, new Vector2(0f, -2f), new Vector2(0f, -26f));
+        RectTransform statePill = CreateRect("StatePill", viewport);
+        statePill.anchorMin = statePill.anchorMax = new Vector2(0.5f, 0.5f);
+        statePill.pivot = new Vector2(0.5f, 0.5f);
+        statePill.sizeDelta = new Vector2(96f, 24f);
+        statePill.anchoredPosition = new Vector2(0f, 16f);
+        simStateBg = AddImage(statePill.gameObject, OkBg);
+        simStateText = CreateText("StateText", statePill, "?? ?", 11, Ok, TextAnchor.MiddleCenter, Vector2.zero, Vector2.zero);
+        Stretch(simStateText.rectTransform);
 
-        _simPlaceholderTitle    = MkText("PH_T", viewportContent, "Top View",         20, CTextSec, TextAnchor.MiddleCenter, new Vector2(0f, -60f),  new Vector2(0f, -100f));
-        _simPlaceholderSub      = MkText("PH_S", viewportContent, "발표용 시연 화면",     14, CTextTri, TextAnchor.MiddleCenter, new Vector2(0f, -110f), new Vector2(0f, -140f));
+        simCenterTitle = CreateText("CenterTitle", viewport, "Unity ? ???", 10, TextTertiary, TextAnchor.MiddleCenter, new Vector2(0f, -12f), new Vector2(0f, -36f));
+        simCenterSub = CreateText("CenterSub", viewport, "??? NavMesh ? ?? ?...", 9, TextTertiary, TextAnchor.MiddleCenter, new Vector2(0f, -34f), new Vector2(0f, -56f));
 
-        // Right panel (29%)
-        RectTransform right = MkRect("Right", root);
-        right.anchorMin = new Vector2(0.71f, 0f);
-        right.anchorMax = new Vector2(1f,    1f);
-        right.offsetMin = new Vector2(8f, 0f);
-        right.offsetMax = Vector2.zero;
+        RectTransform side = CreateRect("Side", root);
+        side.anchorMin = new Vector2(0.76f, 0.18f);
+        side.anchorMax = new Vector2(1f, 1f);
+        side.offsetMin = new Vector2(10f, 0f);
+        side.offsetMax = Vector2.zero;
 
-        RectTransform condPanel = MkSectionPanelAnchored(right, "현재 조건", new Vector2(0f, 0.52f), new Vector2(1f, 1f));
-        _simMapVal    = MkInfoRow(condPanel, 0, "맵",   "");
-        _simLightVal  = MkInfoRow(condPanel, 1, "조명", "");
-        _simLiquidVal = MkInfoRow(condPanel, 2, "액체", "");
+        RectTransform condition = CreatePanel(side, "?? ??", new Vector2(0f, 0.50f), new Vector2(1f, 1f), Vector2.zero, Vector2.zero);
+        simMapValue = CreateInfoRow(condition, 0, "?", "");
+        simLightValue = CreateInfoRow(condition, 1, "??", "");
+        simLiquidValue = CreateInfoRow(condition, 2, "??", "");
+        simFloorValue = CreateInfoRow(condition, 3, "??", "");
 
-        RectTransform logPanel = MkSectionPanelAnchored(right, "감지 로그", new Vector2(0f, 0f), new Vector2(1f, 0.48f));
+        RectTransform logs = CreatePanel(side, "?? ??", new Vector2(0f, 0f), new Vector2(1f, 0.46f), Vector2.zero, Vector2.zero);
         for (int i = 0; i < 4; i++) {
-            Text t = MkText($"Log{i}", logPanel, "", 13, CTextSec, TextAnchor.UpperLeft,
-                new Vector2(10f, -38f - i * 28f), new Vector2(-10f, -62f - i * 28f));
-            _simLogTexts.Add(t);
+            simLogRows.Add(CreateText("LogRow" + i, logs, "", 10, TextSecondary, TextAnchor.UpperLeft, new Vector2(12f, -40f - i * 24f), new Vector2(-10f, -60f - i * 24f)));
         }
 
-        // Footer
-        RectTransform footer = MkFooter(root);
-        MkText("ProgLbl", footer, "순회율", 12, CTextSec, TextAnchor.MiddleLeft, new Vector2(14f, -6f), new Vector2(60f, -34f));
+        RectTransform footer = CreateFooter(root);
+        CreateText("ProgressLabel", footer, "???", 10, TextTertiary, TextAnchor.MiddleLeft, new Vector2(14f, -9f), new Vector2(70f, -31f));
 
-        RectTransform progWrap = MkRect("ProgWrap", footer);
-        progWrap.anchorMin = new Vector2(0f, 0.5f);
-        progWrap.anchorMax = new Vector2(1f, 0.5f);
-        progWrap.offsetMin = new Vector2(66f, -7f);
-        progWrap.offsetMax = new Vector2(-230f, 7f);
-        AddImg(progWrap.gameObject, CMuted);
+        RectTransform progress = CreateRect("Progress", footer);
+        progress.anchorMin = new Vector2(0f, 0.5f);
+        progress.anchorMax = new Vector2(1f, 0.5f);
+        progress.offsetMin = new Vector2(72f, -2f);
+        progress.offsetMax = new Vector2(-178f, 2f);
+        AddImage(progress.gameObject, Chrome);
 
-        RectTransform fill = MkRect("Fill", progWrap);
+        RectTransform fill = CreateRect("ProgressFill", progress);
         fill.anchorMin = Vector2.zero;
-        fill.anchorMax = new Vector2(0.38f, 1f);
+        fill.anchorMax = new Vector2(demoCoverage, 1f);
         fill.offsetMin = fill.offsetMax = Vector2.zero;
-        _simProgressFill = AddImg(fill.gameObject, CDark);
+        simProgressFill = AddImage(fill.gameObject, ChipActive);
 
-        _simProgressText = MkText("ProgVal", footer, "38%", 12, CTextSec, TextAnchor.MiddleLeft,
-            new Vector2(-174f, -6f), new Vector2(-126f, -34f));
-
-        Button pauseBtn = MkSmallButton(footer, "일시정지", new Vector2(-116f, -6f), anchorRight: true);
-        Button stopBtn  = MkSmallButton(footer, "중단",     new Vector2(-36f,  -6f), anchorRight: true);
-        pauseBtn.onClick.AddListener(() => Time.timeScale = Mathf.Approximately(Time.timeScale, 0f) ? 1f : 0f);
-        stopBtn.onClick.AddListener(()  => SetPage(PresentationPage.Result));
+        simProgressText = CreateText("ProgressText", footer, "38%", 10, TextSecondary, TextAnchor.MiddleRight, new Vector2(-168f, -9f), new Vector2(-124f, -31f));
+        Button pauseButton = CreateSmallButton(footer, "????", new Vector2(-106f, -9f), true, 62f);
+        Button stopButton = CreateSmallButton(footer, "??", new Vector2(-36f, -9f), true, 54f);
+        pauseButton.onClick.AddListener(() => Time.timeScale = Mathf.Approximately(Time.timeScale, 0f) ? 1f : 0f);
+        stopButton.onClick.AddListener(() => SetPage(PresentationPage.Result));
     }
-
-    // ════════════════════════════════════════════════════════════════════════
-    // Result Page
-    // ════════════════════════════════════════════════════════════════════════
 
     void BuildResultPage()
     {
-        _resultRoot = MkRect("ResultPage", _screenBody).gameObject;
-        Stretch(_resultRoot.GetComponent<RectTransform>());
-        RectTransform root = _resultRoot.GetComponent<RectTransform>();
+        resultRoot = CreateRect("ResultPage", screenBody).gameObject;
+        Stretch(resultRoot.GetComponent<RectTransform>());
+        RectTransform root = resultRoot.GetComponent<RectTransform>();
 
-        // Condition bar
-        RectTransform condBar = MkRect("CondBar", root);
-        condBar.anchorMin = new Vector2(0f, 1f);
-        condBar.anchorMax = new Vector2(1f, 1f);
-        condBar.pivot     = new Vector2(0.5f, 1f);
-        condBar.sizeDelta = new Vector2(0f, 32f);
-        condBar.anchoredPosition = new Vector2(0f, -4f);
-        AddImg(condBar.gameObject, CMuted);
-        _resultCondition = MkText("Txt", condBar, "", 12, CTextSec, TextAnchor.MiddleLeft, new Vector2(12f, -2f), new Vector2(-12f, -30f));
+        RectTransform conditionBar = CreateRect("ConditionBar", root);
+        conditionBar.anchorMin = new Vector2(0f, 1f);
+        conditionBar.anchorMax = new Vector2(1f, 1f);
+        conditionBar.pivot = new Vector2(0.5f, 1f);
+        conditionBar.sizeDelta = new Vector2(0f, 30f);
+        conditionBar.anchoredPosition = new Vector2(0f, -4f);
+        AddImage(conditionBar.gameObject, Chrome);
+        resultConditionText = CreateText("ConditionText", conditionBar, "", 10, TextSecondary, TextAnchor.MiddleLeft, new Vector2(10f, -4f), new Vector2(-10f, -28f));
 
-        // Metrics grid (2 rows × 3 cols)
-        RectTransform grid = MkRect("Grid", root);
+        RectTransform grid = CreateRect("MetricGrid", root);
         grid.anchorMin = new Vector2(0f, 1f);
         grid.anchorMax = new Vector2(1f, 1f);
-        grid.pivot     = new Vector2(0.5f, 1f);
-        grid.sizeDelta = new Vector2(0f, 196f);
+        grid.pivot = new Vector2(0.5f, 1f);
+        grid.sizeDelta = new Vector2(0f, 134f);
         grid.anchoredPosition = new Vector2(0f, -44f);
 
-        _resultMiou      = MkMetricCard(grid, 0, 0, "mIoU");
-        _resultPrecision = MkMetricCard(grid, 1, 0, "Precision");
-        _resultRecall    = MkMetricCard(grid, 2, 0, "Recall");
-        _resultF1        = MkMetricCard(grid, 0, 1, "F1-Score");
-        _resultFps       = MkMetricCard(grid, 1, 1, "FPS");
-        _resultCoverage  = MkMetricCard(grid, 2, 1, "Coverage");
+        resultMiouText = CreateMetric(grid, 0, 0, "MIOU");
+        resultPrecisionText = CreateMetric(grid, 1, 0, "PRECISION");
+        resultRecallText = CreateMetric(grid, 2, 0, "RECALL");
+        resultF1Text = CreateMetric(grid, 0, 1, "F1-SCORE");
+        resultFpsText = CreateMetric(grid, 1, 1, "FPS");
+        resultCoverageText = CreateMetric(grid, 2, 1, "COVERAGE");
 
-        // Lower panels
-        RectTransform lower = MkRect("Lower", root);
-        lower.anchorMin = new Vector2(0f, 0f);
-        lower.anchorMax = new Vector2(1f, 1f);
-        lower.offsetMin = new Vector2(0f, 50f);
-        lower.offsetMax = new Vector2(0f, -254f);
+        RectTransform stats = CreatePanel(root, "?? ??", new Vector2(0f, 0.19f), new Vector2(0.49f, 0.48f), Vector2.zero, new Vector2(-6f, 0f));
+        resultSuccessText = CreateInfoRow(stats, 0, "??", "");
+        resultMissedText = CreateInfoRow(stats, 1, "???", "");
+        resultFalsePositiveText = CreateInfoRow(stats, 2, "???", "");
 
-        RectTransform leftP = MkSectionPanelAnchored(lower, "감지 통계", new Vector2(0f, 0f), new Vector2(0.48f, 1f));
-        _resultDetSummary = MkInfoRow(leftP, 0, "성공", "");
-        MkInfoRow(leftP, 1, "미탐지", "");
-        MkInfoRow(leftP, 2, "오탐",   "");
+        RectTransform info = CreatePanel(root, "?? ??", new Vector2(0.51f, 0.19f), new Vector2(1f, 0.48f), new Vector2(6f, 0f), Vector2.zero);
+        resultElapsedText = CreateInfoRow(info, 0, "?? ??", "");
+        resultCapturesText = CreateInfoRow(info, 1, "? ??", "");
+        resultSeedText = CreateInfoRow(info, 2, "?? ??", "");
 
-        RectTransform rightP = MkSectionPanelAnchored(lower, "시연 정보", new Vector2(0.52f, 0f), new Vector2(1f, 1f));
-        _resultElapsed  = MkInfoRow(rightP, 0, "총 시간", "");
-        _resultCaptures = MkInfoRow(rightP, 1, "총 캡처", "");
-        _resultSeed     = MkInfoRow(rightP, 2, "환경 시드", "");
-
-        RectTransform footer = MkFooter(root);
-        MkSmallButton(footer, "다시 실행", new Vector2(-118f, -6f), anchorRight: true)
-            .onClick.AddListener(() => SetPage(PresentationPage.Setup));
-        MkPrimaryButton(footer, "결과 저장", new Vector2(-20f, 0f))
-            .onClick.AddListener(() => SetPage(PresentationPage.Setup));
+        RectTransform footer = CreateFooter(root);
+        CreateSmallButton(footer, "CSV ??", new Vector2(-188f, -9f), true, 78f);
+        CreateSmallButton(footer, "?? ??", new Vector2(-104f, -9f), true, 72f);
+        Button rerun = CreatePrimaryButton(footer, "?? ??", new Vector2(-14f, 0f), 88f);
+        rerun.onClick.AddListener(() => SetPage(PresentationPage.Setup));
     }
-
-    // ════════════════════════════════════════════════════════════════════════
-    // Refresh
-    // ════════════════════════════════════════════════════════════════════════
 
     void RefreshAll()
     {
-        if (_canvasRoot == null) return;
+        if (canvasRoot == null) {
+            return;
+        }
+
+        SyncInferenceLabels();
         RefreshSetupPage();
-        RefreshSimPage();
+        RefreshSimulationPage();
         RefreshResultPage();
         RefreshPageVisibility();
-        RefreshTabVisuals();
     }
 
     void RefreshSetupPage()
     {
-        if (_startBtnLabel != null)
-            _startBtnLabel.text = simulationManager != null ? "시연 시작  →" : "UI 시연 시작  →";
+        if (setupModelFileText != null) setupModelFileText.text = modelFileName;
+        if (setupInputResolutionText != null) setupInputResolutionText.text = inputResolutionLabel;
+        if (lightIntensityValueText != null) lightIntensityValueText.text = Mathf.RoundToInt(setupLightIntensity01 * 100f).ToString() + "%";
+        if (lightTempValueText != null) lightTempValueText.text = Mathf.RoundToInt(Mathf.Lerp(2700f, 7500f, setupLightTemperature01)).ToString() + "K";
+        if (liquidCountValueText != null) liquidCountValueText.text = configuredLiquidCount.ToString();
 
-        RefreshChips(_chipsLightPos,    setupUseFixedLightPosition ? 0 : 1);
-        RefreshChips(_chipsLiquidType,  selectedLiquidIndex);
-        RefreshChips(_chipsPlacement,   setupUseRandomLiquidPlacement ? 1 : 0);
-        RefreshChips(_chipsShape,       setupUseRandomLiquidShape     ? 0 : 1);
-        RefreshSensitiveToggle();
-
-        RefreshSliderLabel(_lblLightIntensityVal, setupLightIntensity01, null);
-        RefreshSliderLabel(_lblLightTempVal,      setupLightTemperature01, null);
-        RefreshSliderLabel(_lblLiquidCountVal,    Mathf.InverseLerp(1f, 5f, configuredLiquidCount), $"{configuredLiquidCount}개");
+        RefreshChips(lightPositionChips, setupUseFixedLightPosition ? 0 : 1);
+        RefreshChips(floorChips, Mathf.Clamp(selectedFloorIndex, 0, Mathf.Max(0, floorChips.Count - 1)));
+        RefreshChips(liquidTypeChips, Mathf.Clamp(selectedLiquidIndex, 0, Mathf.Max(0, liquidTypeChips.Count - 1)));
+        RefreshChips(placementChips, setupUseRandomLiquidPlacement ? 1 : 0);
+        RefreshChips(shapeChips, setupUseRandomLiquidShape ? 0 : 1);
+        RefreshNightToggle();
     }
 
-    void RefreshSimPage()
+    void RefreshSimulationPage()
     {
-        if (_simRobotCamImage != null) {
-            RenderTexture rt = simulationManager != null ? simulationManager.robotViewDebugTexture : null;
-            bool showCam = _viewMode == SimulationViewMode.RobotCamera && rt != null;
-            _simRobotCamImage.texture = showCam ? rt : null;
-            _simRobotCamImage.enabled = showCam;
-        }
-
-        string state = "대기", sub = "발표용 시연 화면";
-        Color pillColor = CBlue;
+        string state = "?? ?";
+        string sub = "??? NavMesh ?? ?? ?";
+        Color stateTextColor = Ok;
+        Color stateBgColor = OkBg;
         float progress = demoCoverage;
-
-        if (robotController != null) {
-            switch (robotController.CurrentState) {
-                case RobotController.RobotState.ExploringRandom:
-                case RobotController.RobotState.StartupForward:
-                case RobotController.RobotState.FollowWall:
-                case RobotController.RobotState.AvoidObstacle:
-                    state = "탐색 중";   sub = "NavMesh 기반 순찰 및 회피 주행";
-                    pillColor = CGreen;  progress = Mathf.Max(progress, 0.38f); break;
-                case RobotController.RobotState.DetectionPause:
-                case RobotController.RobotState.RecordObservation:
-                    state = "액체 감지"; sub = "감지 결과 확인 및 기록 중";
-                    pillColor = COrange; progress = Mathf.Max(progress, 0.55f); break;
-                case RobotController.RobotState.Recovering:
-                    state = "탐색 재개"; sub = "기록 후 다음 경로 복귀";
-                    pillColor = CBlue;   progress = Mathf.Max(progress, 0.70f); break;
+        if (robotMovement != null) {
+            if (robotMovement.IsLiquidCurrentlyDetected) {
+                state = "탐지됨";
+                sub = "액체 감지 결과를 오버레이에 표시 중";
+                stateTextColor = Warn;
+                stateBgColor = WarnBg;
+                progress = Mathf.Max(progress, 0.55f);
+            }
+            else if (robotMovement.IsManualControlEnabled) {
+                state = "수동 조종";
+                sub = "디버그 모드에서 로봇을 직접 조종 중";
+                stateTextColor = Info;
+                stateBgColor = InfoBg;
+            }
+            else {
+                state = "탐색 중";
+                sub = "로봇이 NavMesh 위를 이동 중";
             }
         }
 
-        if (_simStatePill != null)    _simStatePill.text = state;
-        if (_simStatePillBg != null)  _simStatePillBg.color = pillColor;
-        if (_simPlaceholderTitle != null) _simPlaceholderTitle.text =
-            _viewMode == SimulationViewMode.RobotCamera ? "Robot Camera View" :
-            _viewMode == SimulationViewMode.Scene3D     ? "3D Scene View" : "Top View";
-        if (_simPlaceholderSub != null) _simPlaceholderSub.text = sub;
-
-        if (_simMapVal    != null) _simMapVal.text = environmentLabel;
-        if (_simLightVal  != null) {
-            string ln = lightingManager != null && lightingManager.activeProfile != null
-                ? lightingManager.activeProfile.displayName : "기본 조명";
-            _simLightVal.text = ln;
-        }
-        if (_simLiquidVal != null) {
-            int cnt  = LiquidInstanceController.ActiveInstances?.Count ?? configuredLiquidCount;
-            string n = (liquidLabels?.Length > 0) ? liquidLabels[Mathf.Clamp(selectedLiquidIndex, 0, liquidLabels.Length - 1)] : "물";
-            _simLiquidVal.text = $"{n} {cnt}개";
+        if (simStateText != null) {
+            simStateText.text = state;
+            simStateText.color = stateTextColor;
         }
 
-        if (_simProgressFill != null) {
-            _simProgressFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(progress), 1f);
+        if (simStateBg != null) simStateBg.color = stateBgColor;
+        if (simCenterTitle != null) simCenterTitle.text = viewMode == SimulationViewMode.RobotCamera ? "?? ???" : viewMode == SimulationViewMode.Scene3D ? "3?? ??" : "??";
+        if (simCenterSub != null) simCenterSub.text = sub;
+
+        RenderTexture robotTexture = simulationManager != null ? simulationManager.robotViewDebugTexture : null;
+        bool showRobotTexture = viewMode == SimulationViewMode.RobotCamera && robotTexture != null;
+        if (simRobotView != null) {
+            simRobotView.texture = showRobotTexture ? robotTexture : null;
+            simRobotView.enabled = showRobotTexture;
         }
-        if (_simProgressText != null) _simProgressText.text = $"{Mathf.RoundToInt(progress * 100f)}%";
 
-        RefreshSimLogs(state, robotController != null ? robotController.CurrentDebugSummary : "상태 정보 없음");
-        RefreshViewModeButtons();
-    }
+        if (simMapValue != null) simMapValue.text = environmentLabel;
+        if (simLightValue != null) simLightValue.text = lightingManager != null && lightingManager.activeProfile != null ? lightingManager.activeProfile.displayName : "??";
+        if (simLiquidValue != null) simLiquidValue.text = SelectedLiquidLabel() + " ?? " + ResolveActiveLiquidCount() + "?";
+        if (simFloorValue != null) simFloorValue.text = floorSurfaceLabel;
 
-    void RefreshSimLogs(string state, string detail)
-    {
-        if (_simLogTexts.Count < 4) return;
-        int liquidCount = LiquidInstanceController.ActiveInstances?.Count ?? configuredLiquidCount;
-        string lightName = lightingManager?.activeProfile?.displayName ?? "기본 조명";
-        _simLogTexts[0].text = $"[상태] {state}";
-        _simLogTexts[1].text = $"[주행] {detail}";
-        _simLogTexts[2].text = $"[환경] 조명 {lightName} · 액체 {liquidCount}개";
-        _simLogTexts[3].text = $"[UI] 1/2/3 탭 · {toggleOverlayKey} 숨기기";
+        if (simProgressFill != null) simProgressFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(progress), 1f);
+        if (simProgressText != null) simProgressText.text = Mathf.RoundToInt(progress * 100f).ToString() + "%";
+
+        RefreshViewButtons();
+        RefreshLogs(state);
     }
 
     void RefreshResultPage()
     {
-        if (_resultCondition != null) {
-            string lName = lightingManager?.activeProfile?.displayName ?? "기본";
-            string lqName = (liquidLabels?.Length > 0) ? liquidLabels[Mathf.Clamp(selectedLiquidIndex, 0, liquidLabels.Length - 1)] : "물";
-            _resultCondition.text = $"실험 조건: {environmentLabel}  ·  조명 {lName}  ·  {lqName} {configuredLiquidCount}개  ·  바닥 {floorSurfaceLabel}  ·  모델 {modelFileName}";
+        RobotViewSegmentationResult segmentationResult = ResolveSegmentationResult();
+        RobotViewSegmentationMetrics metrics = segmentationResult != null ? segmentationResult.metrics : null;
+
+        if (resultConditionText != null) {
+            resultConditionText.text = "?? ??: " + environmentLabel + " | ?? " + (lightingManager != null && lightingManager.activeProfile != null ? lightingManager.activeProfile.displayName : "??") + " | ?? " + SelectedLiquidLabel() + " | ?? " + floorSurfaceLabel + " | " + ResolveModelLabel(segmentationResult);
         }
 
-        if (_resultMiou      != null) _resultMiou.text      = demoMiou.ToString("0.00");
-        if (_resultPrecision != null) _resultPrecision.text  = demoPrecision.ToString("0.00");
-        if (_resultRecall    != null) _resultRecall.text     = demoRecall.ToString("0.00");
-        if (_resultF1        != null) _resultF1.text         = demoF1.ToString("0.00");
-        if (_resultFps       != null) _resultFps.text        = demoFps.ToString("0");
-        if (_resultCoverage  != null) _resultCoverage.text   = $"{Mathf.RoundToInt(demoCoverage * 100f)}%";
+        SetMetric(resultMiouText, metrics != null ? metrics.meanIou : demoMiou, "0.00");
+        SetMetric(resultPrecisionText, metrics != null ? metrics.precision : demoPrecision, "0.00");
+        SetMetric(resultRecallText, metrics != null ? metrics.recall : demoRecall, "0.00");
+        SetMetric(resultF1Text, metrics != null ? metrics.f1Score : demoF1, "0.00");
+        SetMetric(resultFpsText, metrics != null ? metrics.fps : demoFps, "0");
+        if (resultCoverageText != null) resultCoverageText.text = Mathf.RoundToInt(demoCoverage * 100f).ToString() + "%";
 
-        RefreshInfoRowsInRoot(_resultRoot.transform);
-    }
-
-    void RefreshInfoRowsInRoot(Transform root)
-    {
-        foreach (Text t in root.GetComponentsInChildren<Text>(true)) {
-            if (t.name == "Value_성공")    t.text = demoSuccessCount.ToString();
-            if (t.name == "Value_미탐지")   t.text = demoMissedCount.ToString();
-            if (t.name == "Value_오탐")     t.text = demoFalsePositiveCount.ToString();
-            if (t.name == "Value_총 시간")  t.text = demoElapsedTimeLabel;
-            if (t.name == "Value_총 캡처")  t.text = $"{demoCapturedFrames}장";
-            if (t.name == "Value_환경 시드") t.text = demoScenarioSeedLabel;
+        int success = demoSuccessCount;
+        int missed = demoMissedCount;
+        int falsePositive = demoFalsePositiveCount;
+        if (segmentationResult != null) {
+            success = segmentationResult.detectionStatus == "Success" ? 1 : 0;
+            missed = segmentationResult.detectionStatus == "Missed" ? 1 : 0;
+            falsePositive = segmentationResult.detectionStatus == "FalsePositive" ? 1 : 0;
         }
-    }
 
-    // ════════════════════════════════════════════════════════════════════════
-    // Page / View navigation
-    // ════════════════════════════════════════════════════════════════════════
-
-    void SetPage(PresentationPage p)
-    {
-        _page = p;
-        RefreshPageVisibility();
-        RefreshTabVisuals();
-    }
-
-    void SetViewMode(SimulationViewMode m)
-    {
-        _viewMode = m;
-        RefreshViewModeButtons();
-        RefreshSimPage();
-    }
-
-    void SetVisible(bool v)
-    {
-        _isVisible = v;
-        _canvasRoot?.SetActive(v);
+        if (resultSuccessText != null) resultSuccessText.text = success.ToString();
+        if (resultMissedText != null) resultMissedText.text = missed.ToString();
+        if (resultFalsePositiveText != null) resultFalsePositiveText.text = falsePositive.ToString();
+        if (resultElapsedText != null) resultElapsedText.text = demoElapsedTimeLabel;
+        if (resultCapturesText != null) resultCapturesText.text = demoCapturedFrames.ToString();
+        if (resultSeedText != null) resultSeedText.text = demoScenarioSeedLabel;
     }
 
     void RefreshPageVisibility()
     {
-        if (_setupRoot  != null) _setupRoot.SetActive(_page == PresentationPage.Setup);
-        if (_simRoot    != null) _simRoot.SetActive(  _page == PresentationPage.Simulation);
-        if (_resultRoot != null) _resultRoot.SetActive(_page == PresentationPage.Result);
+        if (setupRoot != null) setupRoot.SetActive(page == PresentationPage.Setup);
+        if (simRoot != null) simRoot.SetActive(page == PresentationPage.Simulation);
+        if (resultRoot != null) resultRoot.SetActive(page == PresentationPage.Result);
 
-        if (_pageTagText == null) return;
-        (_pageTagText.text, _pageTitleText.text) = _page switch {
-            PresentationPage.Setup      => ("W-01",       "Setup  시뮬레이션 설정"),
-            PresentationPage.Simulation => ("W-02 ~ W-04","Simulation  탐색 / 감지 / 완료"),
-            _                           => ("W-05",       "Result  성능 지표 비교"),
-        };
-    }
-
-    void RefreshTabVisuals()
-    {
-        RefreshTab(_tabSetup,   _page == PresentationPage.Setup);
-        RefreshTab(_tabSim,     _page == PresentationPage.Simulation);
-        RefreshTab(_tabResult,  _page == PresentationPage.Result);
-    }
-
-    void RefreshViewModeButtons()
-    {
-        RefreshSmallBtn(_btnTopView,  _viewMode == SimulationViewMode.TopView);
-        RefreshSmallBtn(_btnScene3D,  _viewMode == SimulationViewMode.Scene3D);
-        RefreshSmallBtn(_btnRobotCam, _viewMode == SimulationViewMode.RobotCamera);
-    }
-
-    void RefreshTab(Button b, bool active)
-    {
-        if (b == null) return;
-        b.GetComponent<Image>().color = active ? CDark : new Color(0.945f, 0.94f, 0.93f, 1f);
-        Text lbl = b.GetComponentInChildren<Text>(true);
-        if (lbl) lbl.color = active ? Color.white : CTextSec;
-    }
-
-    void RefreshSmallBtn(Button b, bool active)
-    {
-        if (b == null) return;
-        b.GetComponent<Image>().color = active ? CDark : CMuted;
-        Text lbl = b.GetComponentInChildren<Text>(true);
-        if (lbl) lbl.color = active ? Color.white : CTextSec;
-    }
-
-    void RefreshChips(List<Image> chips, int activeIdx)
-    {
-        for (int i = 0; i < chips.Count; i++) {
-            chips[i].color = (i == activeIdx) ? CAccent : CMuted;
-            Text lbl = chips[i].GetComponentInChildren<Text>(true);
-            if (lbl) lbl.color = (i == activeIdx) ? Color.white : CTextSec;
+        if (page == PresentationPage.Setup) {
+            SetPageTexts("W-01", "Setup - ????? ??", "Setup");
+        }
+        else if (page == PresentationPage.Simulation) {
+            SetPageTexts("W-02", "Simulation - ?? ? (Exploring)", "Simulation");
+        }
+        else {
+            SetPageTexts("W-05", "Result - ?? ?? ??", "Result");
         }
     }
 
-    void RefreshSensitiveToggle()
+    void SetPageTexts(string tag, string title, string windowTitle)
     {
-        if (_sensitiveTrack == null) return;
-        _sensitiveTrack.color = setupSensitiveModeEnabled
-            ? new Color(0.12f, 0.56f, 0.20f, 1f)
-            : new Color(0.82f, 0.82f, 0.82f, 1f);
+        if (sectionTagText != null) sectionTagText.text = tag;
+        if (sectionTitleText != null) sectionTitleText.text = title;
+        if (windowTitleText != null) windowTitleText.text = windowTitle;
     }
 
-    void RefreshSliderLabel(Text lbl, float v01, string overrideText)
+    void RefreshLogs(string state)
     {
-        if (lbl == null) return;
-        lbl.text = overrideText ?? $"{Mathf.RoundToInt(v01 * 100f)}%";
+        if (simLogRows.Count < 4) {
+            return;
+        }
+
+        simLogRows[0].text = Badge("??") + " (x:12,y:34)";
+        simLogRows[1].text = Badge("??") + " (x:8,y:21)";
+        simLogRows[2].text = "?? ?? ?...";
+        simLogRows[3].text = "??: " + state;
+    }
+
+    string Badge(string label)
+    {
+        return "[" + label + "]";
+    }
+
+    void RefreshChips(List<Image> chips, int activeIndex)
+    {
+        for (int i = 0; i < chips.Count; i++) {
+            bool active = i == activeIndex;
+            chips[i].color = active ? ChipActive : Surface;
+            Text text = chips[i].GetComponentInChildren<Text>(true);
+            if (text != null) text.color = active ? Color.white : TextSecondary;
+        }
+    }
+
+    void RefreshNightToggle()
+    {
+        if (nightModeTrack != null) {
+            nightModeTrack.color = setupNightModeEnabled ? ChipActive : new Color(0f, 0f, 0f, 0.14f);
+        }
+    }
+
+    void RefreshViewButtons()
+    {
+        RefreshSmallButton(topViewButton, viewMode == SimulationViewMode.TopView);
+        RefreshSmallButton(sceneViewButton, viewMode == SimulationViewMode.Scene3D);
+        RefreshSmallButton(robotViewButton, viewMode == SimulationViewMode.RobotCamera);
+    }
+
+    void RefreshSmallButton(Button button, bool active)
+    {
+        if (button == null) return;
+        Image image = button.GetComponent<Image>();
+        if (image != null) image.color = active ? Chrome : Surface;
+        Text text = button.GetComponentInChildren<Text>(true);
+        if (text != null) text.color = TextSecondary;
+    }
+
+    void SetMetric(Text text, float value, string format)
+    {
+        if (text != null) text.text = value.ToString(format);
+    }
+
+    void SyncInferenceLabels()
+    {
+        if (segmentationDetector == null) {
+            segmentationDetector = FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
+        }
+
+        RobotViewSegmentationSentisConfig config = segmentationDetector != null ? segmentationDetector.config : null;
+        if (config == null) {
+            return;
+        }
+
+        modelFileName = config.modelAsset != null ? config.modelType + ": " + config.modelAsset.name + ".onnx" : config.modelType + ": ONNX not assigned";
+        Vector2Int resolution = segmentationDetector != null && segmentationDetector.RuntimeInputResolution.x > 0 ? segmentationDetector.RuntimeInputResolution : config.inputResolution;
+        inputResolutionLabel = resolution.x + " x " + resolution.y;
+    }
+
+    RobotViewSegmentationResult ResolveSegmentationResult()
+    {
+        if (simulationManager != null && simulationManager.LatestSegmentationResult != null) {
+            return simulationManager.LatestSegmentationResult;
+        }
+
+        return segmentationDetector != null ? segmentationDetector.LatestResult : null;
+    }
+
+    string ResolveModelLabel(RobotViewSegmentationResult segmentationResult)
+    {
+        if (segmentationResult != null && !string.IsNullOrWhiteSpace(segmentationResult.modelFileName)) {
+            return segmentationResult.modelType + ": " + segmentationResult.modelFileName;
+        }
+
+        return modelFileName;
+    }
+
+    string SelectedLiquidLabel()
+    {
+        if (liquidLabels == null || liquidLabels.Length == 0) {
+            return "??";
+        }
+
+        return liquidLabels[Mathf.Clamp(selectedLiquidIndex, 0, liquidLabels.Length - 1)];
+    }
+
+    int ResolveActiveLiquidCount()
+    {
+        try {
+            int liquidCount = GameObject.FindGameObjectsWithTag("Liquid").Length;
+            return liquidCount > 0 ? liquidCount : configuredLiquidCount;
+        }
+        catch (UnityException) {
+            return configuredLiquidCount;
+        }
     }
 
     void OnStartClicked()
@@ -789,340 +745,325 @@ public class PresentationWireframeUI : MonoBehaviour
         SetPage(PresentationPage.Simulation);
     }
 
-    // ════════════════════════════════════════════════════════════════════════
-    // UI Factories
-    // ════════════════════════════════════════════════════════════════════════
-
-    RectTransform MkSectionPanel(Transform parent, string title, Vector2 anchorMin, Vector2 anchorMax)
+    void SetPage(PresentationPage nextPage)
     {
-        RectTransform r = MkRect(title, parent);
-        r.anchorMin = anchorMin;
-        r.anchorMax = anchorMax;
-        r.offsetMin = r.offsetMax = Vector2.zero;
-        AddImg(r.gameObject, CPanel);
-        AddOutline(r.gameObject, CLine);
-
-        // Title bar
-        RectTransform titleBar = MkRect("TitleBar", r);
-        titleBar.anchorMin = new Vector2(0f, 1f);
-        titleBar.anchorMax = new Vector2(1f, 1f);
-        titleBar.pivot     = new Vector2(0.5f, 1f);
-        titleBar.sizeDelta = new Vector2(0f, 34f);
-        titleBar.anchoredPosition = Vector2.zero;
-        AddImg(titleBar.gameObject, CMuted);
-
-        // Accent left border
-        RectTransform ab = MkRect("AB", titleBar);
-        ab.anchorMin = new Vector2(0f, 0f);
-        ab.anchorMax = new Vector2(0f, 1f);
-        ab.offsetMin = Vector2.zero;
-        ab.offsetMax = new Vector2(3f, 0f);
-        AddImg(ab.gameObject, CAccent);
-
-        MkText("T", titleBar, title, 13, CTextPri, TextAnchor.MiddleLeft, new Vector2(14f, -2f), new Vector2(-14f, -30f));
-        return r;
+        page = nextPage;
+        RefreshPageVisibility();
     }
 
-    RectTransform MkSectionPanelAnchored(Transform parent, string title, Vector2 anchorMin, Vector2 anchorMax)
+    void SetViewMode(SimulationViewMode nextViewMode)
     {
-        RectTransform r = MkSectionPanel(parent, title, anchorMin, anchorMax);
-        r.offsetMin = Vector2.zero;
-        r.offsetMax = Vector2.zero;
-        return r;
+        viewMode = nextViewMode;
+        RefreshSimulationPage();
     }
 
-    void MkFieldLabel(RectTransform parent, string label, float yFromTop)
+    void SetVisible(bool visible)
     {
-        RectTransform r = MkRect($"Lbl_{label}", parent);
-        r.anchorMin = new Vector2(0f, 1f);
-        r.anchorMax = new Vector2(1f, 1f);
-        r.pivot     = new Vector2(0.5f, 1f);
-        r.sizeDelta = new Vector2(-20f, 18f);
-        r.anchoredPosition = new Vector2(0f, -yFromTop);
-        Text t = r.gameObject.AddComponent<Text>();
-        t.font = _font; t.fontSize = 11; t.color = CTextTri;
-        t.alignment = TextAnchor.MiddleLeft; t.raycastTarget = false; t.text = label;
+        isVisible = visible;
+        if (canvasRoot != null) {
+            canvasRoot.SetActive(visible);
+        }
     }
 
-    void MkDisplayField(RectTransform parent, string value, float yFromTop)
+    RectTransform CreatePanel(Transform parent, string title, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
     {
-        RectTransform r = MkRect($"Field_{value}", parent);
-        r.anchorMin = new Vector2(0f, 1f);
-        r.anchorMax = new Vector2(1f, 1f);
-        r.pivot     = new Vector2(0.5f, 1f);
-        r.sizeDelta = new Vector2(-20f, 26f);
-        r.anchoredPosition = new Vector2(0f, -yFromTop);
-        AddImg(r.gameObject, CMuted);
-        MkText("V", r, value, 13, CTextSec, TextAnchor.MiddleLeft, new Vector2(10f, -2f), new Vector2(-10f, -24f));
+        RectTransform panel = CreateRect(title.Replace(" ", "") + "Panel", parent);
+        panel.anchorMin = anchorMin;
+        panel.anchorMax = anchorMax;
+        panel.offsetMin = offsetMin;
+        panel.offsetMax = offsetMax;
+        AddImage(panel.gameObject, Surface);
+        AddOutline(panel.gameObject, Border);
+        CreateText("PanelTitle", panel, title, 10, TextSecondary, TextAnchor.UpperLeft, new Vector2(12f, -10f), new Vector2(-12f, -28f));
+        AddHorizontalLine(panel, 34f);
+        return panel;
     }
 
-    void MkDivider(RectTransform parent, float yFromTop)
+    void CreateLabel(RectTransform parent, string text, float y)
     {
-        RectTransform r = MkRect("Divider", parent);
-        r.anchorMin = new Vector2(0f, 1f);
-        r.anchorMax = new Vector2(1f, 1f);
-        r.pivot     = new Vector2(0.5f, 1f);
-        r.sizeDelta = new Vector2(-20f, 1f);
-        r.anchoredPosition = new Vector2(0f, -yFromTop);
-        AddImg(r.gameObject, CLine);
+        CreateText("Label_" + text, parent, text, 10, TextTertiary, TextAnchor.UpperLeft, new Vector2(12f, -y), new Vector2(-12f, -y - 16f));
     }
 
-    (Slider, Text) MkSlider(RectTransform parent, float yFromTop, float value01, UnityEngine.Events.UnityAction<float> onChange)
+    Text CreateField(RectTransform parent, string text, float y, float height = 28f)
     {
-        RectTransform row = MkRect("SliderRow", parent);
+        RectTransform field = CreateRect("Field", parent);
+        field.anchorMin = new Vector2(0f, 1f);
+        field.anchorMax = new Vector2(1f, 1f);
+        field.pivot = new Vector2(0.5f, 1f);
+        field.offsetMin = new Vector2(12f, -y - height);
+        field.offsetMax = new Vector2(-12f, -y);
+        AddImage(field.gameObject, Chrome);
+        AddOutline(field.gameObject, Border, new Vector2(0.5f, -0.5f));
+        return CreateText("Value", field, text, 11, TextSecondary, TextAnchor.MiddleLeft, new Vector2(8f, 0f), new Vector2(-8f, 0f));
+    }
+
+    Button CreateOutlineButton(RectTransform parent, string label, float y, float height)
+    {
+        RectTransform rect = CreateRect("OutlineButton", parent);
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = new Vector2(1f, 1f);
+        rect.pivot = new Vector2(0.5f, 1f);
+        rect.offsetMin = new Vector2(12f, -y - height);
+        rect.offsetMax = new Vector2(-12f, -y);
+        Image image = AddImage(rect.gameObject, Surface, true);
+        AddOutline(rect.gameObject, StrongBorder, new Vector2(0.7f, -0.7f));
+        Button button = rect.gameObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        CreateText("Label", rect, label, 11, TextSecondary, TextAnchor.MiddleCenter, Vector2.zero, Vector2.zero);
+        Stretch(rect.GetComponentInChildren<Text>().rectTransform);
+        return button;
+    }
+
+    void CreateSlider(RectTransform parent, float y, float value, out Text valueText, UnityEngine.Events.UnityAction<float> onChanged)
+    {
+        RectTransform row = CreateRect("SliderRow", parent);
         row.anchorMin = new Vector2(0f, 1f);
         row.anchorMax = new Vector2(1f, 1f);
-        row.pivot     = new Vector2(0.5f, 1f);
-        row.sizeDelta = new Vector2(-20f, 20f);
-        row.anchoredPosition = new Vector2(0f, -yFromTop);
+        row.pivot = new Vector2(0.5f, 1f);
+        row.offsetMin = new Vector2(12f, -y - 18f);
+        row.offsetMax = new Vector2(-12f, -y);
 
-        // Value label right side
-        Text valText = MkText("Val", row, $"{Mathf.RoundToInt(value01 * 100f)}%", 11, CTextSec, TextAnchor.MiddleRight, new Vector2(-40f, -2f), new Vector2(0f, -18f));
-
-        // Slider object
-        GameObject sliderGo = new GameObject("Slider", typeof(RectTransform));
-        sliderGo.transform.SetParent(row.transform, false);
-        RectTransform sliderRect = sliderGo.GetComponent<RectTransform>();
+        RectTransform sliderRect = CreateRect("Slider", row);
         sliderRect.anchorMin = new Vector2(0f, 0.5f);
         sliderRect.anchorMax = new Vector2(1f, 0.5f);
         sliderRect.offsetMin = new Vector2(0f, -5f);
-        sliderRect.offsetMax = new Vector2(-44f, 5f);
+        sliderRect.offsetMax = new Vector2(-38f, 5f);
+        AddImage(sliderRect.gameObject, new Color(0f, 0f, 0f, 0.12f));
 
-        AddImg(sliderGo, new Color(0.85f, 0.85f, 0.83f, 1f));
+        RectTransform fillArea = CreateRect("Fill Area", sliderRect);
+        Stretch(fillArea);
+        RectTransform fill = CreateRect("Fill", fillArea);
+        fill.anchorMin = Vector2.zero;
+        fill.anchorMax = new Vector2(0f, 1f);
+        fill.offsetMin = fill.offsetMax = Vector2.zero;
+        AddImage(fill.gameObject, ChipActive);
 
-        // Fill area
-        GameObject fillArea = new GameObject("Fill Area", typeof(RectTransform));
-        fillArea.transform.SetParent(sliderGo.transform, false);
-        RectTransform faRect = fillArea.GetComponent<RectTransform>();
-        faRect.anchorMin = Vector2.zero; faRect.anchorMax = Vector2.one;
-        faRect.offsetMin = new Vector2(3f, 0f); faRect.offsetMax = new Vector2(-3f, 0f);
+        RectTransform handleArea = CreateRect("Handle Slide Area", sliderRect);
+        Stretch(handleArea);
+        RectTransform handle = CreateRect("Handle", handleArea);
+        handle.anchorMin = handle.anchorMax = new Vector2(0f, 0.5f);
+        handle.pivot = new Vector2(0.5f, 0.5f);
+        handle.sizeDelta = new Vector2(10f, 10f);
+        Image handleImage = AddImage(handle.gameObject, ChipActive, true);
 
-        GameObject fill = new GameObject("Fill", typeof(RectTransform));
-        fill.transform.SetParent(fillArea.transform, false);
-        RectTransform fillRect = fill.GetComponent<RectTransform>();
-        fillRect.anchorMin = Vector2.zero;
-        fillRect.anchorMax = new Vector2(0f, 1f);
-        AddImg(fill, CAccent);
+        Slider slider = sliderRect.gameObject.AddComponent<Slider>();
+        slider.minValue = 0f;
+        slider.maxValue = 1f;
+        slider.value = value;
+        slider.fillRect = fill;
+        slider.handleRect = handle;
+        slider.targetGraphic = handleImage;
+        slider.onValueChanged.AddListener(onChanged);
 
-        // Handle slide area
-        GameObject handleArea = new GameObject("Handle Slide Area", typeof(RectTransform));
-        handleArea.transform.SetParent(sliderGo.transform, false);
-        RectTransform haRect = handleArea.GetComponent<RectTransform>();
-        haRect.anchorMin = Vector2.zero; haRect.anchorMax = Vector2.one;
-        haRect.offsetMin = new Vector2(3f, 0f); haRect.offsetMax = new Vector2(-3f, 0f);
-
-        GameObject handle = new GameObject("Handle", typeof(RectTransform));
-        handle.transform.SetParent(handleArea.transform, false);
-        RectTransform handleRect = handle.GetComponent<RectTransform>();
-        handleRect.anchorMin = handleRect.anchorMax = new Vector2(0f, 0.5f);
-        handleRect.sizeDelta = new Vector2(12f, 12f);
-        Image handleImg = AddImg(handle, CDark);
-
-        Slider slider = sliderGo.AddComponent<Slider>();
-        slider.fillRect   = fillRect;
-        slider.handleRect = handleRect;
-        slider.targetGraphic = handleImg;
-        slider.direction  = Slider.Direction.LeftToRight;
-        slider.minValue   = 0f;
-        slider.maxValue   = 1f;
-        slider.value      = value01;
-        slider.onValueChanged.AddListener(onChange);
-
-        return (slider, valText);
+        valueText = CreateText("SliderValue", row, "", 10, TextSecondary, TextAnchor.MiddleRight, new Vector2(-34f, -2f), new Vector2(0f, -18f));
     }
 
-    void MkChipRow(RectTransform parent, string[] labels, float yFromTop, List<Image> chipList, System.Action<int> onSelect)
+    void CreateChipRow(RectTransform parent, string[] labels, float y, List<Image> chips, System.Action<int> onClick, float minWidth = 52f)
     {
-        chipList.Clear();
-        float xOffset = 10f;
-        for (int i = 0; i < labels.Length; i++) {
-            float w = Mathf.Max(48f, 16f + labels[i].Length * 11f);
-            RectTransform r = MkRect($"Chip_{i}", parent);
-            r.anchorMin = new Vector2(0f, 1f);
-            r.anchorMax = new Vector2(0f, 1f);
-            r.pivot     = new Vector2(0f, 1f);
-            r.sizeDelta = new Vector2(w, 22f);
-            r.anchoredPosition = new Vector2(xOffset, -yFromTop);
-            xOffset += w + 6f;
+        chips.Clear();
+        if (labels == null) {
+            return;
+        }
 
-            Image img = AddImg(r.gameObject, CMuted);
-            chipList.Add(img);
+        float x = 12f;
+        for (int i = 0; i < labels.Length; i++) {
+            float width = Mathf.Max(minWidth, labels[i].Length * 8f + 18f);
+            RectTransform chip = CreateRect("Chip_" + i, parent);
+            chip.anchorMin = new Vector2(0f, 1f);
+            chip.anchorMax = new Vector2(0f, 1f);
+            chip.pivot = new Vector2(0f, 1f);
+            chip.sizeDelta = new Vector2(width, 24f);
+            chip.anchoredPosition = new Vector2(x, -y);
+            x += width + 6f;
+
+            Image image = AddImage(chip.gameObject, Surface, true);
+            AddOutline(chip.gameObject, Border, new Vector2(0.7f, -0.7f));
+            chips.Add(image);
 
             int captured = i;
-            Button btn = r.gameObject.AddComponent<Button>();
-            btn.targetGraphic = img;
-            ColorBlock cb = btn.colors;
-            cb.normalColor = Color.white; cb.highlightedColor = new Color(1.1f, 1.1f, 1.1f, 1f); cb.pressedColor = new Color(0.85f, 0.85f, 0.85f, 1f);
-            btn.colors = cb;
-            btn.onClick.AddListener(() => onSelect(captured));
+            Button button = chip.gameObject.AddComponent<Button>();
+            button.targetGraphic = image;
+            button.onClick.AddListener(() => onClick(captured));
 
-            MkText("L", r, labels[i], 12, CTextSec, TextAnchor.MiddleCenter, new Vector2(0f, -2f), new Vector2(0f, -20f));
+            Text text = CreateText("Label", chip, labels[i], 10, TextSecondary, TextAnchor.MiddleCenter, Vector2.zero, Vector2.zero);
+            Stretch(text.rectTransform);
         }
     }
 
-    void MkToggleRow(RectTransform parent, float yFromTop, bool isOn, out Image trackImg, System.Action onToggle)
+    void CreateToggle(RectTransform parent, float y, out Image trackImage, System.Action onClick)
     {
-        RectTransform track = MkRect("Toggle", parent);
-        track.anchorMin = new Vector2(1f, 1f);
-        track.anchorMax = new Vector2(1f, 1f);
-        track.pivot     = new Vector2(1f, 1f);
-        track.sizeDelta = new Vector2(34f, 18f);
-        track.anchoredPosition = new Vector2(-10f, -yFromTop);
-        Image img = AddImg(track.gameObject, isOn ? new Color(0.12f, 0.56f, 0.20f, 1f) : new Color(0.82f, 0.82f, 0.82f, 1f));
-        trackImg = img;
+        RectTransform track = CreateRect("Toggle", parent);
+        track.anchorMin = track.anchorMax = new Vector2(1f, 1f);
+        track.pivot = new Vector2(1f, 1f);
+        track.sizeDelta = new Vector2(28f, 14f);
+        track.anchoredPosition = new Vector2(-12f, -y + 1f);
+        trackImage = AddImage(track.gameObject, new Color(0f, 0f, 0f, 0.14f), true);
 
-        RectTransform knob = MkRect("Knob", track);
-        knob.anchorMin = new Vector2(isOn ? 1f : 0f, 0.5f);
-        knob.anchorMax = new Vector2(isOn ? 1f : 0f, 0.5f);
-        knob.pivot     = new Vector2(isOn ? 1f : 0f, 0.5f);
-        knob.sizeDelta = new Vector2(14f, 14f);
-        knob.anchoredPosition = new Vector2(isOn ? -2f : 2f, 0f);
-        AddImg(knob.gameObject, Color.white);
+        RectTransform knob = CreateRect("Knob", track);
+        knob.anchorMin = knob.anchorMax = new Vector2(0f, 0.5f);
+        knob.pivot = new Vector2(0f, 0.5f);
+        knob.sizeDelta = new Vector2(10f, 10f);
+        knob.anchoredPosition = new Vector2(2f, 0f);
+        AddImage(knob.gameObject, Color.white);
 
-        Button btn = track.gameObject.AddComponent<Button>();
-        btn.targetGraphic = img;
-        btn.onClick.AddListener(() => onToggle());
+        Button button = track.gameObject.AddComponent<Button>();
+        button.targetGraphic = trackImage;
+        button.onClick.AddListener(() => onClick());
     }
 
-    Button MkTabBtn(Transform parent, string label, Vector2 anchoredPos, int idx)
+    Text CreateInfoRow(RectTransform parent, int row, string label, string value)
     {
-        RectTransform r = MkRect($"{label}Tab", parent);
-        r.anchorMin = new Vector2(0f, 0f);
-        r.anchorMax = new Vector2(0f, 1f);
-        r.pivot     = new Vector2(0f, 0.5f);
-        r.sizeDelta = new Vector2(120f + idx * 14f, 0f);
-        r.anchoredPosition = anchoredPos;
-        Image img = AddImg(r.gameObject, CMuted);
-        Button btn = r.gameObject.AddComponent<Button>();
-        btn.targetGraphic = img;
-        MkText("L", r, label, 14, CTextSec, TextAnchor.MiddleCenter, new Vector2(0f, -2f), new Vector2(0f, -42f));
-        return btn;
+        float y = 40f + row * 24f;
+        AddHorizontalLine(parent, y + 20f);
+        CreateText("Key_" + label, parent, label, 10, TextSecondary, TextAnchor.MiddleLeft, new Vector2(12f, -y), new Vector2(104f, -y - 20f));
+        return CreateText("Value_" + label, parent, value, 10, TextPrimary, TextAnchor.MiddleRight, new Vector2(-110f, -y), new Vector2(-12f, -y - 20f));
     }
 
-    Button MkPrimaryButton(Transform parent, string label, Vector2 anchoredPos)
+    Text CreateMetric(RectTransform parent, int col, int row, string label)
     {
-        RectTransform r = MkRect($"PrimaryBtn_{label}", parent);
-        r.anchorMin = new Vector2(1f, 0.5f);
-        r.anchorMax = new Vector2(1f, 0.5f);
-        r.pivot     = new Vector2(1f, 0.5f);
-        r.sizeDelta = new Vector2(148f, 30f);
-        r.anchoredPosition = anchoredPos;
-        Image img = AddImg(r.gameObject, CDark);
-        Button btn = r.gameObject.AddComponent<Button>();
-        btn.targetGraphic = img;
-        ColorBlock cb = btn.colors;
-        cb.highlightedColor = new Color(0.22f, 0.22f, 0.22f, 1f);
-        cb.pressedColor     = new Color(0.04f, 0.04f, 0.04f, 1f);
-        btn.colors = cb;
-        MkText("L", r, label, 14, Color.white, TextAnchor.MiddleCenter, new Vector2(0f, -3f), new Vector2(0f, -27f));
-        return btn;
+        RectTransform card = CreateRect("Metric_" + label, parent);
+        card.anchorMin = new Vector2(col / 3f, 1f);
+        card.anchorMax = new Vector2((col + 1) / 3f, 1f);
+        card.pivot = new Vector2(0.5f, 1f);
+        card.offsetMin = new Vector2(4f, -62f - row * 68f);
+        card.offsetMax = new Vector2(-4f, -4f - row * 68f);
+        AddImage(card.gameObject, Chrome);
+
+        CreateText("MetricLabel", card, label, 9, TextTertiary, TextAnchor.UpperCenter, new Vector2(0f, -10f), new Vector2(0f, -26f));
+        return CreateText("MetricValue", card, "-", 18, TextPrimary, TextAnchor.MiddleCenter, new Vector2(0f, -26f), new Vector2(0f, -56f));
     }
 
-    Button MkSmallButton(Transform parent, string label, Vector2 anchoredPos, bool anchorRight = false)
+    RectTransform CreateFooter(RectTransform parent)
     {
-        RectTransform r = MkRect($"SmallBtn_{label}", parent);
-        if (anchorRight) {
-            r.anchorMin = new Vector2(1f, 1f);
-            r.anchorMax = new Vector2(1f, 1f);
-            r.pivot     = new Vector2(1f, 1f);
-        } else {
-            r.anchorMin = new Vector2(0f, 1f);
-            r.anchorMax = new Vector2(0f, 1f);
-            r.pivot     = new Vector2(0f, 1f);
-        }
-        r.sizeDelta = new Vector2(78f, 22f);
-        r.anchoredPosition = anchoredPos;
-        Image img = AddImg(r.gameObject, CMuted);
-        AddOutline(r.gameObject, CLine);
-        Button btn = r.gameObject.AddComponent<Button>();
-        btn.targetGraphic = img;
-        MkText("L", r, label, 12, CTextSec, TextAnchor.MiddleCenter, new Vector2(0f, -2f), new Vector2(0f, -20f));
-        return btn;
+        RectTransform footer = CreateRect("Footer", parent);
+        footer.anchorMin = new Vector2(0f, 0f);
+        footer.anchorMax = new Vector2(1f, 0f);
+        footer.pivot = new Vector2(0.5f, 0f);
+        footer.sizeDelta = new Vector2(0f, 48f);
+        AddImage(footer.gameObject, Surface);
+        AddTopLine(footer, Border);
+        return footer;
     }
 
-    Text MkInfoRow(Transform parent, int row, string label, string value)
+    Button CreatePrimaryButton(Transform parent, string label, Vector2 anchoredPosition, float width)
     {
-        MkText($"K_{label}", parent, label, 12, CTextTri,  TextAnchor.MiddleLeft,
-            new Vector2(12f,  -38f - row * 28f), new Vector2(120f, -60f - row * 28f));
-        return MkText($"Value_{label}", parent, value, 12, CTextPri, TextAnchor.MiddleRight,
-            new Vector2(-120f, -38f - row * 28f), new Vector2(-12f, -60f - row * 28f));
+        RectTransform rect = CreateRect("Primary_" + label, parent);
+        rect.anchorMin = rect.anchorMax = new Vector2(1f, 0.5f);
+        rect.pivot = new Vector2(1f, 0.5f);
+        rect.sizeDelta = new Vector2(width, 34f);
+        rect.anchoredPosition = anchoredPosition;
+        Image image = AddImage(rect.gameObject, ChipActive, true);
+        Button button = rect.gameObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        Text text = CreateText("Label", rect, label, 12, Color.white, TextAnchor.MiddleCenter, Vector2.zero, Vector2.zero);
+        Stretch(text.rectTransform);
+        return button;
     }
 
-    Text MkMetricCard(Transform parent, int col, int row, string label)
+    Button CreateSmallButton(Transform parent, string label, Vector2 anchoredPosition, bool anchorRight = false, float width = 54f)
     {
-        RectTransform r = MkRect($"{label}Card", parent);
-        r.anchorMin = new Vector2(0f, 1f);
-        r.anchorMax = new Vector2(0f, 1f);
-        r.pivot     = new Vector2(0f, 1f);
-        r.sizeDelta = new Vector2(298f, 88f);
-        r.anchoredPosition = new Vector2(col * 312f, -row * 98f);
-        AddImg(r.gameObject, CMuted);
-        MkText("Lbl", r, label,  11, CTextTri,  TextAnchor.UpperCenter,  new Vector2(0f, -10f), new Vector2(0f, -26f));
-        return MkText("Val", r, "—", 28, CTextPri, TextAnchor.MiddleCenter, new Vector2(0f, -26f), new Vector2(0f, -82f));
+        RectTransform rect = CreateRect("Small_" + label, parent);
+        rect.anchorMin = rect.anchorMax = anchorRight ? new Vector2(1f, 1f) : new Vector2(0f, 1f);
+        rect.pivot = anchorRight ? new Vector2(1f, 1f) : new Vector2(0f, 1f);
+        rect.sizeDelta = new Vector2(width, 24f);
+        rect.anchoredPosition = anchoredPosition;
+        Image image = AddImage(rect.gameObject, Surface, true);
+        AddOutline(rect.gameObject, Border, new Vector2(0.6f, -0.6f));
+        Button button = rect.gameObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        Text text = CreateText("Label", rect, label, 10, TextSecondary, TextAnchor.MiddleCenter, Vector2.zero, Vector2.zero);
+        Stretch(text.rectTransform);
+        return button;
     }
 
-    RectTransform MkFooter(Transform parent)
+    RectTransform CreateRect(string name, Transform parent)
     {
-        RectTransform r = MkRect("Footer", parent);
-        r.anchorMin = new Vector2(0f, 0f);
-        r.anchorMax = new Vector2(1f, 0f);
-        r.pivot     = new Vector2(0.5f, 0f);
-        r.sizeDelta = new Vector2(0f, 44f);
-        r.anchoredPosition = Vector2.zero;
-        AddImg(r.gameObject, new Color(0.96f, 0.96f, 0.95f, 1f));
-
-        RectTransform tl = MkRect("TopLine", r);
-        tl.anchorMin = new Vector2(0f, 1f);
-        tl.anchorMax = new Vector2(1f, 1f);
-        tl.offsetMin = new Vector2(0f, -1f);
-        tl.offsetMax = Vector2.zero;
-        AddImg(tl.gameObject, CLine);
-
-        return r;
-    }
-
-    // ── Primitives ──────────────────────────────────────────────────────────
-
-    RectTransform MkRect(string name, Transform parent)
-    {
-        var go = new GameObject(name, typeof(RectTransform));
+        GameObject go = new GameObject(name, typeof(RectTransform));
         go.transform.SetParent(parent, false);
         return go.GetComponent<RectTransform>();
     }
 
-    Text MkText(string name, Transform parent, string content, int size, Color color,
-                TextAnchor anchor, Vector2 offMin, Vector2 offMax)
+    Text CreateText(string name, Transform parent, string text, int size, Color color, TextAnchor alignment, Vector2 offsetMin, Vector2 offsetMax)
     {
-        RectTransform r = MkRect(name, parent);
-        r.anchorMin = new Vector2(0f, 1f);
-        r.anchorMax = new Vector2(1f, 1f);
-        r.pivot     = new Vector2(0.5f, 1f);
-        r.offsetMin = new Vector2(offMin.x, offMax.y);
-        r.offsetMax = new Vector2(offMax.x, offMin.y);
-        Text t = r.gameObject.AddComponent<Text>();
-        t.font = _font; t.fontSize = size; t.color = color;
-        t.alignment = anchor; t.raycastTarget = false; t.text = content;
-        return t;
+        RectTransform rect = CreateRect(name, parent);
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = new Vector2(1f, 1f);
+        rect.pivot = new Vector2(0.5f, 1f);
+        rect.offsetMin = new Vector2(offsetMin.x, offsetMax.y);
+        rect.offsetMax = new Vector2(offsetMax.x, offsetMin.y);
+
+        Text uiText = rect.gameObject.AddComponent<Text>();
+        uiText.font = font;
+        uiText.fontSize = size;
+        uiText.color = color;
+        uiText.alignment = alignment;
+        uiText.raycastTarget = false;
+        uiText.text = text;
+        return uiText;
     }
 
-    Image AddImg(GameObject go, Color color, bool raycast = false)
+    Image AddImage(GameObject go, Color color, bool raycastTarget = false)
     {
-        Image img = go.AddComponent<Image>();
-        img.color = color; img.raycastTarget = raycast;
-        return img;
+        Image image = go.AddComponent<Image>();
+        image.color = color;
+        image.raycastTarget = raycastTarget;
+        return image;
     }
 
     Outline AddOutline(GameObject go, Color color)
     {
-        Outline o = go.AddComponent<Outline>();
-        o.effectColor = color;
-        o.effectDistance = new Vector2(1f, -1f);
-        return o;
+        return AddOutline(go, color, new Vector2(1f, -1f));
     }
 
-    void Stretch(RectTransform r)
+    Outline AddOutline(GameObject go, Color color, Vector2 distance)
     {
-        r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one;
-        r.offsetMin = r.offsetMax = Vector2.zero;
+        Outline outline = go.AddComponent<Outline>();
+        outline.effectColor = color;
+        outline.effectDistance = distance;
+        return outline;
+    }
+
+    void AddHorizontalLine(RectTransform parent, float y)
+    {
+        RectTransform line = CreateRect("Line", parent);
+        line.anchorMin = new Vector2(0f, 1f);
+        line.anchorMax = new Vector2(1f, 1f);
+        line.pivot = new Vector2(0.5f, 1f);
+        line.offsetMin = new Vector2(12f, -y - 1f);
+        line.offsetMax = new Vector2(-12f, -y);
+        AddImage(line.gameObject, Border);
+    }
+
+    void AddTopLine(RectTransform parent, Color color)
+    {
+        RectTransform line = CreateRect("TopLine", parent);
+        line.anchorMin = new Vector2(0f, 1f);
+        line.anchorMax = new Vector2(1f, 1f);
+        line.offsetMin = new Vector2(0f, -1f);
+        line.offsetMax = Vector2.zero;
+        AddImage(line.gameObject, color);
+    }
+
+    void AddBottomLine(RectTransform parent, Color color)
+    {
+        RectTransform line = CreateRect("BottomLine", parent);
+        line.anchorMin = Vector2.zero;
+        line.anchorMax = new Vector2(1f, 0f);
+        line.offsetMin = Vector2.zero;
+        line.offsetMax = new Vector2(0f, 1f);
+        AddImage(line.gameObject, color);
+    }
+
+    void Stretch(RectTransform rect)
+    {
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
     }
 }
+
+
+
+
+

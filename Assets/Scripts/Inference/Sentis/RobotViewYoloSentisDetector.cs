@@ -16,6 +16,8 @@ public class RobotViewYoloSentisDetector : MonoBehaviour
 
     public IReadOnlyList<YoloDetectionResult> LatestDetections => latestDetections;
     public bool HasValidModel => config != null && config.modelAsset != null;
+    public bool IsInitialized => worker != null && inputTensor != null;
+    public Vector2Int RuntimeInputResolution => runtimeInputResolution;
 
     public event Action<IReadOnlyList<YoloDetectionResult>> DetectionsUpdated;
 
@@ -28,6 +30,7 @@ public class RobotViewYoloSentisDetector : MonoBehaviour
     private IEnumerator scheduleIterator;
     private bool isExecuting;
     private float nextInferenceTime;
+    private Vector2Int runtimeInputResolution;
 
     void Start()
     {
@@ -54,6 +57,7 @@ public class RobotViewYoloSentisDetector : MonoBehaviour
     {
         if (!HasValidModel) {
             Debug.LogWarning($"{name}: assign a Sentis config with a valid ModelAsset before initializing the YOLO detector.");
+            nextInferenceTime = Time.unscaledTime + Mathf.Max(0.2f, inferenceInterval);
             return;
         }
 
@@ -61,9 +65,10 @@ public class RobotViewYoloSentisDetector : MonoBehaviour
 
         Model runtimeModel = ModelLoader.Load(config.modelAsset);
         worker = new Worker(runtimeModel, config.GetBackendType());
+        runtimeInputResolution = config.ResolveInputResolution(runtimeModel);
 
-        int width = Mathf.Max(32, config.inputResolution.x);
-        int height = Mathf.Max(32, config.inputResolution.y);
+        int width = Mathf.Max(32, runtimeInputResolution.x);
+        int height = Mathf.Max(32, runtimeInputResolution.y);
         inputTensor = new Tensor<float>(new TensorShape(1, 3, height, width));
         resizedInputTexture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32);
         resizedInputTexture.name = $"{name}_YoloInput";
@@ -76,12 +81,22 @@ public class RobotViewYoloSentisDetector : MonoBehaviour
     [ContextMenu("Run Inference Now")]
     public void RunInference()
     {
+        if (isExecuting) {
+            return;
+        }
+
+        if (!HasValidModel) {
+            nextInferenceTime = Time.unscaledTime + Mathf.Max(0.2f, inferenceInterval);
+            return;
+        }
+
         if (worker == null || inputTensor == null) {
             Initialize();
         }
 
         RenderTexture sourceTexture = ResolveSourceTexture();
         if (worker == null || inputTensor == null || sourceTexture == null) {
+            nextInferenceTime = Time.unscaledTime + Mathf.Max(0.2f, inferenceInterval);
             return;
         }
 
@@ -133,8 +148,8 @@ public class RobotViewYoloSentisDetector : MonoBehaviour
         }
 
         RenderTexture sourceTexture = ResolveSourceTexture();
-        int sourceWidth = sourceTexture != null ? sourceTexture.width : config.inputResolution.x;
-        int sourceHeight = sourceTexture != null ? sourceTexture.height : config.inputResolution.y;
+        int sourceWidth = sourceTexture != null ? sourceTexture.width : runtimeInputResolution.x;
+        int sourceHeight = sourceTexture != null ? sourceTexture.height : runtimeInputResolution.y;
 
         Tensor<float> readableTensor = outputTensor.ReadbackAndClone() as Tensor<float>;
         if (readableTensor == null) {
@@ -142,7 +157,7 @@ public class RobotViewYoloSentisDetector : MonoBehaviour
         }
 
         latestDetections.Clear();
-        latestDetections.AddRange(YoloDetectionPostProcessor.Parse(readableTensor, config, sourceWidth, sourceHeight));
+        latestDetections.AddRange(YoloDetectionPostProcessor.Parse(readableTensor, config, runtimeInputResolution, sourceWidth, sourceHeight));
         readableTensor.Dispose();
 
         if (verboseLogging) {

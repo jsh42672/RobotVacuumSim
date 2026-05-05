@@ -1,509 +1,629 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
-using UnityEngine.UI;
+
+public enum RobotState
+{
+    Idle,
+    Exploring,
+    Detection,
+    Action
+}
 
 [RequireComponent(typeof(NavMeshAgent))]
 public class BasicRobotNavMovement : MonoBehaviour
 {
-    [Header("Activation")]
-    public bool moveOnStart = true;
+    [Header("Movement")]
+    public float moveSpeed = 0.5f;
+    public float waypointReachedDistance = 0.3f;
 
-    [Header("Patrol Area")]
-    public Transform patrolCenter;
-    public bool useRectPatrolArea = true;
-    public Vector2 patrolHalfExtents = new Vector2(3.5f, 3.5f);
-    public float patrolRadius = 4f;
-    public float minTargetDistance = 1f;
-    public float arrivalDistance = 0.25f;
-    public float repathDelay = 0.2f;
-    public float navMeshSampleRadius = 2f;
+    [Header("Boustrophedon Navigation")]
+    [SerializeField] private BoustrophedonNavigator _boustrophedonNav;
+    [SerializeField] private bool _useBoustrophedon = true;
 
-    [Header("Coverage Bias")]
-    public bool preferLessVisitedTargets = true;
-    public int targetCandidateCount = 28;
-    public int maxVisitedPoints = 90;
-    public float visitedPointRadius = 1.1f;
-    public float visitedPenaltyWeight = 4f;
-    public float travelDistanceReward = 0.18f;
-    public float visitedRecordInterval = 0.6f;
-    public float visitedRecordMinDistance = 0.45f;
-    public bool drawVisitedGizmos = true;
-
-    [Header("Agent")]
-    public bool autoWarpToNearestNavMesh = true;
-    public float initialWarpRadius = 3f;
-    public bool stopWhenNavMeshMissing = true;
-    public bool useHighQualityAgentAvoidance = true;
-    public bool tuneAgentForNarrowPassages = true;
-    public float narrowPassageAgentRadius = 0.16f;
-    public float narrowPassageAgentHeight = 0.22f;
-    public float narrowPassageStoppingDistance = 0.03f;
-
-    [Header("Forward Obstacle Avoidance")]
-    public bool enableForwardObstacleAvoidance = true;
+    [Header("Wall Detection")]
+    public float frontRayLength = 0.7f;
+    public float whiskerAngle = 30f;
     public LayerMask obstacleLayerMask = ~0;
-    public float obstacleProbeHeight = 0.16f;
-    public float obstacleProbeRadius = 0.13f;
-    public float obstacleProbeDistance = 0.55f;
-    public float obstacleProbeInterval = 0.08f;
-    public bool ignoreLiquidTagAsObstacle = true;
-    public string liquidTagToIgnore = "Liquid";
 
-    [Header("Avoidance Target")]
-    public float avoidanceForwardDistance = 0.45f;
-    public float avoidanceSideStepDistance = 0.48f;
-    public float avoidanceBackStepDistance = 0.35f;
-    public float avoidanceSampleRadius = 0.8f;
-    public float avoidanceTargetMinDistance = 0.25f;
-    public bool pickRandomTargetIfAvoidanceFails = true;
+    [Header("Exploration Area")]
+    public Vector3 roomCenter = Vector3.zero;
+    public Vector2 roomSize = new Vector2(7f, 7f);
+    public ExplorationCoverageTracker coverageTracker;
 
-    [Header("Manual Debug Control")]
-    public bool allowManualDebugControl = true;
-    public KeyCode toggleManualControlKey = KeyCode.F5;
-    public float manualMoveSpeed = 1.2f;
-    public float manualTurnSpeed = 160f;
-    public float manualNavMeshSnapRadius = 0.45f;
-    public bool allowManualReverse = true;
-    public bool keepManualControlOnNavMesh = true;
-    public bool manualAvoidsForwardObstacles = true;
+    [Header("Floor Detection")]
+    public string floorTag = "Floor";
+    public string floorName = "Plane";
 
-    [Header("Liquid Contact Detection")]
-    public bool enableLiquidContactDetection = true;
+    [Header("Manual Override (0 = auto)")]
+    public Vector2 roomSizeOverride = Vector2.zero;
+
+    [Header("Detection")]
+    public float detectionRadius = 0.4f;
+    public LayerMask liquidLayer = ~0;
     public string liquidTag = "Liquid";
-    public LayerMask liquidContactLayerMask = ~0;
-    public Vector3 liquidContactCheckOffset = new Vector3(0f, 0.025f, 0f);
-    public float liquidContactCheckRadius = 0.12f;
-    public float liquidContactCheckInterval = 0.05f;
-    public float liquidRendererBoundsPadding = 0.015f;
-    public string liquidDetectedMessage = "액체 감지 됨";
-    public float liquidMessageDuration = 0.5f;
-    public Color liquidMessageColor = new Color(0.15f, 0.85f, 1f, 0.95f);
-    public Vector2 liquidMessageAnchoredPosition = new Vector2(0f, -82f);
-    public int liquidMessageFontSize = 34;
 
-    [Header("Debug")]
-    public bool drawTargetGizmo = true;
-    public bool drawObstacleProbeGizmo = true;
-    public bool drawLiquidContactGizmo = true;
-    public bool logWarnings = true;
+    [Header("Action Pause")]
+    public float actionPauseDuration = 2.0f;
+
+    [Header("State (Read Only)")]
+    [SerializeField] private RobotState state = RobotState.Idle;
 
     private NavMeshAgent agent;
-    private Collider[] selfColliders;
-    private Vector3 currentTarget;
-    private bool hasTarget;
-    private float nextRepathTime;
-    private float nextObstacleProbeTime;
-    private RaycastHit lastObstacleHit;
-    private bool hasLastObstacleHit;
-    private bool warnedMissingNavMesh;
-    private bool manualControlEnabled;
-    private readonly Collider[] liquidContactBuffer = new Collider[32];
-    private Text liquidDetectedText;
-    private float nextLiquidContactCheckTime;
-    private float liquidMessageHideTime;
+    private float stuckTimer;
+    private float _stateTimer;
+    private float detectionCooldown;
+    private float lastObstacleLogTime;
+    private float sameDestinationTimer;
+    private Vector3 lastDestination = Vector3.zero;
+    private Vector3 lastPosition;
     private bool liquidCurrentlyDetected;
-    private readonly List<Vector3> visitedPoints = new List<Vector3>();
-    private float nextVisitedRecordTime;
-    private Vector3 lastVisitedRecordPosition;
-    private bool hasVisitedRecordPosition;
+    private GameObject[] _liquidObjects = new GameObject[0];
+    private bool _isBackingUp;
+    private float _backupTimer;
+    private Coroutine _resumeAfterLiquidDetectionRoutine;
+    private bool _isResumePending;
+    private float _watchdogStuckTimer;
+    private int _skipCount;
+    private bool _boustrophedonInitialized;
+    private bool _boustrophedonCompleteReported;
+    private bool _isObstacleCooldown;
+    private float _obstacleCooldownTimer;
+    private bool _shouldSkipRowAfterBackup;
+    private bool _resumeCurrentRowAfterEscape;
+    private const float backupSpeed = 0.25f;
+    private const float BACKUP_DURATION = 0.4f;
+    private const float OBSTACLE_COOLDOWN = 1.5f;
+    private const float WATCHDOG_ESCAPE_SAMPLE_RADIUS = 1.5f;
+    private const float DetectionCooldownDuration = 3.0f;
+    private const float SameDestinationTimeout = 5.0f;
+    private const float MIN_DESTINATION_DISTANCE = 0.6f;
+    private const int MAX_SKIPS = 3;
+    private const float RANDOM_FAR_DESTINATION_DISTANCE = 2.0f;
+    private const float RANDOM_FAR_SAMPLE_RADIUS = 4.0f;
+    private const float WATCHDOG_STUCK_DURATION = 4.0f;
+    private const float WATCHDOG_MIN_VELOCITY = 0.05f;
 
-    public bool IsManualControlEnabled => manualControlEnabled;
+    public bool IsManualControlEnabled => false;
     public bool IsLiquidCurrentlyDetected => liquidCurrentlyDetected;
+    public bool IsDebugSpeedBoostEnabled => false;
+    public string CurrentStateLabel => state.ToString();
+
+    public void InitializeRobot()
+    {
+        Debug.Log("[Robot] InitializeRobot() called.");
+        DetectRoomBounds();
+        InitializeBoustrophedonNavigation(resetPlan: true);
+        StartExploring();
+    }
+
+    [ContextMenu("Start Moving")]
+    public void StartMoving() => InitializeRobot();
+
+    public void NotifyDetection(GameObject liquid) => EnterDetection();
+
+    public bool NotifyDetection(IReadOnlyList<YoloDetectionResult> detections)
+    {
+        if (detections == null || detections.Count == 0) {
+            return false;
+        }
+
+        EnterDetection();
+        return true;
+    }
 
     void Awake()
     {
         agent = GetComponent<NavMeshAgent>();
+        if (coverageTracker == null) {
+            coverageTracker = GetComponent<ExplorationCoverageTracker>();
+        }
+
+        EnsureBoustrophedonNavigator();
+        ConfigureAgent();
     }
 
     void Start()
     {
-        CacheSelfColliders();
-        PrepareAgent();
-        RecordVisitedPoint(transform.position, force: true);
+        DetectRoomBounds();
+        ConfigureAgent();
+        InitializeBoustrophedonNavigation(resetPlan: true);
+        state = RobotState.Idle;
+        liquidCurrentlyDetected = false;
+        CacheLiquidObjects();
 
-        if (moveOnStart) {
-            TryPickNextTarget();
+        if (agent != null) {
+            agent.isStopped = true;
         }
+
+        Debug.Log("[Robot] Start() called. Waiting for InitializeRobot().");
+        Invoke(nameof(AutoStart), 2.0f);
+    }
+
+    void DetectRoomBounds()
+    {
+        if (roomSizeOverride.x > 0f && roomSizeOverride.y > 0f) {
+            roomSize = roomSizeOverride;
+            return;
+        }
+
+        GameObject floor = FindFloorObject();
+        if (floor == null) {
+            return;
+        }
+
+        Renderer renderer = floor.GetComponent<Renderer>();
+        if (renderer == null) {
+            return;
+        }
+
+        roomCenter = new Vector3(renderer.bounds.center.x, 0f, renderer.bounds.center.z);
+        roomSize = new Vector2(renderer.bounds.size.x, renderer.bounds.size.z);
+        Debug.Log($"[Robot] Auto-detected floor: center={roomCenter}, size={roomSize}");
+    }
+
+    GameObject FindFloorObject()
+    {
+        GameObject floor = null;
+        if (!string.IsNullOrEmpty(floorTag)) {
+            try {
+                floor = GameObject.FindGameObjectWithTag(floorTag);
+            }
+            catch (UnityException) {
+                floor = null;
+            }
+        }
+
+        if (floor == null && !string.IsNullOrEmpty(floorName)) {
+            floor = GameObject.Find(floorName);
+        }
+
+        return floor;
+    }
+
+    void AutoStart()
+    {
+        if (state != RobotState.Idle) {
+            return;
+        }
+
+        Debug.Log("[Robot] AutoStart: InitializeRobot was not called, starting automatically.");
+        InitializeRobot();
+    }
+
+    void CacheLiquidObjects()
+    {
+        if (string.IsNullOrEmpty(liquidTag)) {
+            _liquidObjects = new GameObject[0];
+            return;
+        }
+
+        try {
+            _liquidObjects = GameObject.FindGameObjectsWithTag(liquidTag);
+        }
+        catch (UnityException) {
+            _liquidObjects = new GameObject[0];
+        }
+    }
+
+    void EnsureBoustrophedonNavigator()
+    {
+        if (_boustrophedonNav == null) {
+            _boustrophedonNav = GetComponent<BoustrophedonNavigator>();
+        }
+
+        if (_useBoustrophedon && _boustrophedonNav == null) {
+            _boustrophedonNav = gameObject.AddComponent<BoustrophedonNavigator>();
+        }
+    }
+
+    void InitializeBoustrophedonNavigation(bool resetPlan)
+    {
+        if (!_useBoustrophedon) {
+            return;
+        }
+
+        EnsureBoustrophedonNavigator();
+        if (_boustrophedonNav == null) {
+            return;
+        }
+
+        if (!resetPlan && _boustrophedonInitialized) {
+            return;
+        }
+
+        _boustrophedonNav.Initialize(roomCenter, roomSize);
+        _boustrophedonInitialized = true;
+        _boustrophedonCompleteReported = false;
     }
 
     void Update()
     {
-        if (enableLiquidContactDetection) {
-            UpdateLiquidContactDetection();
+        if (_isObstacleCooldown) {
+            _obstacleCooldownTimer += Time.deltaTime;
+            if (_obstacleCooldownTimer >= OBSTACLE_COOLDOWN) {
+                _isObstacleCooldown = false;
+                _obstacleCooldownTimer = 0f;
+            }
         }
 
-        if (allowManualDebugControl && Input.GetKeyDown(toggleManualControlKey)) {
-            ToggleManualControl();
-        }
-
-        if (manualControlEnabled) {
-            UpdateManualControl();
+        if (_isBackingUp) {
+            UpdateBackup();
             return;
         }
 
-        if (!moveOnStart) {
+        switch (state) {
+            case RobotState.Idle:
+                UpdateIdle();
+                break;
+            case RobotState.Exploring:
+                UpdateExploring();
+                break;
+            case RobotState.Detection:
+                UpdateDetection();
+                break;
+            case RobotState.Action:
+                UpdateAction();
+                break;
+        }
+
+        UpdateExploringWatchdog();
+    }
+
+    void UpdateIdle() { }
+
+    void UpdateExploringWatchdog()
+    {
+        if (_isBackingUp || _isObstacleCooldown) {
+            _watchdogStuckTimer = 0f;
+            stuckTimer = 0f;
             return;
         }
 
-        if (!HasUsableAgent()) {
-            HandleMissingNavMesh();
+        if (state != RobotState.Exploring || agent == null || !agent.enabled || !agent.isOnNavMesh) {
+            _watchdogStuckTimer = 0f;
             return;
         }
 
-        TrackVisitedPosition();
-
-        if (Time.time < nextRepathTime) {
+        if (agent.velocity.magnitude >= WATCHDOG_MIN_VELOCITY) {
+            _watchdogStuckTimer = 0f;
             return;
         }
 
-        if (TryAvoidForwardObstacle()) {
+        _watchdogStuckTimer += Time.deltaTime;
+        if (_watchdogStuckTimer < WATCHDOG_STUCK_DURATION) {
             return;
         }
 
-        if (!hasTarget || HasArrived()) {
-            RecordVisitedPoint(transform.position, force: true);
-            nextRepathTime = Time.time + repathDelay;
-            TryPickNextTarget();
-        }
+        Debug.Log("[Robot] Watchdog: stuck detected, forcing new destination");
+        RequestNewDestination();
+        _watchdogStuckTimer = 0f;
     }
 
-    void OnTriggerEnter(Collider other)
+    void EnterIdle()
     {
-        HandleLiquidColliderContact(other);
-    }
+        state = RobotState.Idle;
+        liquidCurrentlyDetected = false;
 
-    void OnTriggerStay(Collider other)
-    {
-        HandleLiquidColliderContact(other);
-    }
-
-    void OnCollisionEnter(Collision collision)
-    {
-        HandleLiquidColliderContact(collision.collider);
-    }
-
-    void OnCollisionStay(Collision collision)
-    {
-        HandleLiquidColliderContact(collision.collider);
-    }
-
-    [ContextMenu("Pick Next Target")]
-    public void PickNextTargetFromInspector()
-    {
-        PrepareAgent();
-        TryPickNextTarget();
-    }
-
-    [ContextMenu("Stop Movement")]
-    public void StopMovement()
-    {
-        hasTarget = false;
-
-        if (agent != null && agent.enabled && agent.isOnNavMesh) {
-            agent.ResetPath();
+        if (agent != null) {
             agent.isStopped = true;
         }
     }
 
-    public void ToggleManualControl()
+    void StartExploring()
     {
-        manualControlEnabled = !manualControlEnabled;
+        ConfigureAgent();
+        Debug.Log($"[Robot] StartExploring() called. NavMesh agent on navmesh before ensure: {agent != null && agent.isOnNavMesh}");
 
-        if (manualControlEnabled) {
-            StopMovement();
+        if (!TryEnsureAgentOnNavMesh()) {
+            Debug.LogWarning("[Robot] NavMeshAgent is not on NavMesh.");
             return;
         }
 
-        PrepareAgent();
-        TryPickNextTarget();
-    }
-
-    void PrepareAgent()
-    {
-        if (agent == null) {
-            agent = GetComponent<NavMeshAgent>();
-        }
-
-        if (agent == null) {
-            return;
-        }
-
-        if (!agent.enabled) {
-            agent.enabled = true;
-        }
-
-        if (agent.isOnNavMesh) {
-            agent.isStopped = false;
-            ConfigureAgentAvoidance();
-            return;
-        }
-
-        if (!autoWarpToNearestNavMesh) {
-            return;
-        }
-
-        if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, initialWarpRadius, NavMesh.AllAreas)) {
-            agent.Warp(hit.position);
-            agent.isStopped = false;
-            ConfigureAgentAvoidance();
+        state = RobotState.Exploring;
+        liquidCurrentlyDetected = false;
+        agent.isStopped = false;
+        detectionCooldown = DetectionCooldownDuration;
+        stuckTimer = 0f;
+        _watchdogStuckTimer = 0f;
+        lastPosition = transform.position;
+        Debug.Log($"[Robot] Exploring started. isStopped={agent.isStopped}, position={transform.position}");
+        if (!TrySetCurrentBoustrophedonWaypoint()) {
+            SetRandomDestination();
         }
     }
 
-    void ConfigureAgentAvoidance()
+    void UpdateExploring()
     {
-        if (agent == null) {
+        if (state != RobotState.Exploring) {
             return;
         }
 
-        if (useHighQualityAgentAvoidance) {
-            agent.obstacleAvoidanceType = ObstacleAvoidanceType.HighQualityObstacleAvoidance;
-        }
-
-        if (!tuneAgentForNarrowPassages) {
+        if (!TryEnsureAgentOnNavMesh()) {
             return;
         }
 
-        agent.radius = Mathf.Max(0.05f, narrowPassageAgentRadius);
-        agent.height = Mathf.Max(agent.radius * 2f, narrowPassageAgentHeight);
-        agent.stoppingDistance = Mathf.Max(0f, narrowPassageStoppingDistance);
+        if (detectionCooldown > 0f) {
+            detectionCooldown -= Time.deltaTime;
+        }
+        else if (FindLiquidInRange()) {
+            detectionCooldown = DetectionCooldownDuration;
+            EnterDetection();
+            return;
+        }
+
+        if (!_isBackingUp && !_isObstacleCooldown && DetectWall()) {
+            BeginObstacleBackup();
+            return;
+        }
+
+        if (TryEscapeNearbyObstacle()) {
+            return;
+        }
+
+        if (!agent.pathPending && agent.remainingDistance < waypointReachedDistance) {
+            if (_resumeCurrentRowAfterEscape) {
+                _resumeCurrentRowAfterEscape = false;
+                Debug.Log("[Robot] Watchdog escape, resuming current row");
+                if (!TrySetCurrentBoustrophedonWaypoint()) {
+                    SetRandomDestination();
+                }
+
+                return;
+            }
+
+            if (!TryAdvanceBoustrophedonWaypoint()) {
+                SetRandomDestination();
+            }
+
+            return;
+        }
+
+        stuckTimer += Time.deltaTime;
+        if (stuckTimer >= 2f) {
+            float moved = Vector3.Distance(transform.position, lastPosition);
+            if (moved < 0.05f) {
+                RequestNewDestination();
+            }
+
+            lastPosition = transform.position;
+            stuckTimer = 0f;
+        }
     }
 
-    bool TryPickNextTarget()
+    void SetRandomDestination()
     {
-        if (!HasUsableAgent()) {
+        if (coverageTracker != null) {
+            Vector3? unvisited = coverageTracker.GetNearestUnvisitedCell(transform.position);
+            if (unvisited.HasValue) {
+                Vector3 destination = unvisited.Value;
+                float distance = Vector3.Distance(transform.position, destination);
+
+                if (distance < MIN_DESTINATION_DISTANCE && _skipCount < MAX_SKIPS) {
+                    _skipCount++;
+                    Debug.Log($"[Robot] Coverage destination too close, skipping: {destination}");
+                    coverageTracker.ForceMarkVisited(destination);
+                    SetRandomDestination();
+                    return;
+                }
+
+                if (Vector3.Distance(destination, lastDestination) < 0.5f) {
+                    sameDestinationTimer += Time.deltaTime;
+                    if (sameDestinationTimer < SameDestinationTimeout) {
+                        if (NavMesh.SamplePosition(destination, out NavMeshHit repeatedHit, 2f, NavMesh.AllAreas)) {
+                            agent.SetDestination(repeatedHit.position);
+                            _skipCount = 0;
+                            return;
+                        }
+                    }
+
+                    Debug.LogWarning($"[Robot] Unreachable cell, skipping: {destination}");
+                    coverageTracker.ForceMarkVisited(destination);
+                    sameDestinationTimer = 0f;
+                }
+                else {
+                    lastDestination = destination;
+                    sameDestinationTimer = 0f;
+                    if (NavMesh.SamplePosition(destination, out NavMeshHit coverageHit, 2f, NavMesh.AllAreas)) {
+                        agent.SetDestination(coverageHit.position);
+                        _skipCount = 0;
+                        Debug.Log($"[Robot] Coverage destination set: {coverageHit.position}");
+                        return;
+                    }
+
+                    coverageTracker.ForceMarkVisited(destination);
+                }
+            }
+        }
+
+        if (_skipCount >= MAX_SKIPS && TrySetRandomFarDestination()) {
+            _skipCount = 0;
+            return;
+        }
+
+        _skipCount = 0;
+
+        if (TrySetRandomRoomDestination()) {
+            return;
+        }
+
+        SetFallbackDestination();
+    }
+
+    bool TrySetCurrentBoustrophedonWaypoint()
+    {
+        return TrySetBoustrophedonWaypoint(advanceRow: false);
+    }
+
+    bool TryAdvanceBoustrophedonWaypoint()
+    {
+        return TrySetBoustrophedonWaypoint(advanceRow: true);
+    }
+
+    bool TrySetBoustrophedonWaypoint(bool advanceRow)
+    {
+        if (!_useBoustrophedon) {
             return false;
         }
 
-        Vector3 center = patrolCenter != null ? patrolCenter.position : transform.position;
-        int attempts = preferLessVisitedTargets ? Mathf.Max(4, targetCandidateCount) : 16;
-        Vector3 bestTarget = Vector3.zero;
-        float bestScore = float.NegativeInfinity;
-        bool hasBestTarget = false;
-
-        for (int attempt = 0; attempt < attempts; attempt++) {
-            Vector3 candidate = CreateRandomCandidate(center);
-
-            if (!TrySampleReachableTarget(candidate, out Vector3 sampledTarget)) {
-                continue;
-            }
-
-            float distance = Vector3.Distance(transform.position, sampledTarget);
-            if (distance < minTargetDistance) {
-                continue;
-            }
-
-            if (!preferLessVisitedTargets) {
-                return SetMovementTarget(sampledTarget);
-            }
-
-            float score = ScoreTarget(sampledTarget, distance);
-            if (score > bestScore) {
-                bestScore = score;
-                bestTarget = sampledTarget;
-                hasBestTarget = true;
-            }
-        }
-
-        if (hasBestTarget) {
-            return SetMovementTarget(bestTarget);
-        }
-
-        hasTarget = false;
-        return false;
-    }
-
-    bool TrySampleReachableTarget(Vector3 candidate, out Vector3 sampledTarget)
-    {
-        sampledTarget = Vector3.zero;
-
-        if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, navMeshSampleRadius, NavMesh.AllAreas)) {
+        InitializeBoustrophedonNavigation(resetPlan: false);
+        if (_boustrophedonNav == null) {
             return false;
         }
 
-        NavMeshPath path = new NavMeshPath();
-        if (!agent.CalculatePath(hit.position, path) || path.status != NavMeshPathStatus.PathComplete) {
-            return false;
+        if (_boustrophedonNav.IsPlanComplete) {
+            HandleBoustrophedonComplete();
+            return true;
         }
 
-        sampledTarget = hit.position;
+        Vector3 destination = advanceRow
+            ? _boustrophedonNav.AdvanceAndGetWaypoint()
+            : _boustrophedonNav.GetCurrentWaypoint();
+        if (_boustrophedonNav.IsPlanComplete) {
+            HandleBoustrophedonComplete();
+            return true;
+        }
+
+        agent.SetDestination(destination);
+        lastDestination = destination;
+        sameDestinationTimer = 0f;
+        _skipCount = 0;
+        string mode = advanceRow ? "advanced" : "current";
+        Debug.Log($"[Robot] Boustrophedon {mode} waypoint set: {destination}");
         return true;
     }
 
-    float ScoreTarget(Vector3 target, float distanceFromRobot)
+    void SkipBoustrophedonCurrentRow()
     {
-        float visitPenalty = CalculateVisitedPenalty(target);
-        float distanceReward = distanceFromRobot * travelDistanceReward;
-        float smallRandomTieBreaker = Random.value * 0.15f;
-        return distanceReward + smallRandomTieBreaker - visitPenalty * visitedPenaltyWeight;
-    }
-
-    float CalculateVisitedPenalty(Vector3 target)
-    {
-        if (visitedPoints.Count == 0) {
-            return 0f;
+        if (!_useBoustrophedon || _boustrophedonNav == null || _boustrophedonNav.IsPlanComplete) {
+            return;
         }
 
-        float radius = Mathf.Max(0.05f, visitedPointRadius);
-        float penalty = 0f;
+        _boustrophedonNav.SkipCurrentRow();
+    }
 
-        for (int i = 0; i < visitedPoints.Count; i++) {
-            float distance = Vector3.Distance(target, visitedPoints[i]);
-            if (distance > radius) {
+    void HandleBoustrophedonComplete()
+    {
+        if (_boustrophedonCompleteReported) {
+            return;
+        }
+
+        _boustrophedonCompleteReported = true;
+        Debug.Log("[Robot] Boustrophedon complete. Coverage done.");
+
+        if (agent != null && agent.enabled && agent.isOnNavMesh) {
+            agent.isStopped = true;
+            agent.ResetPath();
+        }
+
+        state = RobotState.Idle;
+        SimulationManager simulationManager = FindAnyObjectByType<SimulationManager>();
+        if (simulationManager != null) {
+            simulationManager.StopSimulation();
+        }
+    }
+
+    bool TrySetRandomFarDestination()
+    {
+        float halfX = roomSize.x * 0.5f;
+        float halfZ = roomSize.y * 0.5f;
+
+        for (int i = 0; i < 50; i++) {
+            Vector3 candidate = new Vector3(
+                roomCenter.x + Random.Range(-halfX, halfX),
+                transform.position.y,
+                roomCenter.z + Random.Range(-halfZ, halfZ));
+
+            if (Vector3.Distance(transform.position, candidate) < RANDOM_FAR_DESTINATION_DISTANCE) {
                 continue;
             }
 
-            float closeness = 1f - distance / radius;
-            penalty += closeness * closeness;
-        }
-
-        return penalty;
-    }
-
-    void UpdateManualControl()
-    {
-        if (!HasUsableAgent()) {
-            PrepareAgent();
-            if (!HasUsableAgent()) {
-                HandleMissingNavMesh();
-                return;
-            }
-        }
-
-        float turnInput = Input.GetAxisRaw("Horizontal");
-        float moveInput = Input.GetAxisRaw("Vertical");
-
-        if (!allowManualReverse) {
-            moveInput = Mathf.Clamp01(moveInput);
-        }
-
-        if (Mathf.Abs(turnInput) > 0.001f) {
-            transform.Rotate(0f, turnInput * manualTurnSpeed * Time.deltaTime, 0f, Space.World);
-        }
-
-        if (Mathf.Abs(moveInput) <= 0.001f) {
-            SyncAgentToTransform();
-            return;
-        }
-
-        if (manualAvoidsForwardObstacles && moveInput > 0f && TryGetForwardObstacle(out RaycastHit hit)) {
-            lastObstacleHit = hit;
-            hasLastObstacleHit = true;
-            SyncAgentToTransform();
-            return;
-        }
-
-        Vector3 candidate = transform.position + transform.forward * (moveInput * manualMoveSpeed * Time.deltaTime);
-
-        if (keepManualControlOnNavMesh) {
-            if (!NavMesh.SamplePosition(candidate, out NavMeshHit navHit, manualNavMeshSnapRadius, NavMesh.AllAreas)) {
-                SyncAgentToTransform();
-                return;
-            }
-
-            candidate = navHit.position;
-        }
-
-        agent.Warp(candidate);
-        transform.position = candidate;
-        SyncAgentToTransform();
-    }
-
-    void UpdateLiquidContactDetection()
-    {
-        if (Time.time >= nextLiquidContactCheckTime) {
-            nextLiquidContactCheckTime = Time.time + Mathf.Max(0.01f, liquidContactCheckInterval);
-            liquidCurrentlyDetected = CheckLiquidContactByOverlap() || CheckLiquidContactByRendererBounds();
-
-            if (liquidCurrentlyDetected) {
-                ShowLiquidDetectedMessage();
-            }
-        }
-
-        UpdateLiquidDetectedMessageVisibility();
-    }
-
-    void TrackVisitedPosition()
-    {
-        if (!preferLessVisitedTargets || Time.time < nextVisitedRecordTime) {
-            return;
-        }
-
-        nextVisitedRecordTime = Time.time + Mathf.Max(0.05f, visitedRecordInterval);
-        RecordVisitedPoint(transform.position, force: false);
-    }
-
-    void RecordVisitedPoint(Vector3 position, bool force)
-    {
-        if (!force && hasVisitedRecordPosition &&
-            Vector3.Distance(position, lastVisitedRecordPosition) < Mathf.Max(0.05f, visitedRecordMinDistance)) {
-            return;
-        }
-
-        lastVisitedRecordPosition = position;
-        hasVisitedRecordPosition = true;
-        visitedPoints.Add(position);
-
-        int limit = Mathf.Max(1, maxVisitedPoints);
-        while (visitedPoints.Count > limit) {
-            visitedPoints.RemoveAt(0);
-        }
-    }
-
-    bool CheckLiquidContactByOverlap()
-    {
-        Vector3 origin = GetLiquidContactCheckOrigin();
-        int count = Physics.OverlapSphereNonAlloc(
-            origin,
-            Mathf.Max(0.02f, liquidContactCheckRadius),
-            liquidContactBuffer,
-            liquidContactLayerMask,
-            QueryTriggerInteraction.Collide
-        );
-
-        for (int i = 0; i < count; i++) {
-            Collider col = liquidContactBuffer[i];
-            if (col == null || IsSelfCollider(col)) {
+            if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, RANDOM_FAR_SAMPLE_RADIUS, NavMesh.AllAreas)) {
                 continue;
             }
 
-            if (HasTagInHierarchy(col.transform, liquidTag)) {
-                return true;
+            if (Vector3.Distance(transform.position, hit.position) < RANDOM_FAR_DESTINATION_DISTANCE) {
+                continue;
             }
+
+            agent.SetDestination(hit.position);
+            lastDestination = hit.position;
+            sameDestinationTimer = 0f;
+            Debug.Log($"[Robot] Random far destination set: {hit.position}");
+            return true;
         }
 
         return false;
     }
 
-    bool CheckLiquidContactByRendererBounds()
+    bool TrySetRandomRoomDestination()
     {
-        if (string.IsNullOrEmpty(liquidTag)) {
-            return false;
-        }
+        float halfX = roomSize.x * 0.5f;
+        float halfZ = roomSize.y * 0.5f;
 
-        GameObject[] liquids;
-        try {
-            liquids = GameObject.FindGameObjectsWithTag(liquidTag);
-        }
-        catch (UnityException) {
-            return false;
-        }
+        for (int i = 0; i < 50; i++) {
+            Vector3 candidate = new Vector3(
+                roomCenter.x + Random.Range(-halfX, halfX),
+                transform.position.y,
+                roomCenter.z + Random.Range(-halfZ, halfZ));
 
-        Vector3 origin = GetLiquidContactCheckOrigin();
-        float radius = Mathf.Max(0.01f, liquidContactCheckRadius);
-        float boundsPadding = Mathf.Max(0f, liquidRendererBoundsPadding);
-
-        for (int i = 0; i < liquids.Length; i++) {
-            GameObject liquid = liquids[i];
-            if (liquid == null || liquid.transform == transform || liquid.transform.IsChildOf(transform)) {
+            if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 3f, NavMesh.AllAreas)) {
                 continue;
             }
 
-            Renderer[] renderers = liquid.GetComponentsInChildren<Renderer>(true);
-            for (int r = 0; r < renderers.Length; r++) {
-                Bounds bounds = renderers[r].bounds;
-                bounds.Expand(boundsPadding * 2f);
-                if (bounds.Contains(origin) || bounds.SqrDistance(origin) <= radius * radius) {
+            agent.SetDestination(hit.position);
+            lastDestination = hit.position;
+            sameDestinationTimer = 0f;
+            Debug.Log($"[Robot] Random destination set: {hit.position}");
+            return true;
+        }
+
+        return false;
+    }
+
+    void SetFallbackDestination()
+    {
+        Vector3 nearby = transform.position + new Vector3(
+            Random.Range(-2f, 2f),
+            0f,
+            Random.Range(-2f, 2f));
+        agent.SetDestination(nearby);
+        lastDestination = nearby;
+        sameDestinationTimer = 0f;
+        Debug.LogWarning("[Robot] SetRandomDestination failed. Using fallback destination.");
+    }
+
+    bool DetectWall()
+    {
+        float[] heights = { 0.03f, 0.06f };
+        Vector3[] directions = {
+            transform.forward,
+            Quaternion.Euler(0f, 30f, 0f) * transform.forward,
+            Quaternion.Euler(0f, -30f, 0f) * transform.forward,
+            Quaternion.Euler(0f, 60f, 0f) * transform.forward,
+            Quaternion.Euler(0f, -60f, 0f) * transform.forward
+        };
+        float[] rayDistances = {
+            frontRayLength,
+            frontRayLength,
+            frontRayLength,
+            0.35f,
+            0.35f
+        };
+
+        foreach (float height in heights) {
+            Vector3 origin = transform.position + Vector3.up * height;
+            for (int i = 0; i < directions.Length; i++) {
+                Vector3 direction = directions[i];
+                float rayDistance = rayDistances[i];
+                Debug.DrawRay(origin, direction * rayDistance, Color.red, 0.05f);
+                if (Physics.Raycast(origin, direction, out RaycastHit hit, rayDistance)) {
+                    if (hit.collider == null || IsSelfCollider(hit.collider) || IsLiquidCollider(hit.collider)) {
+                        continue;
+                    }
+
+                    LogWallHit(hit.collider, hit.distance);
                     return true;
                 }
             }
@@ -512,291 +632,300 @@ public class BasicRobotNavMovement : MonoBehaviour
         return false;
     }
 
-    void HandleLiquidColliderContact(Collider other)
+    bool TryEscapeNearbyObstacle()
     {
-        if (!enableLiquidContactDetection || other == null || IsSelfCollider(other)) {
-            return;
-        }
-
-        if (!HasTagInHierarchy(other.transform, liquidTag)) {
-            return;
-        }
-
-        liquidCurrentlyDetected = true;
-        ShowLiquidDetectedMessage();
-    }
-
-    void ShowLiquidDetectedMessage()
-    {
-        EnsureLiquidDetectedUi();
-        liquidMessageHideTime = Time.time + Mathf.Max(0.1f, liquidMessageDuration);
-
-        if (liquidDetectedText != null) {
-            liquidDetectedText.text = liquidDetectedMessage;
-            liquidDetectedText.color = liquidMessageColor;
-            liquidDetectedText.gameObject.SetActive(true);
-        }
-    }
-
-    void UpdateLiquidDetectedMessageVisibility()
-    {
-        if (liquidDetectedText == null) {
-            return;
-        }
-
-        if (Time.time > liquidMessageHideTime) {
-            liquidDetectedText.gameObject.SetActive(false);
-            liquidCurrentlyDetected = false;
-        }
-    }
-
-    void EnsureLiquidDetectedUi()
-    {
-        if (liquidDetectedText != null) {
-            return;
-        }
-
-        GameObject canvasObject = new GameObject("LiquidDetectedCanvas");
-        Canvas canvas = canvasObject.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 1200;
-        canvasObject.AddComponent<CanvasScaler>();
-        canvasObject.AddComponent<GraphicRaycaster>();
-
-        GameObject textObject = new GameObject("LiquidDetectedText");
-        textObject.transform.SetParent(canvasObject.transform, false);
-        liquidDetectedText = textObject.AddComponent<Text>();
-        liquidDetectedText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        liquidDetectedText.fontSize = liquidMessageFontSize;
-        liquidDetectedText.fontStyle = FontStyle.Bold;
-        liquidDetectedText.alignment = TextAnchor.MiddleCenter;
-        liquidDetectedText.color = liquidMessageColor;
-        liquidDetectedText.raycastTarget = false;
-
-        RectTransform rect = liquidDetectedText.rectTransform;
-        rect.anchorMin = new Vector2(0.5f, 1f);
-        rect.anchorMax = new Vector2(0.5f, 1f);
-        rect.pivot = new Vector2(0.5f, 1f);
-        rect.anchoredPosition = liquidMessageAnchoredPosition;
-        rect.sizeDelta = new Vector2(520f, 70f);
-        liquidDetectedText.gameObject.SetActive(false);
-    }
-
-    bool TryAvoidForwardObstacle()
-    {
-        if (!enableForwardObstacleAvoidance || Time.time < nextObstacleProbeTime) {
+        if (!Physics.CheckSphere(transform.position, 0.3f)) {
             return false;
         }
 
-        nextObstacleProbeTime = Time.time + Mathf.Max(0.02f, obstacleProbeInterval);
+        Collider[] nearbyObjects = Physics.OverlapSphere(transform.position, 0.3f);
 
-        if (!TryGetForwardObstacle(out RaycastHit hit)) {
-            hasLastObstacleHit = false;
-            return false;
-        }
-
-        lastObstacleHit = hit;
-        hasLastObstacleHit = true;
-
-        if (TryPickAvoidanceTarget()) {
-            return true;
-        }
-
-        if (pickRandomTargetIfAvoidanceFails) {
-            hasTarget = false;
-            return TryPickNextTarget();
-        }
-
-        StopMovement();
-        return true;
-    }
-
-    bool TryGetForwardObstacle(out RaycastHit closestHit)
-    {
-        closestHit = default;
-
-        Vector3 origin = GetObstacleProbeOrigin();
-        float radius = Mathf.Max(0.02f, obstacleProbeRadius);
-        float distance = Mathf.Max(0.05f, obstacleProbeDistance);
-        RaycastHit[] hits = Physics.SphereCastAll(
-            origin,
-            radius,
-            transform.forward,
-            distance,
-            obstacleLayerMask,
-            QueryTriggerInteraction.Ignore
-        );
-
-        float closestDistance = float.MaxValue;
-        bool found = false;
-
-        for (int i = 0; i < hits.Length; i++) {
-            Collider hitCollider = hits[i].collider;
-            if (hitCollider == null || IsSelfCollider(hitCollider) || IsIgnoredObstacle(hitCollider)) {
+        foreach (Collider col in nearbyObjects) {
+            if (!IsBlockingObstacleCollider(col)) {
                 continue;
             }
 
-            if (hits[i].distance < closestDistance) {
-                closestDistance = hits[i].distance;
-                closestHit = hits[i];
-                found = true;
-            }
-        }
-
-        return found;
-    }
-
-    bool TryPickAvoidanceTarget()
-    {
-        Vector3 origin = transform.position;
-        Vector3 forward = FlattenDirection(transform.forward);
-        Vector3 right = FlattenDirection(transform.right);
-
-        Vector3[] offsets = {
-            right * avoidanceSideStepDistance + forward * avoidanceForwardDistance,
-            -right * avoidanceSideStepDistance + forward * avoidanceForwardDistance,
-            right * avoidanceSideStepDistance,
-            -right * avoidanceSideStepDistance,
-            right * avoidanceSideStepDistance - forward * avoidanceBackStepDistance,
-            -right * avoidanceSideStepDistance - forward * avoidanceBackStepDistance,
-            -forward * Mathf.Max(avoidanceBackStepDistance, 0.35f)
-        };
-
-        for (int i = 0; i < offsets.Length; i++) {
-            Vector3 candidate = origin + offsets[i];
-            if (TrySetAvoidanceCandidate(candidate)) {
+            LogObstacleHit(col);
+            if (_useBoustrophedon && _boustrophedonNav != null) {
+                BeginObstacleBackup();
                 return true;
             }
+
+            Vector3 escapeDirection = transform.position - col.transform.position;
+            escapeDirection.y = 0f;
+            if (escapeDirection.sqrMagnitude < 0.0001f) {
+                escapeDirection = -transform.forward;
+            }
+
+            Vector3 escapePosition = transform.position + escapeDirection.normalized * 2f;
+            if (NavMesh.SamplePosition(escapePosition, out NavMeshHit navHit, 3f, NavMesh.AllAreas)) {
+                agent.SetDestination(navHit.position);
+            }
+            else {
+                SetRandomDestination();
+            }
+
+            return true;
         }
 
         return false;
     }
 
-    bool TrySetAvoidanceCandidate(Vector3 candidate)
+    void EnterDetection()
     {
-        if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, avoidanceSampleRadius, NavMesh.AllAreas)) {
-            return false;
-        }
-
-        Vector3 sampled = hit.position;
-        if (Vector3.Distance(transform.position, sampled) < avoidanceTargetMinDistance) {
-            return false;
-        }
-
-        if (Physics.SphereCast(
-            GetObstacleProbeOrigin(),
-            Mathf.Max(0.02f, obstacleProbeRadius),
-            (sampled - transform.position).normalized,
-            out RaycastHit obstacleHit,
-            Mathf.Min(Vector3.Distance(transform.position, sampled), obstacleProbeDistance),
-            obstacleLayerMask,
-            QueryTriggerInteraction.Ignore
-        )) {
-            if (!IsSelfCollider(obstacleHit.collider) && !IsIgnoredObstacle(obstacleHit.collider)) {
-                return false;
-            }
-        }
-
-        return SetMovementTarget(sampled);
-    }
-
-    bool SetMovementTarget(Vector3 target)
-    {
-        if (!HasUsableAgent()) {
-            return false;
-        }
-
-        currentTarget = target;
-        hasTarget = true;
-        agent.isStopped = false;
-        agent.SetDestination(currentTarget);
-        return true;
-    }
-
-    void SyncAgentToTransform()
-    {
-        if (agent == null || !agent.enabled || !agent.isOnNavMesh) {
+        if (state == RobotState.Detection || state == RobotState.Action) {
             return;
         }
 
-        agent.nextPosition = transform.position;
-    }
+        state = RobotState.Detection;
+        liquidCurrentlyDetected = true;
+        _stateTimer = 0.5f;
 
-    Vector3 CreateRandomCandidate(Vector3 center)
-    {
-        if (useRectPatrolArea) {
-            return new Vector3(
-                center.x + Random.Range(-patrolHalfExtents.x, patrolHalfExtents.x),
-                center.y,
-                center.z + Random.Range(-patrolHalfExtents.y, patrolHalfExtents.y)
-            );
+        if (agent != null && agent.enabled && agent.isOnNavMesh) {
+            agent.isStopped = true;
+            agent.ResetPath();
         }
 
-        Vector2 offset = Random.insideUnitCircle * patrolRadius;
-        return center + new Vector3(offset.x, 0f, offset.y);
+        Debug.Log("[Robot] Liquid detected! Stopping.");
+        StartResumeAfterLiquidDetectionTimer();
     }
 
-    bool HasArrived()
+    void UpdateDetection()
     {
-        if (!HasUsableAgent()) {
-            return false;
+        if (state != RobotState.Detection) {
+            return;
         }
 
-        if (agent.pathPending) {
-            return false;
+        _stateTimer -= Time.deltaTime;
+        if (_stateTimer <= 0f) {
+            EnterAction();
         }
-
-        float threshold = Mathf.Max(arrivalDistance, agent.stoppingDistance + 0.05f);
-        return agent.remainingDistance <= threshold;
     }
 
-    bool HasUsableAgent()
+    void EnterAction()
     {
-        return agent != null && agent.enabled && agent.isOnNavMesh;
-    }
+        state = RobotState.Action;
+        _stateTimer = actionPauseDuration;
 
-    void CacheSelfColliders()
-    {
-        selfColliders = GetComponentsInChildren<Collider>(true);
-    }
-
-    bool IsSelfCollider(Collider col)
-    {
-        if (col == null) {
-            return false;
+        if (agent != null && agent.enabled && agent.isOnNavMesh) {
+            agent.isStopped = true;
         }
 
-        if (selfColliders == null) {
-            return col.transform == transform || col.transform.IsChildOf(transform);
+        Debug.Log("[Robot] Action state: pausing.");
+    }
+
+    void UpdateAction()
+    {
+        if (state != RobotState.Action) {
+            return;
         }
 
-        for (int i = 0; i < selfColliders.Length; i++) {
-            if (selfColliders[i] == col) {
-                return true;
+        _stateTimer -= Time.deltaTime;
+        if (_stateTimer <= 0f) {
+            if (_isResumePending) {
+                return;
             }
+
+            Debug.Log("[Robot] Resuming exploration.");
+            StartExploring();
+        }
+    }
+
+    void RequestNewDestination()
+    {
+        if (TrySetWatchdogEscapeDestination()) {
+            return;
+        }
+
+        SetRandomDestination();
+    }
+
+    bool TrySetWatchdogEscapeDestination()
+    {
+        if (!TryEnsureAgentOnNavMesh()) {
+            return false;
+        }
+
+        for (int i = 0; i < 16; i++) {
+            float angle = i * 22.5f + Random.Range(-8f, 8f);
+            float distance = Random.Range(0.6f, WATCHDOG_ESCAPE_SAMPLE_RADIUS);
+            Vector3 offset = Quaternion.Euler(0f, angle, 0f) * Vector3.forward * distance;
+            Vector3 candidate = transform.position + offset;
+
+            if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, WATCHDOG_ESCAPE_SAMPLE_RADIUS, NavMesh.AllAreas)) {
+                continue;
+            }
+
+            if (Vector3.Distance(transform.position, hit.position) < 0.25f) {
+                continue;
+            }
+
+            agent.isStopped = false;
+            agent.SetDestination(hit.position);
+            lastDestination = hit.position;
+            sameDestinationTimer = 0f;
+            _resumeCurrentRowAfterEscape = true;
+            Debug.Log($"[Robot] Watchdog escape destination set: {hit.position}");
+            return true;
         }
 
         return false;
     }
 
-    bool IsIgnoredObstacle(Collider col)
+    void BeginObstacleBackup()
     {
-        if (!ignoreLiquidTagAsObstacle || col == null || string.IsNullOrWhiteSpace(liquidTagToIgnore)) {
-            return false;
+        if (_isBackingUp) {
+            return;
         }
 
-        return col.CompareTag(liquidTagToIgnore);
+        if (_isObstacleCooldown) {
+            return;
+        }
+
+        if (!TryEnsureAgentOnNavMesh()) {
+            return;
+        }
+
+        agent.isStopped = true;
+        agent.ResetPath();
+        _isBackingUp = true;
+        _shouldSkipRowAfterBackup = true;
+        _backupTimer = 0f;
+        stuckTimer = 0f;
+        Debug.Log("[Robot] Obstacle detected. Backing up before choosing a new destination.");
     }
 
-    bool HasTagInHierarchy(Transform start, string tagToFind)
+    void UpdateBackup()
     {
-        if (start == null || string.IsNullOrEmpty(tagToFind)) {
+        _backupTimer += Time.deltaTime;
+
+        if (agent != null && agent.enabled && agent.isOnNavMesh) {
+            agent.isStopped = false;
+            Vector3 targetVel = -transform.forward * backupSpeed;
+            agent.velocity = Vector3.MoveTowards(
+                agent.velocity,
+                targetVel,
+                2.0f * Time.deltaTime);
+        }
+
+        if (_backupTimer < BACKUP_DURATION) {
+            return;
+        }
+
+        _isBackingUp = false;
+        _backupTimer = 0f;
+
+        if (!TryEnsureAgentOnNavMesh()) {
+            return;
+        }
+
+        agent.velocity = Vector3.zero;
+        agent.isStopped = false;
+        state = RobotState.Exploring;
+        lastPosition = transform.position;
+
+        if (_shouldSkipRowAfterBackup) {
+            if (_boustrophedonNav != null) {
+                _boustrophedonNav.SkipCurrentRow();
+            }
+
+            _shouldSkipRowAfterBackup = false;
+        }
+
+        _isObstacleCooldown = true;
+        _obstacleCooldownTimer = 0f;
+        bool set = TrySetCurrentBoustrophedonWaypoint();
+        if (!set) {
+            SetRandomDestination();
+        }
+    }
+
+    void StartResumeAfterLiquidDetectionTimer()
+    {
+        if (_isResumePending) {
+            return;
+        }
+
+        if (_resumeAfterLiquidDetectionRoutine != null) {
+            StopCoroutine(_resumeAfterLiquidDetectionRoutine);
+        }
+
+        _isResumePending = true;
+        _resumeAfterLiquidDetectionRoutine = StartCoroutine(ResumeAfterLiquidDetection());
+    }
+
+    IEnumerator ResumeAfterLiquidDetection()
+    {
+        try {
+            yield return new WaitForSeconds(2.5f);
+
+            bool agentStillPaused = agent != null && agent.enabled && agent.isOnNavMesh && agent.isStopped;
+            if (state == RobotState.Detection || state == RobotState.Action || agentStillPaused) {
+                Debug.Log("[Robot] Forcing resume after liquid detection.");
+                StartExploring();
+            }
+        }
+        finally {
+            _isResumePending = false;
+            _resumeAfterLiquidDetectionRoutine = null;
+        }
+    }
+
+    bool FindLiquidInRange()
+    {
+        if (_liquidObjects == null || _liquidObjects.Length == 0) {
+            CacheLiquidObjects();
+        }
+
+        if (_liquidObjects == null || _liquidObjects.Length == 0) {
             return false;
         }
 
-        Transform current = start;
+        Vector3 origin = transform.position + Vector3.up * 0.5f;
+        float rayLength = Mathf.Max(1.0f, detectionRadius + 0.75f);
+        RaycastHit[] hits = Physics.RaycastAll(
+            origin,
+            Vector3.down,
+            rayLength,
+            liquidLayer,
+            QueryTriggerInteraction.Collide);
+
+        for (int i = 0; i < hits.Length; i++) {
+            RaycastHit hit = hits[i];
+            if (hit.collider == null || IsSelfCollider(hit.collider)) {
+                continue;
+            }
+
+            if (!IsLiquidCollider(hit.collider)) {
+                continue;
+            }
+
+            if (!IsHitInsidePuddleVisualRadius(hit)) {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    bool IsHitInsidePuddleVisualRadius(RaycastHit hit)
+    {
+        float puddleRadius = hit.collider.bounds.extents.magnitude * 0.6f;
+        float distToCenter = Vector3.Distance(hit.point, hit.collider.transform.position);
+        return distToCenter <= puddleRadius;
+    }
+
+    bool IsLiquidCollider(Collider col)
+    {
+        if (col == null || string.IsNullOrEmpty(liquidTag)) {
+            return false;
+        }
+
+        Transform current = col.transform;
         while (current != null) {
-            if (current.CompareTag(tagToFind)) {
+            if (current.CompareTag(liquidTag)) {
                 return true;
             }
 
@@ -806,92 +935,93 @@ public class BasicRobotNavMovement : MonoBehaviour
         return false;
     }
 
-    Vector3 GetObstacleProbeOrigin()
+    bool IsSelfCollider(Collider col)
     {
-        float height = Mathf.Max(obstacleProbeHeight, obstacleProbeRadius + 0.03f);
-        return transform.position + Vector3.up * height;
+        return col != null && (col.transform == transform || col.transform.IsChildOf(transform));
     }
 
-    Vector3 GetLiquidContactCheckOrigin()
+    bool IsBlockingObstacleCollider(Collider col)
     {
-        return transform.position + liquidContactCheckOffset;
-    }
-
-    Vector3 FlattenDirection(Vector3 direction)
-    {
-        direction.y = 0f;
-        if (direction.sqrMagnitude < 0.0001f) {
-            return transform.forward;
+        if (col == null || col.isTrigger || IsSelfCollider(col) || IsLiquidCollider(col)) {
+            return false;
         }
 
-        return direction.normalized;
+        return !IsLikelyFloorCollider(col);
     }
 
-    void HandleMissingNavMesh()
+    bool IsLikelyFloorCollider(Collider col)
     {
-        if (stopWhenNavMeshMissing) {
-            StopMovement();
-        }
+        Bounds bounds = col.bounds;
+        bool broadAndFlat = bounds.size.x >= roomSize.x * 0.75f
+            && bounds.size.z >= roomSize.y * 0.75f
+            && bounds.size.y <= 0.2f;
+        bool belowRobot = bounds.max.y <= transform.position.y + 0.05f;
 
-        if (!logWarnings || warnedMissingNavMesh) {
+        return broadAndFlat && belowRobot;
+    }
+
+    void LogObstacleHit(Collider col)
+    {
+        if (Time.time - lastObstacleLogTime < 1f) {
             return;
         }
 
-        warnedMissingNavMesh = true;
-        Debug.LogWarning($"{name}: BasicRobotNavMovement could not find a valid NavMesh. Rebuild the NavMeshSurface and check the floor Plane layer/static settings.");
+        lastObstacleLogTime = Time.time;
+        Debug.Log($"[Robot] Obstacle detected: {col.name}");
+    }
+
+    void LogWallHit(Collider col, float distance)
+    {
+        if (Time.time - lastObstacleLogTime < 0.5f) {
+            return;
+        }
+
+        lastObstacleLogTime = Time.time;
+        Debug.Log($"[Robot] Wall detected: {col.name} at {distance:F2}m");
+    }
+
+    bool TryEnsureAgentOnNavMesh()
+    {
+        if (agent == null || !agent.enabled) {
+            return false;
+        }
+
+        if (agent.isOnNavMesh) {
+            return true;
+        }
+
+        if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 2f, NavMesh.AllAreas)) {
+            agent.Warp(hit.position);
+            return true;
+        }
+
+        return false;
+    }
+
+    void ConfigureAgent()
+    {
+        if (agent == null) {
+            return;
+        }
+
+        agent.speed = moveSpeed;
+        agent.acceleration = 2.0f;
+        agent.angularSpeed = 80f;
+        agent.stoppingDistance = waypointReachedDistance;
+        agent.updateRotation = true;
+        agent.updatePosition = true;
     }
 
     void OnDrawGizmosSelected()
     {
-        if (!drawTargetGizmo) {
-            return;
-        }
+        Gizmos.color = Color.yellow;
+        Gizmos.DrawWireSphere(transform.position, detectionRadius);
 
-        Vector3 center = patrolCenter != null ? patrolCenter.position : transform.position;
-        Gizmos.color = new Color(0.2f, 0.8f, 1f, 0.35f);
-
-        if (useRectPatrolArea) {
-            Gizmos.DrawCube(center, new Vector3(patrolHalfExtents.x * 2f, 0.02f, patrolHalfExtents.y * 2f));
-        }
-        else {
-            Gizmos.DrawWireSphere(center, patrolRadius);
-        }
-
-        if (!hasTarget) {
-            return;
-        }
-
-        Gizmos.color = Color.cyan;
-        Gizmos.DrawSphere(currentTarget, 0.12f);
-        Gizmos.DrawLine(transform.position, currentTarget);
-
-        if (!drawObstacleProbeGizmo) {
-            return;
-        }
-
-        Gizmos.color = hasLastObstacleHit ? Color.red : Color.yellow;
-        Vector3 probeOrigin = GetObstacleProbeOrigin();
-        Gizmos.DrawWireSphere(probeOrigin, obstacleProbeRadius);
-        Gizmos.DrawLine(probeOrigin, probeOrigin + transform.forward * obstacleProbeDistance);
-
-        if (hasLastObstacleHit) {
-            Gizmos.DrawSphere(lastObstacleHit.point, 0.08f);
-        }
-
-        if (!drawLiquidContactGizmo) {
-            return;
-        }
-
-        Gizmos.color = liquidCurrentlyDetected ? Color.green : new Color(0f, 1f, 0.4f, 0.45f);
-        Gizmos.DrawWireSphere(GetLiquidContactCheckOrigin(), Mathf.Max(0.02f, liquidContactCheckRadius));
-
-        if (!drawVisitedGizmos || visitedPoints.Count == 0) {
-            return;
-        }
-
-        Gizmos.color = new Color(1f, 0.65f, 0.1f, 0.35f);
-        for (int i = 0; i < visitedPoints.Count; i++) {
-            Gizmos.DrawWireSphere(visitedPoints[i], 0.12f);
-        }
+        Vector3 origin = transform.position + Vector3.up * 0.05f;
+        Gizmos.color = Color.red;
+        Gizmos.DrawRay(origin, transform.forward * frontRayLength);
+        Gizmos.color = Color.magenta;
+        Gizmos.DrawRay(origin, Quaternion.Euler(0f, whiskerAngle, 0f) * transform.forward * frontRayLength);
+        Gizmos.DrawRay(origin, Quaternion.Euler(0f, -whiskerAngle, 0f) * transform.forward * frontRayLength);
     }
 }

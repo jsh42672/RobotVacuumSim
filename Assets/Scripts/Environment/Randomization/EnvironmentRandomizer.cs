@@ -22,6 +22,7 @@ public class EnvironmentRandomizer : MonoBehaviour
     [Header("Bounds")]
     public Collider floorCollider;
     public Renderer floorRenderer;
+    public string[] defaultFloorObjectNames = { "Plane", "Plane (1)" };
     public Transform fallbackBoundsTransform;
     public float roomPadding = 0.45f;
 
@@ -29,6 +30,15 @@ public class EnvironmentRandomizer : MonoBehaviour
     public Transform targetRoot;
     public bool includeInactiveChildren;
     public bool autoCollectSceneRootTargets = true;
+    public bool filterAutoCollectedRootsByName = true;
+    public string[] autoCollectNameKeywords = {
+        "SchoolChair",
+        "SchoolDesk",
+        "metal_office_desk",
+        "Chair",
+        "Desk",
+        "Table"
+    };
     public List<string> excludedRootNames = new List<string>();
     public List<RandomizationTarget> targets = new List<RandomizationTarget>();
 
@@ -113,6 +123,10 @@ public class EnvironmentRandomizer : MonoBehaviour
                     continue;
                 }
 
+                if (!ShouldIncludeAutoCollectedRoot(root)) {
+                    continue;
+                }
+
                 if (!gatheredTargets.Contains(root)) {
                     gatheredTargets.Add(root);
                 }
@@ -150,8 +164,47 @@ public class EnvironmentRandomizer : MonoBehaviour
             return true;
         }
 
+        if (IsDefaultFloorRoot(root)) {
+            return true;
+        }
+
         for (int i = 0; i < excludedRootNames.Count; i++) {
             if (!string.IsNullOrWhiteSpace(excludedRootNames[i]) && root.name == excludedRootNames[i]) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool ShouldIncludeAutoCollectedRoot(Transform root)
+    {
+        if (!filterAutoCollectedRootsByName) {
+            return true;
+        }
+
+        if (autoCollectNameKeywords == null || autoCollectNameKeywords.Length == 0) {
+            return true;
+        }
+
+        for (int i = 0; i < autoCollectNameKeywords.Length; i++) {
+            string keyword = autoCollectNameKeywords[i];
+            if (!string.IsNullOrWhiteSpace(keyword) && root.name.Contains(keyword)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool IsDefaultFloorRoot(Transform root)
+    {
+        if (root == null || defaultFloorObjectNames == null) {
+            return false;
+        }
+
+        for (int i = 0; i < defaultFloorObjectNames.Length; i++) {
+            if (!string.IsNullOrWhiteSpace(defaultFloorObjectNames[i]) && root.name == defaultFloorObjectNames[i]) {
                 return true;
             }
         }
@@ -360,6 +413,10 @@ public class EnvironmentRandomizer : MonoBehaviour
 
     public bool TryGetPlacementBounds(out Bounds placementBounds)
     {
+        if (TryGetDefaultFloorBounds(out placementBounds)) {
+            return true;
+        }
+
         if (floorCollider != null) {
             placementBounds = floorCollider.bounds;
             return true;
@@ -387,6 +444,59 @@ public class EnvironmentRandomizer : MonoBehaviour
 
         placementBounds = default;
         return false;
+    }
+
+    bool TryGetDefaultFloorBounds(out Bounds placementBounds)
+    {
+        placementBounds = default;
+
+        if (defaultFloorObjectNames == null || defaultFloorObjectNames.Length == 0) {
+            return false;
+        }
+
+        bool hasBounds = false;
+        for (int i = 0; i < defaultFloorObjectNames.Length; i++) {
+            string floorName = defaultFloorObjectNames[i];
+            if (string.IsNullOrWhiteSpace(floorName)) {
+                continue;
+            }
+
+            GameObject floorObject = GameObject.Find(floorName);
+            if (floorObject == null) {
+                continue;
+            }
+
+            if (floorObject.TryGetComponent(out Collider foundCollider)) {
+                if (!hasBounds) {
+                    placementBounds = foundCollider.bounds;
+                    hasBounds = true;
+                }
+                else {
+                    placementBounds.Encapsulate(foundCollider.bounds);
+                }
+
+                if (floorCollider == null) {
+                    floorCollider = foundCollider;
+                }
+                continue;
+            }
+
+            if (floorObject.TryGetComponent(out Renderer foundRenderer)) {
+                if (!hasBounds) {
+                    placementBounds = foundRenderer.bounds;
+                    hasBounds = true;
+                }
+                else {
+                    placementBounds.Encapsulate(foundRenderer.bounds);
+                }
+
+                if (floorRenderer == null) {
+                    floorRenderer = foundRenderer;
+                }
+            }
+        }
+
+        return hasBounds;
     }
 
     void OnDrawGizmosSelected()

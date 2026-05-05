@@ -6,6 +6,8 @@ Builds/
 Logs/
 UserSettings/
 .vs/
+Assets/StreamingAssets/Logs/RobotViewCaptures/
+_ArchivedRobotViewCaptures/
 
 *.csproj
 *.unityproj

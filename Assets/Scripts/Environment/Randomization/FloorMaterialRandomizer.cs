@@ -11,7 +11,7 @@ public class FloorMaterialRandomizer : MonoBehaviour
     [SerializeField] private string[] defaultFloorObjectNames = { "Plane", "Plane (1)" };
 
     [Header("Material Variants")]
-    [SerializeField] private Material[] materialVariants;
+    [SerializeField] private Material[] materialVariants = new Material[0];
     [SerializeField] private bool instantiateRuntimeMaterials = true;
 
     [Header("Color Variation")]
@@ -30,6 +30,7 @@ public class FloorMaterialRandomizer : MonoBehaviour
     [SerializeField] private bool randomizeTextureOffset = true;
 
     private readonly List<Material> runtimeMaterials = new List<Material>();
+    private Material[] originalSharedMaterials;
 
     [ContextMenu("Randomize Floor Materials")]
     public void RandomizeFloorMaterials()
@@ -41,6 +42,7 @@ public class FloorMaterialRandomizer : MonoBehaviour
             return;
         }
 
+        CacheOriginalMaterialsIfNeeded();
         ClearRuntimeMaterials();
 
         Material selectedVariant = SelectMaterialVariant();
@@ -74,7 +76,7 @@ public class FloorMaterialRandomizer : MonoBehaviour
 
             Material sourceMaterial = selectedVariant != null
                 ? selectedVariant
-                : floorRenderer.sharedMaterial;
+                : GetOriginalOrCurrentMaterial(floorRenderer, i);
             if (sourceMaterial == null) {
                 continue;
             }
@@ -95,7 +97,23 @@ public class FloorMaterialRandomizer : MonoBehaviour
 
     private void OnDestroy()
     {
+        RestoreOriginalMaterials();
         ClearRuntimeMaterials();
+    }
+
+    [ContextMenu("Restore Original Floor Materials")]
+    public void RestoreOriginalMaterials()
+    {
+        if (floorRenderers == null || originalSharedMaterials == null) {
+            return;
+        }
+
+        int count = Mathf.Min(floorRenderers.Length, originalSharedMaterials.Length);
+        for (int i = 0; i < count; i++) {
+            if (floorRenderers[i] != null && originalSharedMaterials[i] != null) {
+                floorRenderers[i].sharedMaterial = originalSharedMaterials[i];
+            }
+        }
     }
 
     private void ResolveTargetsIfNeeded()
@@ -117,6 +135,19 @@ public class FloorMaterialRandomizer : MonoBehaviour
         }
 
         floorRenderers = renderers.ToArray();
+        originalSharedMaterials = null;
+    }
+
+    private void CacheOriginalMaterialsIfNeeded()
+    {
+        if (originalSharedMaterials != null && originalSharedMaterials.Length == floorRenderers.Length) {
+            return;
+        }
+
+        originalSharedMaterials = new Material[floorRenderers.Length];
+        for (int i = 0; i < floorRenderers.Length; i++) {
+            originalSharedMaterials[i] = floorRenderers[i] != null ? floorRenderers[i].sharedMaterial : null;
+        }
     }
 
     private Material SelectMaterialVariant()
@@ -135,6 +166,15 @@ public class FloorMaterialRandomizer : MonoBehaviour
         return validMaterials.Count > 0
             ? validMaterials[Random.Range(0, validMaterials.Count)]
             : null;
+    }
+
+    private Material GetOriginalOrCurrentMaterial(Renderer floorRenderer, int index)
+    {
+        if (originalSharedMaterials != null && index >= 0 && index < originalSharedMaterials.Length && originalSharedMaterials[index] != null) {
+            return originalSharedMaterials[index];
+        }
+
+        return floorRenderer != null ? floorRenderer.sharedMaterial : null;
     }
 
     private void ApplyMaterialVariation(

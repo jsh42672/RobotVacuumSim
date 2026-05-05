@@ -1,9 +1,23 @@
 using UnityEngine;
 
-[CreateAssetMenu(fileName = "LightingProfile", menuName = "RobotVacuumSim/Lighting/Lighting Profile")]
+[CreateAssetMenu(fileName = "LightingProfile", menuName = "Simulation/LightingProfile")]
 public class LightingProfile : ScriptableObject
 {
     public string displayName = "Indoor Neutral";
+
+    [Header("Intensity")]
+    public float intensityMin = 0.3f;
+    public float intensityMax = 2.0f;
+
+    [Header("Color Temperature (Kelvin)")]
+    public float colorTempMin = 2700f;
+    public float colorTempMax = 6500f;
+
+    [Header("Direction")]
+    public float rotationXMin = 30f;
+    public float rotationXMax = 60f;
+    public float rotationYMin = -60f;
+    public float rotationYMax = 60f;
 
     [Header("Primary Light")]
     public Vector3 primaryLightLocalPosition = new Vector3(0f, 3f, 0f);

@@ -20,6 +20,8 @@ public class RobotViewYoloSentisConfig : ScriptableObject
 
     [Header("Input")]
     public Vector2Int inputResolution = new Vector2Int(640, 640);
+    public bool autoDetectInputResolution = true;
+    public Vector2Int fallbackInputResolution = new Vector2Int(640, 640);
     public bool useManualScheduling = true;
     public int layersPerFrame = 9999;
 
@@ -36,6 +38,49 @@ public class RobotViewYoloSentisConfig : ScriptableObject
         return backend == InferenceBackend.CPU ? BackendType.CPU : BackendType.GPUCompute;
     }
 
+    public Vector2Int ResolveInputResolution(Model runtimeModel)
+    {
+        Vector2Int configuredResolution = new Vector2Int(
+            Mathf.Max(32, inputResolution.x),
+            Mathf.Max(32, inputResolution.y)
+        );
+
+        if (!autoDetectInputResolution || runtimeModel == null || runtimeModel.inputs == null || runtimeModel.inputs.Count == 0) {
+            return configuredResolution;
+        }
+
+        DynamicTensorShape shape = runtimeModel.inputs[0].shape;
+        if (!shape.IsStatic()) {
+            return SanitizeResolution(fallbackInputResolution, configuredResolution);
+        }
+
+        TensorShape tensorShape = shape.ToTensorShape();
+        if (tensorShape.rank >= 4) {
+            int d1 = tensorShape[1];
+            int d2 = tensorShape[2];
+            int d3 = tensorShape[3];
+
+            // Common YOLO layouts: NCHW = 1,3,H,W / NHWC = 1,H,W,3.
+            if (d1 <= 4 && d2 > 16 && d3 > 16) {
+                return new Vector2Int(d3, d2);
+            }
+
+            if (d3 <= 4 && d1 > 16 && d2 > 16) {
+                return new Vector2Int(d2, d1);
+            }
+        }
+
+        if (tensorShape.rank >= 2) {
+            int height = tensorShape[tensorShape.rank - 2];
+            int width = tensorShape[tensorShape.rank - 1];
+            if (width > 16 && height > 16) {
+                return new Vector2Int(width, height);
+            }
+        }
+
+        return SanitizeResolution(fallbackInputResolution, configuredResolution);
+    }
+
     public string[] GetLabels()
     {
         if (labelsAsset == null || string.IsNullOrWhiteSpace(labelsAsset.text)) {
@@ -48,5 +93,14 @@ public class RobotViewYoloSentisConfig : ScriptableObject
         }
 
         return lines;
+    }
+
+    private static Vector2Int SanitizeResolution(Vector2Int preferred, Vector2Int fallback)
+    {
+        if (preferred.x >= 32 && preferred.y >= 32) {
+            return preferred;
+        }
+
+        return fallback;
     }
 }

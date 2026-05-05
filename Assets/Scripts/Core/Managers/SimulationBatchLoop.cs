@@ -8,11 +8,11 @@ public class SimulationBatchLoop : MonoBehaviour
     [SerializeField] private ExperimentScenarioRunner scenarioRunner;
 
     [Header("Execution")]
-    [SerializeField] private bool runOnStart;
-    [SerializeField] private KeyCode toggleLoopKey = KeyCode.F10;
+    [SerializeField] private bool runOnStart = false;
+    [SerializeField] private KeyCode toggleLoopKey = KeyCode.None;
     [SerializeField] private bool runImmediatelyWhenStarted = true;
     [SerializeField] private float intervalSeconds = 8f;
-    [SerializeField] private int maxIterations;
+    [SerializeField] private int maxIterations = 0;
 
     [Header("State")]
     [SerializeField] private bool isRunning;
@@ -34,7 +34,7 @@ public class SimulationBatchLoop : MonoBehaviour
 
     void Update()
     {
-        if (Input.GetKeyDown(toggleLoopKey)) {
+        if (toggleLoopKey != KeyCode.None && Input.GetKeyDown(toggleLoopKey)) {
             ToggleLoop();
         }
 

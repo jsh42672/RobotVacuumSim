@@ -5,198 +5,217 @@ using UnityEngine.AI;
 [AddComponentMenu("RobotVacuumSim/Robot/Robot Start Randomizer")]
 public class RobotStartRandomizer : MonoBehaviour
 {
-    [Header("Targets")]
-    [SerializeField] private Transform robotRoot;
+    [Header("Robot")]
+    public NavMeshAgent robotAgent;
+    public Transform robotTransform;
 
-    [Header("Bounds")]
-    [SerializeField] private Collider floorCollider;
-    [SerializeField] private Renderer floorRenderer;
-    [SerializeField] private Transform fallbackBoundsTransform;
-    [SerializeField] private float roomPadding = 0.7f;
-    [SerializeField] private float floorHeightOffset = 0.02f;
+    [Header("Room Bounds")]
+    public Vector3 roomCenter = Vector3.zero;
+    public Vector2 roomSize = new Vector2(7f, 7f);
+    public float wallMargin = 0.8f;
 
-    [Header("NavMesh")]
-    [SerializeField] private bool sampleOnNavMesh = true;
-    [SerializeField] private float navMeshSampleRadius = 2.5f;
+    [Header("Floor Detection")]
+    public string floorTag = "Floor";
+    public string floorName = "Plane";
 
-    [Header("Obstacle Clearance")]
-    [SerializeField] private float clearanceCheckRadius = 0.32f;
-    [SerializeField] private float clearanceCheckHeight = 0.18f;
-    [SerializeField] private LayerMask obstacleMask = ~0;
-    [SerializeField] private int placementAttempts = 64;
+    [Header("Manual Override (0 = auto)")]
+    public Vector2 roomSizeOverride = Vector2.zero;
 
-    [Header("Rotation")]
-    [SerializeField] private bool randomizeYaw = true;
-    [SerializeField] private Vector2 yawRange = new Vector2(0f, 360f);
+    [Header("Settings")]
+    public int maxRetries = 30;
 
-    [Header("Physics")]
-    [SerializeField] private bool clearRigidbodyVelocity = true;
+    private Collider floorCollider;
+    private Renderer floorRenderer;
+    private Transform fallbackBoundsTransform;
 
     public void ConfigureDefaults(Transform robot, Collider floor, Renderer floorSurface, Transform fallbackBounds)
     {
-        if (robotRoot == null) {
-            robotRoot = robot;
+        if (robotTransform == null) {
+            robotTransform = robot;
         }
 
-        if (floorCollider == null) {
-            floorCollider = floor;
+        if (robotAgent == null && robotTransform != null) {
+            robotAgent = robotTransform.GetComponent<NavMeshAgent>();
         }
 
-        if (floorRenderer == null) {
-            floorRenderer = floorSurface;
-        }
-
-        if (fallbackBoundsTransform == null) {
-            fallbackBoundsTransform = fallbackBounds;
-        }
+        floorCollider ??= floor;
+        floorRenderer ??= floorSurface;
+        fallbackBoundsTransform ??= fallbackBounds;
     }
 
-    [ContextMenu("Randomize Robot Start")]
-    public void RandomizeRobotStart()
+    public void Randomize()
     {
         TryRandomizeStart(out _, out _);
     }
 
     public bool TryRandomizeStart(out Vector3 position, out Quaternion rotation)
     {
-        Transform target = robotRoot != null ? robotRoot : transform;
-        position = target.position;
-        rotation = target.rotation;
+        DetectRoomBounds();
+        position = robotTransform != null ? robotTransform.position : transform.position;
+        rotation = robotTransform != null ? robotTransform.rotation : transform.rotation;
 
-        if (!TryGetBounds(out Bounds bounds)) {
-            Debug.LogWarning($"{name}: RobotStartRandomizer could not determine floor bounds.");
+        if (robotTransform == null) {
+            robotTransform = transform;
+        }
+
+        if (robotAgent == null) {
+            robotAgent = robotTransform.GetComponent<NavMeshAgent>();
+        }
+
+        if (robotAgent == null || robotTransform == null) {
+            Debug.LogWarning("[RobotStartRandomizer] robotAgent or robotTransform not assigned.");
             return false;
         }
 
-        float minX = bounds.min.x + roomPadding;
-        float maxX = bounds.max.x - roomPadding;
-        float minZ = bounds.min.z + roomPadding;
-        float maxZ = bounds.max.z - roomPadding;
+        Vector3 newPosition = FindValidPosition();
 
-        if (minX >= maxX || minZ >= maxZ) {
-            Debug.LogWarning($"{name}: Robot start bounds are too tight. Reduce roomPadding.");
-            return false;
+        // NavMeshAgent must be moved with Warp so its internal path state stays valid.
+        bool warped = robotAgent.Warp(newPosition);
+
+        float randomYaw = Random.Range(0f, 360f);
+        robotTransform.rotation = Quaternion.Euler(0f, randomYaw, 0f);
+
+        position = newPosition;
+        rotation = robotTransform.rotation;
+
+        Debug.Log($"[RobotStartRandomizer] Robot placed at {newPosition}, yaw={randomYaw:F1}");
+        return warped;
+    }
+
+    private void DetectRoomBounds()
+    {
+        if (roomSizeOverride.x > 0f && roomSizeOverride.y > 0f) {
+            roomSize = roomSizeOverride;
+            Debug.Log($"[RobotStartRandomizer] Using manual roomSize: {roomSize}");
+            return;
         }
 
-        for (int attempt = 0; attempt < Mathf.Max(1, placementAttempts); attempt++) {
-            Vector3 candidate = new Vector3(
-                Random.Range(minX, maxX),
-                bounds.max.y + floorHeightOffset,
-                Random.Range(minZ, maxZ)
-            );
+        GameObject floor = FindFloorObject();
+        if (floor == null) {
+            return;
+        }
 
-            if (sampleOnNavMesh) {
-                if (!NavMesh.SamplePosition(candidate, out NavMeshHit navHit, navMeshSampleRadius, NavMesh.AllAreas)) {
-                    continue;
-                }
+        if (floorCollider == null) {
+            floorCollider = floor.GetComponent<Collider>();
+        }
 
-                candidate = navHit.position;
-                candidate.y += floorHeightOffset;
+        if (floorRenderer == null) {
+            floorRenderer = floor.GetComponent<Renderer>();
+        }
+
+        Renderer renderer = floorRenderer != null ? floorRenderer : floor.GetComponent<Renderer>();
+        if (renderer == null) {
+            return;
+        }
+
+        roomCenter = new Vector3(renderer.bounds.center.x, 0f, renderer.bounds.center.z);
+        roomSize = new Vector2(renderer.bounds.size.x, renderer.bounds.size.z);
+        Debug.Log($"[RobotStartRandomizer] Auto-detected floor: center={roomCenter}, size={roomSize}");
+    }
+
+    private GameObject FindFloorObject()
+    {
+        GameObject floor = null;
+        if (!string.IsNullOrEmpty(floorTag)) {
+            try {
+                floor = GameObject.FindGameObjectWithTag(floorTag);
             }
+            catch (UnityException) {
+                floor = null;
+            }
+        }
 
-            if (!HasEnoughClearance(candidate, target)) {
+        if (floor == null && !string.IsNullOrEmpty(floorName)) {
+            floor = GameObject.Find(floorName);
+        }
+
+        return floor;
+    }
+
+    private Vector3 FindValidPosition()
+    {
+        Bounds bounds = ResolvePlacementBounds();
+        float halfX = Mathf.Max(0.1f, bounds.size.x * 0.5f - wallMargin);
+        float halfZ = Mathf.Max(0.1f, bounds.size.z * 0.5f - wallMargin);
+
+        for (int i = 0; i < maxRetries; i++) {
+            float x = Random.Range(bounds.center.x - halfX, bounds.center.x + halfX);
+            float z = Random.Range(bounds.center.z - halfZ, bounds.center.z + halfZ);
+            Vector3 candidate = new Vector3(x, 0f, z);
+
+            if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas)) {
                 continue;
             }
 
-            float yaw = randomizeYaw
-                ? Random.Range(Mathf.Min(yawRange.x, yawRange.y), Mathf.Max(yawRange.x, yawRange.y))
-                : target.eulerAngles.y;
-
-            position = candidate;
-            rotation = Quaternion.Euler(0f, yaw, 0f);
-            ApplyTransform(target, position, rotation);
-            return true;
+            if (!IsBlocked(hit.position)) {
+                return hit.position;
+            }
         }
 
-        Debug.LogWarning($"{name}: Failed to find a valid randomized robot start position.");
-        return false;
+        Debug.LogWarning("[RobotStartRandomizer] Could not find valid position, keeping current.");
+        return robotTransform.position;
     }
 
-    private bool TryGetBounds(out Bounds bounds)
+    private Bounds ResolvePlacementBounds()
     {
+        if (roomSizeOverride.x > 0f && roomSizeOverride.y > 0f) {
+            return new Bounds(roomCenter, new Vector3(roomSize.x, 0.1f, roomSize.y));
+        }
+
         if (floorCollider != null) {
-            bounds = floorCollider.bounds;
-            return true;
+            return floorCollider.bounds;
         }
 
         if (floorRenderer != null) {
-            bounds = floorRenderer.bounds;
-            return true;
+            return floorRenderer.bounds;
         }
 
         if (fallbackBoundsTransform != null) {
-            bounds = new Bounds(fallbackBoundsTransform.position, fallbackBoundsTransform.lossyScale);
-            return true;
+            return new Bounds(fallbackBoundsTransform.position, fallbackBoundsTransform.lossyScale);
         }
 
-        GameObject floor = GameObject.Find("Plane");
-        if (floor != null) {
-            if (floor.TryGetComponent(out Collider foundCollider)) {
-                floorCollider = foundCollider;
-                bounds = foundCollider.bounds;
-                return true;
+        return new Bounds(roomCenter, new Vector3(roomSize.x, 0.1f, roomSize.y));
+    }
+
+    private bool IsBlocked(Vector3 position)
+    {
+        Collider[] colliders = Physics.OverlapSphere(position + Vector3.up * 0.1f, 0.4f, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < colliders.Length; i++) {
+            Collider col = colliders[i];
+            if (col == null) {
+                continue;
             }
 
-            if (floor.TryGetComponent(out Renderer foundRenderer)) {
-                floorRenderer = foundRenderer;
-                bounds = foundRenderer.bounds;
+            if (robotTransform != null && col.transform.IsChildOf(robotTransform)) {
+                continue;
+            }
+
+            if (IsFloorLikeCollider(col, position)) {
+                continue;
+            }
+
+            if (col.gameObject != robotTransform.gameObject) {
                 return true;
             }
         }
 
-        bounds = default;
         return false;
     }
 
-    private bool HasEnoughClearance(Vector3 position, Transform target)
+    private bool IsFloorLikeCollider(Collider col, Vector3 sampledPosition)
     {
-        Vector3 checkCenter = position + Vector3.up * clearanceCheckHeight;
-        Collider[] hits = Physics.OverlapSphere(
-            checkCenter,
-            clearanceCheckRadius,
-            obstacleMask,
-            QueryTriggerInteraction.Ignore
-        );
-
-        for (int i = 0; i < hits.Length; i++) {
-            Collider hit = hits[i];
-            if (hit == null) {
-                continue;
-            }
-
-            if (hit == floorCollider) {
-                continue;
-            }
-
-            if (target != null && (hit.transform == target || hit.transform.IsChildOf(target))) {
-                continue;
-            }
-
-            LiquidInstanceController liquid = hit.GetComponentInParent<LiquidInstanceController>();
-            if (liquid != null) {
-                continue;
-            }
-
-            return false;
+        string objectName = col.gameObject.name;
+        if (objectName.Contains("Plane") || objectName.Contains("Floor") || objectName.Contains("Ground")) {
+            return true;
         }
 
-        return true;
+        Bounds bounds = col.bounds;
+        bool isFlat = bounds.size.y <= 0.2f;
+        bool isBelowRobot = bounds.max.y <= sampledPosition.y + 0.08f;
+        bool isLargeSurface = bounds.size.x >= 2f || bounds.size.z >= 2f;
+        return isFlat && isBelowRobot && isLargeSurface;
     }
 
-    private void ApplyTransform(Transform target, Vector3 position, Quaternion rotation)
-    {
-        Rigidbody body = target.GetComponent<Rigidbody>();
-        if (body != null && clearRigidbodyVelocity) {
-            body.linearVelocity = Vector3.zero;
-            body.angularVelocity = Vector3.zero;
-        }
-
-        if (body != null && body.isKinematic) {
-            body.MovePosition(position);
-            body.MoveRotation(rotation);
-        }
-        else {
-            target.SetPositionAndRotation(position, rotation);
-        }
-    }
+    [ContextMenu("Test Randomize")]
+    public void TestRandomize() => Randomize();
 }
