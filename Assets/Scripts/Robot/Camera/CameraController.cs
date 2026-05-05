@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 public class CameraController : MonoBehaviour
 {
@@ -8,7 +8,7 @@ public class CameraController : MonoBehaviour
         FreeFly
     }
 
-    public RobotController robotController;
+    public BasicRobotNavMovement robotMovement;
     public Transform followTarget;
     public RobotDownCameraController robotDownCamera;
 
@@ -34,7 +34,7 @@ public class CameraController : MonoBehaviour
 
     public bool IsThirdPersonFollowMode => currentMode == CameraMode.ThirdPersonFollow;
     public bool IsFreeFlyMode => currentMode == CameraMode.FreeFly;
-    public string CurrentModeLabel => IsThirdPersonFollowMode ? "3인칭 추적" : "자유 카메라";
+    public string CurrentModeLabel => IsThirdPersonFollowMode ? "Third Person" : "Free Camera";
 
     void Awake()
     {
@@ -52,7 +52,7 @@ public class CameraController : MonoBehaviour
         }
 
         if (currentMode == CameraMode.FreeFly) {
-            if (robotController != null && robotController.IsManualControlEnabled) {
+            if (robotMovement != null && robotMovement.IsManualControlEnabled) {
                 UnlockCursor();
                 return;
             }
@@ -75,16 +75,16 @@ public class CameraController : MonoBehaviour
 
     void EnsureBindings()
     {
-        if (robotController == null) {
-            robotController = FindAnyObjectByType<RobotController>();
+        if (robotMovement == null) {
+            robotMovement = FindAnyObjectByType<BasicRobotNavMovement>();
         }
 
         if (robotDownCamera == null) {
             robotDownCamera = FindAnyObjectByType<RobotDownCameraController>();
         }
 
-        if (followTarget == null && robotController != null) {
-            followTarget = robotController.transform;
+        if (followTarget == null && robotMovement != null) {
+            followTarget = robotMovement.transform;
         }
     }
 
@@ -188,3 +188,5 @@ public class CameraController : MonoBehaviour
         Cursor.visible = true;
     }
 }
+
+

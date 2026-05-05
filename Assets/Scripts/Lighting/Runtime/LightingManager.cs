@@ -1,10 +1,13 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 public class LightingManager : MonoBehaviour
 {
     public LightingProfile activeProfile;
+    public LightingProfile profile;
     public Light primaryLight;
+    public Light directionalLight;
     public List<Light> controlledLights = new List<Light>();
     public bool autoCollectChildLights = true;
     public bool applyOnStart = true;
@@ -39,6 +42,13 @@ public class LightingManager : MonoBehaviour
     private float appliedFrozenProxyOpacityMultiplier = 1f;
     private readonly List<Light> generatedLocalLights = new List<Light>();
 
+    void Awake()
+    {
+        GraphicsSettings.lightsUseLinearIntensity = true;
+        SynchronizeProfileAliases();
+        EnsureDirectionalLightBinding();
+    }
+
     void Start()
     {
         if (applyOnStart) {
@@ -49,83 +59,148 @@ public class LightingManager : MonoBehaviour
     [ContextMenu("Apply Active Profile")]
     public void ApplyActiveProfile()
     {
-        if (activeProfile == null) {
+        SynchronizeProfileAliases();
+        if (profile == null) {
             return;
         }
 
-        CollectLightsIfNeeded();
-        ApplyProfile(activeProfile);
-
-        if (allowRuntimeVariation && randomizeOnApply) {
-            ApplyRandomVariation(activeProfile);
-        }
-
-        ApplyRandomLocalLights(activeProfile);
-        ApplyCurrentLiquidLighting();
+        ApplyProfile(profile);
     }
 
     [ContextMenu("Randomize Lighting")]
     public void RandomizeLighting()
     {
-        if (activeProfile == null) {
+        SynchronizeProfileAliases();
+        EnsureDirectionalLightBinding();
+        if (profile == null || directionalLight == null) {
             return;
         }
 
-        CollectLightsIfNeeded();
-        ApplyProfile(activeProfile);
+        directionalLight.gameObject.SetActive(true);
+        directionalLight.enabled = true;
+        directionalLight.type = LightType.Directional;
+        directionalLight.color = profile.lightColor;
 
-        if (!allowRuntimeVariation) {
-            ApplyRandomLocalLights(activeProfile);
-            ApplyCurrentLiquidLighting();
-            return;
-        }
+        float minIntensity = Mathf.Min(profile.intensityMin, profile.intensityMax);
+        float maxIntensity = Mathf.Max(profile.intensityMin, profile.intensityMax);
+        float minTemperature = Mathf.Min(profile.colorTempMin, profile.colorTempMax);
+        float maxTemperature = Mathf.Max(profile.colorTempMin, profile.colorTempMax);
+        float minRotX = Mathf.Min(profile.rotationXMin, profile.rotationXMax);
+        float maxRotX = Mathf.Max(profile.rotationXMin, profile.rotationXMax);
+        float minRotY = Mathf.Min(profile.rotationYMin, profile.rotationYMax);
+        float maxRotY = Mathf.Max(profile.rotationYMin, profile.rotationYMax);
 
-        ApplyRandomVariation(activeProfile);
-        ApplyRandomLocalLights(activeProfile);
+        appliedPrimaryLightIntensity = Random.Range(minIntensity, maxIntensity);
+        appliedColorTemperature = Random.Range(minTemperature, maxTemperature);
+        appliedPrimaryLightLocalEulerAngles = new Vector3(
+            Random.Range(minRotX, maxRotX),
+            Random.Range(minRotY, maxRotY),
+            0f
+        );
+        appliedPrimaryLightLocalPosition = profile.primaryLightLocalPosition;
+
+        directionalLight.intensity = appliedPrimaryLightIntensity;
+        directionalLight.useColorTemperature = true;
+        directionalLight.colorTemperature = appliedColorTemperature;
+        directionalLight.transform.rotation = Quaternion.Euler(appliedPrimaryLightLocalEulerAngles);
+        directionalLight.transform.localPosition = appliedPrimaryLightLocalPosition;
+
+        primaryLight = directionalLight;
+        activeProfile = profile;
+
+        ApplyRenderSettings(profile);
+        ApplyLiquidLightingFromRandomizedValues(profile);
+        ApplyRandomLocalLights(profile);
         ApplyCurrentLiquidLighting();
     }
 
-    public void ApplyProfile(LightingProfile profile)
+    [ContextMenu("Test Randomize")]
+    public void TestRandomize() => RandomizeLighting();
+
+    public void ApplyProfile(LightingProfile p)
     {
-        if (profile == null) {
+        if (p == null) {
             return;
         }
 
-        if (primaryLight != null) {
-            primaryLight.transform.localPosition = profile.primaryLightLocalPosition;
-            primaryLight.transform.localEulerAngles = profile.primaryLightEulerAngles;
-            primaryLight.color = profile.lightColor;
-            primaryLight.useColorTemperature = profile.useColorTemperature;
-            primaryLight.colorTemperature = profile.colorTemperature;
-            primaryLight.intensity = profile.intensity;
+        profile = p;
+        activeProfile = p;
+        RandomizeLighting();
+    }
+
+    void SynchronizeProfileAliases()
+    {
+        if (profile == null) {
+            profile = activeProfile;
+        }
+        else if (activeProfile == null || activeProfile != profile) {
+            activeProfile = profile;
+        }
+    }
+
+    void EnsureDirectionalLightBinding()
+    {
+        if (directionalLight != null && directionalLight.type == LightType.Directional) {
+            primaryLight = directionalLight;
+            return;
         }
 
-        appliedPrimaryLightLocalPosition = profile.primaryLightLocalPosition;
-        appliedPrimaryLightLocalEulerAngles = profile.primaryLightEulerAngles;
-        appliedPrimaryLightIntensity = profile.intensity;
-        appliedColorTemperature = profile.colorTemperature;
-        appliedLiquidTint = profile.liquidTint;
-        appliedLiquidBrightness = profile.liquidBrightness;
-        appliedLiquidOpacityMultiplier = profile.liquidOpacityMultiplier;
-        appliedLiquidSpecularBoost = profile.liquidSpecularBoost;
-        appliedFrozenProxyOpacityMultiplier = profile.frozenProxyOpacityMultiplier;
+        Light namedDirectionalLight = FindNamedDirectionalLight("Directional Light");
+        if (namedDirectionalLight != null) {
+            directionalLight = namedDirectionalLight;
+            primaryLight = namedDirectionalLight;
+            return;
+        }
 
-        for (int i = 0; i < controlledLights.Count; i++) {
-            Light lightComponent = controlledLights[i];
-            if (lightComponent == null || lightComponent == primaryLight) {
-                continue;
+        if (primaryLight != null && primaryLight.type == LightType.Directional) {
+            directionalLight = primaryLight;
+            return;
+        }
+
+        Light[] sceneLights = FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        for (int i = 0; i < sceneLights.Length; i++) {
+            if (sceneLights[i] != null && sceneLights[i].type == LightType.Directional && !IsGeneratedScenarioLight(sceneLights[i])) {
+                directionalLight = sceneLights[i];
+                primaryLight = sceneLights[i];
+                return;
             }
+        }
+    }
 
-            lightComponent.color = profile.lightColor;
-            lightComponent.useColorTemperature = profile.useColorTemperature;
-            lightComponent.colorTemperature = profile.colorTemperature;
+    Light FindNamedDirectionalLight(string lightName)
+    {
+        GameObject lightObject = GameObject.Find(lightName);
+        if (lightObject == null) {
+            return null;
         }
 
+        Light lightComponent = lightObject.GetComponent<Light>();
+        return lightComponent != null && lightComponent.type == LightType.Directional ? lightComponent : null;
+    }
+
+    void ApplyRenderSettings(LightingProfile p)
+    {
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = profile.ambientLightColor;
-        RenderSettings.ambientIntensity = profile.ambientIntensity;
-        RenderSettings.fog = profile.enableFog;
-        RenderSettings.fogColor = profile.fogColor;
+        RenderSettings.ambientLight = p.ambientLightColor;
+        RenderSettings.ambientIntensity = p.ambientIntensity;
+        RenderSettings.fog = p.enableFog;
+        RenderSettings.fogColor = p.fogColor;
+    }
+
+    void ApplyLiquidLightingFromRandomizedValues(LightingProfile p)
+    {
+        float normalizedTemperature = Mathf.InverseLerp(2700f, 7500f, appliedColorTemperature);
+        Color temperatureTint = Color.Lerp(new Color(1f, 0.84f, 0.72f, 1f), new Color(0.84f, 0.93f, 1f, 1f), normalizedTemperature);
+        float intensity01 = Mathf.InverseLerp(Mathf.Max(0.01f, p.intensityMin), Mathf.Max(0.01f, p.intensityMax), appliedPrimaryLightIntensity);
+        float randomBrightnessScale = Random.Range(1f - randomLiquidBrightnessJitter, 1f + randomLiquidBrightnessJitter);
+        float randomOpacityScale = Random.Range(1f - randomLiquidOpacityJitter, 1f + randomLiquidOpacityJitter);
+        float randomSpecularScale = Random.Range(1f - randomLiquidSpecularJitter, 1f + randomLiquidSpecularJitter);
+
+        appliedLiquidTint = MultiplyColors(p.liquidTint, temperatureTint);
+        appliedLiquidBrightness = Mathf.Max(0.1f, p.liquidBrightness * Mathf.Lerp(0.88f, 1.22f, intensity01) * randomBrightnessScale);
+        appliedLiquidOpacityMultiplier = Mathf.Clamp(p.liquidOpacityMultiplier * randomOpacityScale, 0.1f, 2f);
+        appliedLiquidSpecularBoost = Mathf.Max(0.1f, p.liquidSpecularBoost * Mathf.Lerp(0.92f, 1.28f, intensity01) * randomSpecularScale);
+        appliedFrozenProxyOpacityMultiplier = Mathf.Clamp(p.frozenProxyOpacityMultiplier * Mathf.Lerp(0.95f, 1.08f, randomOpacityScale), 0.1f, 2f);
     }
 
     void ApplyRandomLocalLights(LightingProfile profile)
@@ -329,30 +404,35 @@ public class LightingManager : MonoBehaviour
             return;
         }
 
-        IReadOnlyList<LiquidInstanceController> activeInstances = LiquidInstanceController.ActiveInstances;
-        for (int i = 0; i < activeInstances.Count; i++) {
-            LiquidInstanceController instance = activeInstances[i];
-            if (instance == null) {
+        GameObject[] liquidObjects;
+        try {
+            liquidObjects = GameObject.FindGameObjectsWithTag("Liquid");
+        }
+        catch (UnityException) {
+            return;
+        }
+
+        for (int i = 0; i < liquidObjects.Length; i++) {
+            GameObject liquidObject = liquidObjects[i];
+            if (liquidObject == null) {
                 continue;
             }
 
-            Solver solver = instance.GetComponent<Solver>();
-            if (solver == null) {
-                continue;
-            }
+            Renderer[] renderers = liquidObject.GetComponentsInChildren<Renderer>(false);
+            for (int r = 0; r < renderers.Length; r++) {
+                Renderer renderer = renderers[r];
+                if (renderer == null) {
+                    continue;
+                }
 
-            if (!activeProfile.affectLiquids) {
-                solver.ResetLightingResponse();
-                continue;
+                MaterialPropertyBlock block = new MaterialPropertyBlock();
+                renderer.GetPropertyBlock(block);
+                block.SetColor("_LiquidLightingTint", activeProfile.affectLiquids ? appliedLiquidTint : Color.white);
+                block.SetFloat("_LiquidLightingBrightness", activeProfile.affectLiquids ? appliedLiquidBrightness : 1f);
+                block.SetFloat("_LiquidLightingOpacityMultiplier", activeProfile.affectLiquids ? appliedLiquidOpacityMultiplier : 1f);
+                block.SetFloat("_LiquidLightingSpecularBoost", activeProfile.affectLiquids ? appliedLiquidSpecularBoost : 1f);
+                renderer.SetPropertyBlock(block);
             }
-
-            solver.ApplyLightingResponse(
-                appliedLiquidTint,
-                appliedLiquidBrightness,
-                appliedLiquidOpacityMultiplier,
-                appliedLiquidSpecularBoost,
-                appliedFrozenProxyOpacityMultiplier
-            );
         }
     }
 
@@ -369,9 +449,47 @@ public class LightingManager : MonoBehaviour
             controlledLights.Add(lights[i]);
         }
 
-        if (primaryLight == null && controlledLights.Count > 0) {
-            primaryLight = controlledLights[0];
+        if (primaryLight == null || IsGeneratedScenarioLight(primaryLight)) {
+            primaryLight = FindPreferredPrimaryLight();
         }
+    }
+
+    Light FindPreferredPrimaryLight()
+    {
+        for (int i = 0; i < controlledLights.Count; i++) {
+            Light lightComponent = controlledLights[i];
+            if (lightComponent != null && lightComponent.type == LightType.Directional && !IsGeneratedScenarioLight(lightComponent)) {
+                return lightComponent;
+            }
+        }
+
+        Light[] sceneLights = FindObjectsByType<Light>(FindObjectsInactive.Exclude);
+        for (int i = 0; i < sceneLights.Length; i++) {
+            Light lightComponent = sceneLights[i];
+            if (lightComponent != null && lightComponent.type == LightType.Directional && !IsGeneratedScenarioLight(lightComponent)) {
+                return lightComponent;
+            }
+        }
+
+        for (int i = 0; i < controlledLights.Count; i++) {
+            Light lightComponent = controlledLights[i];
+            if (lightComponent != null && !IsGeneratedScenarioLight(lightComponent)) {
+                return lightComponent;
+            }
+        }
+
+        return controlledLights.Count > 0 ? controlledLights[0] : null;
+    }
+
+    bool IsGeneratedScenarioLight(Light lightComponent)
+    {
+        if (lightComponent == null) {
+            return false;
+        }
+
+        Transform lightTransform = lightComponent.transform;
+        return lightTransform.name.StartsWith(generatedLightPrefix)
+            || lightTransform.parent != null && lightTransform.parent.name == "__GeneratedScenarioLights";
     }
 
     static Color MultiplyColors(Color a, Color b)
@@ -379,3 +497,4 @@ public class LightingManager : MonoBehaviour
         return new Color(a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a);
     }
 }
+

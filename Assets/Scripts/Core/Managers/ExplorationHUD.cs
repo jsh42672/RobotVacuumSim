@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
@@ -10,7 +10,7 @@ using UnityEngine.UI;
 public class ExplorationHUD : MonoBehaviour
 {
     [Header("References")]
-    public RobotController robotController;
+    public BasicRobotNavMovement robotMovement;
 
     [Header("Visibility")]
     public bool visibleOnStart = false;
@@ -94,8 +94,8 @@ public class ExplorationHUD : MonoBehaviour
 
     void Update()
     {
-        if (gridReady && robotController != null) {
-            MarkExplored(robotController.transform.position);
+        if (gridReady && robotMovement != null) {
+            MarkExplored(robotMovement.transform.position);
         }
 
         if (Input.GetKeyDown(toggleHudKey)) {
@@ -155,12 +155,12 @@ public class ExplorationHUD : MonoBehaviour
         }
 
         if (progressLabel != null) {
-            string status = gridReady ? $"{pct * 100f:F1}%" : "측정 중...";
-            progressLabel.text = $"탐색 완료 {status}   (탐색 가능 영역 {navCells.Count}개 기준)";
+            string status = gridReady ? $"{pct * 100f:F1}%" : "痢≪젙 以?..";
+            progressLabel.text = $"?먯깋 ?꾨즺 {status}   (?먯깋 媛???곸뿭 {navCells.Count}媛?湲곗?)";
         }
 
         if (speedLabel != null) {
-            speedLabel.text = $"[{speedToggleKey}]\n배속: {Time.timeScale:F0}x";
+            speedLabel.text = $"[{speedToggleKey}]\n諛곗냽: {Time.timeScale:F0}x";
         }
     }
 
@@ -276,3 +276,5 @@ public class ExplorationHUD : MonoBehaviour
         return text;
     }
 }
+
+

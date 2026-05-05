@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -52,7 +52,8 @@ public sealed class RobotViewAnalysisResult
 
 public sealed class RobotViewGroundTruthAnalyzer
 {
-    private readonly List<Vector2> polygonBuffer = new List<Vector2>(48);
+    private const string LiquidTag = "Liquid";
+    private readonly List<Vector2> polygonBuffer = new List<Vector2>(8);
     private Color32[] maskPixels;
     private Texture2D maskTexture;
 
@@ -72,32 +73,32 @@ public sealed class RobotViewGroundTruthAnalyzer
         result.width = width;
         result.height = height;
 
-        IReadOnlyList<LiquidInstanceController> instances = LiquidInstanceController.ActiveInstances;
-        for (int i = 0; i < instances.Count; i++) {
-            LiquidInstanceController instance = instances[i];
-            if (instance == null || !instance.isActiveAndEnabled) {
+        GameObject[] liquidObjects = FindTaggedLiquidObjects();
+        for (int i = 0; i < liquidObjects.Length; i++) {
+            GameObject liquidObject = liquidObjects[i];
+            if (liquidObject == null || !liquidObject.activeInHierarchy) {
                 continue;
             }
 
-            if (!instance.TryGetDebugFootprint(out LiquidDebugFootprint footprint)) {
+            if (!TryGetRendererBounds(liquidObject, out Bounds bounds)) {
                 continue;
             }
 
-            polygonBuffer.Clear();
-            if (!ProjectFootprint(robotCamera, footprint, width, height, polygonBuffer)) {
+            if (!ProjectBoundsToRect(robotCamera, bounds, width, height, out Rect pixelRect)) {
                 continue;
             }
 
-            Rect pixelRect = GetPixelRect(polygonBuffer, width, height);
             if (pixelRect.width <= 1f || pixelRect.height <= 1f) {
                 continue;
             }
 
-            FillPolygon(polygonBuffer, width, height, MakeMaskColor(footprint.debugColor));
+            BuildRectPolygon(pixelRect, polygonBuffer);
+            Color debugColor = ResolveDebugColor(liquidObject, i);
+            FillPolygon(polygonBuffer, width, height, MakeMaskColor(debugColor));
 
             RobotViewLiquidDetection detection = new RobotViewLiquidDetection {
-                label = footprint.label,
-                debugColor = footprint.debugColor,
+                label = ResolveLabel(liquidObject),
+                debugColor = debugColor,
                 pixelRect = new SerializableRect(pixelRect),
                 normalizedRect = new SerializableRect(new Rect(
                     pixelRect.x / width,
@@ -115,6 +116,122 @@ public sealed class RobotViewGroundTruthAnalyzer
         maskTexture.Apply(false, false);
         result.maskTexture = maskTexture;
         return result;
+    }
+
+    GameObject[] FindTaggedLiquidObjects()
+    {
+        try {
+            return GameObject.FindGameObjectsWithTag(LiquidTag);
+        }
+        catch (UnityException) {
+            return Array.Empty<GameObject>();
+        }
+    }
+
+    bool TryGetRendererBounds(GameObject root, out Bounds bounds)
+    {
+        bounds = default;
+        Renderer[] renderers = root.GetComponentsInChildren<Renderer>(false);
+        bool hasBounds = false;
+
+        for (int i = 0; i < renderers.Length; i++) {
+            Renderer renderer = renderers[i];
+            if (renderer == null || !renderer.enabled) {
+                continue;
+            }
+
+            if (!hasBounds) {
+                bounds = renderer.bounds;
+                hasBounds = true;
+            }
+            else {
+                bounds.Encapsulate(renderer.bounds);
+            }
+        }
+
+        return hasBounds;
+    }
+
+    bool ProjectBoundsToRect(Camera camera, Bounds bounds, int width, int height, out Rect pixelRect)
+    {
+        Vector3 min = bounds.min;
+        Vector3 max = bounds.max;
+        Vector3[] corners = {
+            new Vector3(min.x, min.y, min.z), new Vector3(min.x, min.y, max.z),
+            new Vector3(min.x, max.y, min.z), new Vector3(min.x, max.y, max.z),
+            new Vector3(max.x, min.y, min.z), new Vector3(max.x, min.y, max.z),
+            new Vector3(max.x, max.y, min.z), new Vector3(max.x, max.y, max.z)
+        };
+
+        float minX = width;
+        float minY = height;
+        float maxX = 0f;
+        float maxY = 0f;
+        bool hasVisiblePoint = false;
+
+        for (int i = 0; i < corners.Length; i++) {
+            Vector3 viewport = camera.WorldToViewportPoint(corners[i]);
+            if (viewport.z <= 0f) {
+                continue;
+            }
+
+            hasVisiblePoint = true;
+            float x = Mathf.Clamp01(viewport.x) * width;
+            float y = Mathf.Clamp01(viewport.y) * height;
+            minX = Mathf.Min(minX, x);
+            minY = Mathf.Min(minY, y);
+            maxX = Mathf.Max(maxX, x);
+            maxY = Mathf.Max(maxY, y);
+        }
+
+        pixelRect = hasVisiblePoint ? Rect.MinMaxRect(minX, minY, maxX, maxY) : Rect.zero;
+        return hasVisiblePoint;
+    }
+
+    void BuildRectPolygon(Rect rect, List<Vector2> polygon)
+    {
+        polygon.Clear();
+        polygon.Add(new Vector2(rect.xMin, rect.yMin));
+        polygon.Add(new Vector2(rect.xMax, rect.yMin));
+        polygon.Add(new Vector2(rect.xMax, rect.yMax));
+        polygon.Add(new Vector2(rect.xMin, rect.yMax));
+    }
+
+    Color ResolveDebugColor(GameObject liquidObject, int index)
+    {
+        Renderer renderer = liquidObject.GetComponentInChildren<Renderer>(false);
+        if (renderer != null && renderer.sharedMaterial != null) {
+            Material material = renderer.sharedMaterial;
+            if (material.HasProperty("_BaseColor")) {
+                Color color = material.GetColor("_BaseColor");
+                color.a = 1f;
+                return color;
+            }
+
+            if (material.HasProperty("_Color")) {
+                Color color = material.GetColor("_Color");
+                color.a = 1f;
+                return color;
+            }
+        }
+
+        Color[] fallbackColors = {
+            new Color(0.2f, 0.85f, 1f, 1f),
+            new Color(1f, 0.95f, 0.25f, 1f),
+            new Color(1f, 0.4f, 0.15f, 1f),
+            new Color(0.45f, 1f, 0.55f, 1f)
+        };
+        return fallbackColors[Mathf.Abs(index) % fallbackColors.Length];
+    }
+
+    string ResolveLabel(GameObject liquidObject)
+    {
+        string objectName = liquidObject != null ? liquidObject.name : LiquidTag;
+        if (objectName.Contains("Water")) return "Water";
+        if (objectName.Contains("Milk")) return "Milk";
+        if (objectName.Contains("Honey")) return "Honey";
+        if (objectName.Contains("Aloe")) return "Aloe";
+        return LiquidTag;
     }
 
     void EnsureMaskTexture(int width, int height)
@@ -139,56 +256,6 @@ public sealed class RobotViewGroundTruthAnalyzer
         Array.Clear(maskPixels, 0, maskPixels.Length);
     }
 
-    bool ProjectFootprint(Camera camera, LiquidDebugFootprint footprint, int width, int height, List<Vector2> polygon)
-    {
-        const int segmentCount = 28;
-        bool hasVisiblePoint = false;
-
-        Quaternion rotation = Quaternion.Euler(0f, footprint.rotationDegrees, 0f);
-
-        for (int i = 0; i < segmentCount; i++) {
-            float angle = (i / (float)segmentCount) * Mathf.PI * 2f;
-            Vector3 local = new Vector3(
-                Mathf.Cos(angle) * footprint.radiusX,
-                0f,
-                Mathf.Sin(angle) * footprint.radiusZ
-            );
-
-            Vector3 worldPoint = footprint.center + rotation * local;
-            Vector3 viewport = camera.WorldToViewportPoint(worldPoint);
-
-            if (viewport.z <= 0f) {
-                continue;
-            }
-
-            hasVisiblePoint = true;
-            polygon.Add(new Vector2(
-                Mathf.Clamp01(viewport.x) * width,
-                Mathf.Clamp01(viewport.y) * height
-            ));
-        }
-
-        return hasVisiblePoint && polygon.Count >= 3;
-    }
-
-    Rect GetPixelRect(List<Vector2> polygon, int width, int height)
-    {
-        float minX = width;
-        float minY = height;
-        float maxX = 0f;
-        float maxY = 0f;
-
-        for (int i = 0; i < polygon.Count; i++) {
-            Vector2 point = polygon[i];
-            minX = Mathf.Min(minX, point.x);
-            minY = Mathf.Min(minY, point.y);
-            maxX = Mathf.Max(maxX, point.x);
-            maxY = Mathf.Max(maxY, point.y);
-        }
-
-        return Rect.MinMaxRect(minX, minY, maxX, maxY);
-    }
-
     void FillPolygon(List<Vector2> polygon, int width, int height, Color32 color)
     {
         Rect bounds = GetPixelRect(polygon, width, height);
@@ -207,6 +274,24 @@ public sealed class RobotViewGroundTruthAnalyzer
                 maskPixels[pixelIndex] = Blend(maskPixels[pixelIndex], color);
             }
         }
+    }
+
+    Rect GetPixelRect(List<Vector2> polygon, int width, int height)
+    {
+        float minX = width;
+        float minY = height;
+        float maxX = 0f;
+        float maxY = 0f;
+
+        for (int i = 0; i < polygon.Count; i++) {
+            Vector2 point = polygon[i];
+            minX = Mathf.Min(minX, point.x);
+            minY = Mathf.Min(minY, point.y);
+            maxX = Mathf.Max(maxX, point.x);
+            maxY = Mathf.Max(maxY, point.y);
+        }
+
+        return Rect.MinMaxRect(minX, minY, maxX, maxY);
     }
 
     bool IsPointInsidePolygon(List<Vector2> polygon, Vector2 point)

@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEditor;
 
 public class AddExplorationHUD
@@ -15,8 +15,8 @@ public class AddExplorationHUD
         GameObject robot = GameObject.Find("Robot");
         if (robot != null)
         {
-            RobotController rc = robot.GetComponent<RobotController>();
-            if (rc != null) hud.robotController = rc;
+            BasicRobotNavMovement movement = robot.GetComponent<BasicRobotNavMovement>();
+            if (movement != null) hud.robotMovement = movement;
         }
 
         EditorUtility.SetDirty(systems);
@@ -24,3 +24,4 @@ public class AddExplorationHUD
         Debug.Log("ExplorationHUD added and configured.");
     }
 }
+

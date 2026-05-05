@@ -11,9 +11,19 @@ public static class YoloDetectionPostProcessor
         int sourceWidth,
         int sourceHeight)
     {
+        return Parse(outputTensor, config, config.inputResolution, sourceWidth, sourceHeight);
+    }
+
+    public static List<YoloDetectionResult> Parse(
+        Tensor<float> outputTensor,
+        RobotViewYoloSentisConfig config,
+        Vector2Int inputResolution,
+        int sourceWidth,
+        int sourceHeight)
+    {
         List<YoloDetectionResult> parsed = config.modelVariant == YoloModelVariant.YoloV10
-            ? ParseYoloV10(outputTensor, config, sourceWidth, sourceHeight)
-            : ParseYoloV8(outputTensor, config, sourceWidth, sourceHeight);
+            ? ParseYoloV10(outputTensor, config, inputResolution, sourceWidth, sourceHeight)
+            : ParseYoloV8(outputTensor, config, inputResolution, sourceWidth, sourceHeight);
 
         List<YoloDetectionResult> filtered = ApplyNms(parsed, config.iouThreshold);
         if (!config.filterByTargetLabels || config.targetLabels == null || config.targetLabels.Count == 0) {
@@ -28,21 +38,25 @@ public static class YoloDetectionPostProcessor
     static List<YoloDetectionResult> ParseYoloV8(
         Tensor<float> tensor,
         RobotViewYoloSentisConfig config,
+        Vector2Int inputResolution,
         int sourceWidth,
         int sourceHeight)
     {
         List<YoloDetectionResult> detections = new List<YoloDetectionResult>();
         string[] labels = config.GetLabels();
 
+        bool channelsFirst = IsYoloV8ChannelsFirst(tensor);
+        int attributeCount = channelsFirst ? tensor.shape[1] : tensor.shape[2];
+        int candidateCount = channelsFirst ? tensor.shape[2] : tensor.shape[1];
         int classStartIndex = 4;
-        int classCount = Mathf.Max(0, tensor.shape[1] - classStartIndex);
+        int classCount = Mathf.Max(0, attributeCount - classStartIndex);
 
-        for (int boxIndex = 0; boxIndex < tensor.shape[2]; boxIndex++) {
+        for (int boxIndex = 0; boxIndex < candidateCount; boxIndex++) {
             float bestScore = 0f;
             int bestClass = -1;
 
             for (int classIndex = 0; classIndex < classCount; classIndex++) {
-                float classScore = tensor[0, classStartIndex + classIndex, boxIndex];
+                float classScore = GetYoloValue(tensor, channelsFirst, boxIndex, classStartIndex + classIndex);
                 if (classScore <= bestScore) {
                     continue;
                 }
@@ -55,12 +69,12 @@ public static class YoloDetectionPostProcessor
                 continue;
             }
 
-            float centerX = tensor[0, 0, boxIndex];
-            float centerY = tensor[0, 1, boxIndex];
-            float width = tensor[0, 2, boxIndex];
-            float height = tensor[0, 3, boxIndex];
+            float centerX = GetYoloValue(tensor, channelsFirst, boxIndex, 0);
+            float centerY = GetYoloValue(tensor, channelsFirst, boxIndex, 1);
+            float width = GetYoloValue(tensor, channelsFirst, boxIndex, 2);
+            float height = GetYoloValue(tensor, channelsFirst, boxIndex, 3);
 
-            Rect normalizedRect = CenterSizeToNormalizedRect(centerX, centerY, width, height, config.inputResolution.x, config.inputResolution.y);
+            Rect normalizedRect = CenterSizeToNormalizedRect(centerX, centerY, width, height, inputResolution.x, inputResolution.y);
             detections.Add(CreateDetection(labels, bestClass, bestScore, normalizedRect, sourceWidth, sourceHeight));
         }
 
@@ -70,23 +84,32 @@ public static class YoloDetectionPostProcessor
     static List<YoloDetectionResult> ParseYoloV10(
         Tensor<float> tensor,
         RobotViewYoloSentisConfig config,
+        Vector2Int inputResolution,
         int sourceWidth,
         int sourceHeight)
     {
         List<YoloDetectionResult> detections = new List<YoloDetectionResult>();
         string[] labels = config.GetLabels();
+        bool channelsFirst = IsYoloV10ChannelsFirst(tensor);
+        int candidateCount = channelsFirst ? tensor.shape[2] : tensor.shape[1];
 
-        for (int boxIndex = 0; boxIndex < tensor.shape[1]; boxIndex++) {
-            float confidence = tensor[0, boxIndex, 4];
+        for (int boxIndex = 0; boxIndex < candidateCount; boxIndex++) {
+            float confidence = GetYoloValue(tensor, channelsFirst, boxIndex, 4);
             if (confidence < config.confidenceThreshold) {
                 continue;
             }
 
-            int classIndex = Mathf.RoundToInt(tensor[0, boxIndex, 5]);
-            float left = tensor[0, boxIndex, 0] / config.inputResolution.x;
-            float top = tensor[0, boxIndex, 1] / config.inputResolution.y;
-            float right = tensor[0, boxIndex, 2] / config.inputResolution.x;
-            float bottom = tensor[0, boxIndex, 3] / config.inputResolution.y;
+            int classIndex = Mathf.RoundToInt(GetYoloValue(tensor, channelsFirst, boxIndex, 5));
+            float rawLeft = GetYoloValue(tensor, channelsFirst, boxIndex, 0);
+            float rawTop = GetYoloValue(tensor, channelsFirst, boxIndex, 1);
+            float rawRight = GetYoloValue(tensor, channelsFirst, boxIndex, 2);
+            float rawBottom = GetYoloValue(tensor, channelsFirst, boxIndex, 3);
+            bool alreadyNormalized = AreCoordinatesNormalized(rawLeft, rawTop, rawRight, rawBottom);
+
+            float left = alreadyNormalized ? rawLeft : rawLeft / Mathf.Max(1, inputResolution.x);
+            float top = alreadyNormalized ? rawTop : rawTop / Mathf.Max(1, inputResolution.y);
+            float right = alreadyNormalized ? rawRight : rawRight / Mathf.Max(1, inputResolution.x);
+            float bottom = alreadyNormalized ? rawBottom : rawBottom / Mathf.Max(1, inputResolution.y);
 
             Rect normalizedRect = Rect.MinMaxRect(left, top, right, bottom);
             normalizedRect = ClampRect(normalizedRect);
@@ -96,14 +119,53 @@ public static class YoloDetectionPostProcessor
         return detections;
     }
 
+    static bool IsYoloV8ChannelsFirst(Tensor<float> tensor)
+    {
+        if (tensor.shape.rank < 3) {
+            return true;
+        }
+
+        int dim1 = tensor.shape[1];
+        int dim2 = tensor.shape[2];
+        return dim1 <= dim2;
+    }
+
+    static bool IsYoloV10ChannelsFirst(Tensor<float> tensor)
+    {
+        if (tensor.shape.rank < 3) {
+            return false;
+        }
+
+        int dim1 = tensor.shape[1];
+        int dim2 = tensor.shape[2];
+        return dim1 <= 16 && dim2 > dim1;
+    }
+
+    static float GetYoloValue(Tensor<float> tensor, bool channelsFirst, int boxIndex, int attributeIndex)
+    {
+        return channelsFirst
+            ? tensor[0, attributeIndex, boxIndex]
+            : tensor[0, boxIndex, attributeIndex];
+    }
+
     static Rect CenterSizeToNormalizedRect(float centerX, float centerY, float width, float height, int inputWidth, int inputHeight)
     {
-        float normalizedWidth = width / Mathf.Max(1, inputWidth);
-        float normalizedHeight = height / Mathf.Max(1, inputHeight);
-        float normalizedX = centerX / Mathf.Max(1, inputWidth) - normalizedWidth * 0.5f;
-        float normalizedY = centerY / Mathf.Max(1, inputHeight) - normalizedHeight * 0.5f;
+        bool alreadyNormalized = AreCoordinatesNormalized(centerX, centerY, width, height);
+        float normalizedWidth = alreadyNormalized ? width : width / Mathf.Max(1, inputWidth);
+        float normalizedHeight = alreadyNormalized ? height : height / Mathf.Max(1, inputHeight);
+        float normalizedX = (alreadyNormalized ? centerX : centerX / Mathf.Max(1, inputWidth)) - normalizedWidth * 0.5f;
+        float normalizedY = (alreadyNormalized ? centerY : centerY / Mathf.Max(1, inputHeight)) - normalizedHeight * 0.5f;
 
         return ClampRect(new Rect(normalizedX, normalizedY, normalizedWidth, normalizedHeight));
+    }
+
+    static bool AreCoordinatesNormalized(float a, float b, float c, float d)
+    {
+        const float normalizedTolerance = 1.5f;
+        return Mathf.Abs(a) <= normalizedTolerance
+            && Mathf.Abs(b) <= normalizedTolerance
+            && Mathf.Abs(c) <= normalizedTolerance
+            && Mathf.Abs(d) <= normalizedTolerance;
     }
 
     static Rect ClampRect(Rect rect)
@@ -158,7 +220,7 @@ public static class YoloDetectionPostProcessor
         return results;
     }
 
-    static float ComputeIou(Rect a, Rect b)
+    public static float ComputeIou(Rect a, Rect b)
     {
         float xMin = Mathf.Max(a.xMin, b.xMin);
         float yMin = Mathf.Max(a.yMin, b.yMin);

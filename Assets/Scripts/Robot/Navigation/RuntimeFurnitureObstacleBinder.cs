@@ -43,7 +43,7 @@ public class RuntimeFurnitureObstacleBinder : MonoBehaviour
     [ContextMenu("Register Furniture Obstacles")]
     public void RegisterFurnitureObstacles()
     {
-        Renderer[] renderers = FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        Renderer[] renderers = FindObjectsByType<Renderer>(FindObjectsInactive.Exclude);
         HashSet<Transform> processedRoots = new HashSet<Transform>();
         int colliderCount = 0;
         int obstacleCount = 0;

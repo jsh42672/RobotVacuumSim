@@ -1,16 +1,23 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.IO;
+using System.Collections;
 using Unity.AI.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 public class SimulationManager : MonoBehaviour
 {
+    [Header("Config")]
+    public int totalIterations = 100;
+    public float waitBetweenIterations = 0.5f;
+
     [Header("Scene Mode")]
     public bool useFixedIndoorTestbed = true;
     public bool rebuildEnvironmentOnStart = true;
     public bool applyLayoutOnStart = true;
+    public bool spawnFurnitureOnStart = true;
     public bool spawnLiquidsOnStart = true;
     public bool applyLightingOnStart = true;
 
@@ -19,11 +26,31 @@ public class SimulationManager : MonoBehaviour
     public SceneAutoLayout sceneAutoLayout;
     public EnvironmentRandomizer environmentRandomizer;
     public NavMeshSurface navMeshSurface;
-    public LiquidSpawner liquidSpawner;
     public LightingManager lightingManager;
-    public RobotController robotController;
+
+    [Header("Lighting")]
+    public LightingProfile[] lightingProfiles;
+
+    [Header("Floor")]
+    public FloorRandomizer floorRandomizer;
+
+    [Header("Furniture")]
+    public FurnitureRandomizer furnitureRandomizer;
+
+    [Header("Liquid")]
+    public LiquidRandomizer liquidRandomizer;
+
+    [Header("Robot Start")]
+    public RobotStartRandomizer robotStartRandomizer;
+
+    [Header("Robot")]
+    public BasicRobotNavMovement robotMovement;
     public RobotDownCameraController robotDownCamera;
     public RobotViewYoloSentisDetector robotViewYoloDetector;
+    public RobotViewSegmentationSentisDetector robotViewSegmentationDetector;
+
+    [Header("Segmentation")]
+    public RobotViewSegmentationDetector segmentationDetector;
 
     [Header("Future Runtime Toggles")]
     public bool enableEnvironmentRandomization;
@@ -53,12 +80,13 @@ public class SimulationManager : MonoBehaviour
     [Header("Robot View Detection Debug")]
     public bool showRobotViewAnalysisOverlay = false;
     public bool enableRobotViewMaskOverlay = true;
+    public bool preferSegmentationMaskOverlay = true;
     public bool enableGroundTruthBoundingBoxes = true;
     public bool enableModelPredictionBoundingBoxes = true;
     public float robotViewAnalysisInterval = 0.12f;
 
     [Header("Robot View Dataset Capture")]
-    public bool enableRobotViewDatasetCapture = true;
+    public bool enableRobotViewDatasetCapture = false;
     public bool continuousDatasetCapture = false;
     public float continuousDatasetCaptureInterval = 0.5f;
     public KeyCode captureSingleRobotViewFrameKey = KeyCode.F8;
@@ -69,8 +97,13 @@ public class SimulationManager : MonoBehaviour
     public bool notifyRobotControllerFromPredictions = true;
     public bool notifyRobotControllerFromGroundTruth = true;
     public bool suppressGroundTruthDetectionWhenPredictionsExist = true;
+    public bool driveSegmentationInferenceFromRobotViewAnalysis = true;
     [Range(0.0005f, 0.25f)] public float groundTruthDetectionMinNormalizedArea = 0.008f;
-    public bool autoCaptureOnRobotDetection = true;
+    public bool autoCaptureOnRobotDetection = false;
+
+    [Header("State (Read Only)")]
+    [SerializeField] private int currentIteration;
+    [SerializeField] private bool isRunning;
 
     private readonly List<GameObject> groundTruthBoundingBoxPool = new List<GameObject>();
     private readonly List<GameObject> modelPredictionBoundingBoxPool = new List<GameObject>();
@@ -92,25 +125,29 @@ public class SimulationManager : MonoBehaviour
     private RobotViewDatasetCaptureService datasetCaptureService;
     private RobotViewAnalysisResult latestRobotViewAnalysis;
     private IReadOnlyList<YoloDetectionResult> latestPredictionResults;
+    private RobotViewSegmentationResult latestSegmentationResult;
+    private readonly List<YoloDetectionResult> segmentationDetectionScratch = new List<YoloDetectionResult>();
 
     private float nextRobotViewAnalysisTime;
     private float nextRobotViewCaptureTime;
 
+    public RobotViewAnalysisResult LatestRobotViewAnalysis => latestRobotViewAnalysis;
+    public IReadOnlyList<YoloDetectionResult> LatestPredictionResults => latestPredictionResults;
+    public RobotViewSegmentationResult LatestSegmentationResult => latestSegmentationResult;
+
     void Awake()
     {
-        // NavMesh는 다른 Start()보다 먼저 빌드해야 RobotController.Start()에서 유효한 NavMesh를 찾을 수 있음
-        if (buildNavMeshOnStart && navMeshSurface != null) {
-            navMeshSurface.collectObjects = navMeshCollectObjects;
-            navMeshSurface.layerMask = navMeshBuildLayerMask;
-            navMeshSurface.useGeometry = navMeshCollectGeometry;
-            navMeshSurface.ignoreNavMeshAgent = ignoreNavMeshAgentsWhileBuilding;
-            navMeshSurface.ignoreNavMeshObstacle = ignoreNavMeshObstaclesWhileBuilding;
-            navMeshSurface.BuildNavMesh();
+        if (buildNavMeshOnStart) {
+            BuildRuntimeNavMesh("[SIM] NavMesh built in Awake.");
         }
     }
 
     void Start()
     {
+        if (buildNavMeshOnStart) {
+            BuildRuntimeNavMesh("[SIM] NavMesh built on Start.");
+        }
+
         InitializeScenario();
     }
 
@@ -175,9 +212,161 @@ public class SimulationManager : MonoBehaviour
         }
     }
 
+    void OnValidate()
+    {
+        totalIterations = Mathf.Max(1, totalIterations);
+        waitBetweenIterations = Mathf.Max(0.1f, waitBetweenIterations);
+    }
+
+    public void StartSimulation()
+    {
+        if (isRunning) {
+            return;
+        }
+
+        StartCoroutine(SimulationLoop());
+    }
+
+    [ContextMenu("Stop Simulation")]
+    public void StopSimulation()
+    {
+        isRunning = false;
+        StopAllCoroutines();
+        Debug.Log("[SIM] Simulation stopped by user.");
+    }
+
+    private IEnumerator SimulationLoop()
+    {
+        isRunning = true;
+        currentIteration = 0;
+
+        while (currentIteration < totalIterations && isRunning) {
+            yield return StartCoroutine(RunIteration(currentIteration));
+            currentIteration++;
+
+            Debug.Log($"[SIM] iter={currentIteration:D4}/{totalIterations:D4}");
+            yield return new WaitForSeconds(Mathf.Max(0.1f, waitBetweenIterations));
+        }
+
+        isRunning = false;
+        Debug.Log("[SIM] Simulation complete.");
+    }
+
+    private IEnumerator RunIteration(int index)
+    {
+        RandomizeLighting();
+        RandomizeFloor();
+        RandomizeFurniture();
+        RandomizeLiquid();
+
+        BuildRuntimeNavMesh("[SIM] NavMesh built.");
+
+        yield return new WaitForSeconds(1.0f);
+
+        RandomizeRobotStart();
+
+        yield return new WaitForSeconds(0.2f);
+
+        BasicRobotNavMovement robot = robotMovement != null
+            ? robotMovement
+            : FindAnyObjectByType<BasicRobotNavMovement>();
+        if (robot != null) {
+            robot.InitializeRobot();
+            Debug.Log("[SIM] Robot initialized.");
+        }
+        else {
+            Debug.LogWarning("[SIM] BasicRobotNavMovement not found!");
+        }
+    }
+
+    private void BuildRuntimeNavMesh(string successMessage)
+    {
+        if (navMeshSurface == null) {
+            Debug.LogWarning("[SIM] NavMeshSurface not assigned!");
+            return;
+        }
+
+        navMeshSurface.collectObjects = navMeshCollectObjects;
+        navMeshSurface.layerMask = navMeshBuildLayerMask;
+        navMeshSurface.useGeometry = navMeshCollectGeometry;
+        navMeshSurface.ignoreNavMeshAgent = ignoreNavMeshAgentsWhileBuilding;
+        navMeshSurface.ignoreNavMeshObstacle = ignoreNavMeshObstaclesWhileBuilding;
+        navMeshSurface.BuildNavMesh();
+        Debug.Log(successMessage);
+    }
+
+    public void RandomizeLighting()
+    {
+        if (lightingManager == null) {
+            return;
+        }
+
+        if (lightingProfiles != null && lightingProfiles.Length > 0) {
+            LightingProfile selectedProfile = lightingProfiles[Random.Range(0, lightingProfiles.Length)];
+            lightingManager.ApplyProfile(selectedProfile);
+            return;
+        }
+
+        lightingManager.RandomizeLighting();
+    }
+
+
+    public void RandomizeFloor()
+    {
+        if (floorRandomizer != null) {
+            floorRandomizer.Randomize();
+        }
+    }
+
+    public void RandomizeFurniture()
+    {
+        if (furnitureRandomizer != null) {
+            furnitureRandomizer.Randomize();
+        }
+    }
+
+    public void RandomizeLiquid()
+    {
+        if (liquidRandomizer != null) {
+            liquidRandomizer.Randomize();
+        }
+    }
+
+    public void RandomizeRobotStart()
+    {
+        if (robotStartRandomizer != null) {
+            robotStartRandomizer.Randomize();
+        }
+    }
+
+    public void RunSegmentation()
+    {
+        if (segmentationDetector != null) {
+            segmentationDetector.RunInference();
+        }
+    }
+
+    [ContextMenu("Randomize All Scenario Conditions")]
+    public void RandomizeAll()
+    {
+        RandomizeLighting();
+        RandomizeFloor();
+        RandomizeFurniture();
+        RandomizeLiquid();
+        RandomizeRobotStart();
+    }
+
+    [ContextMenu("Test RandomizeAll")]
+    public void TestRandomizeAll() => RandomizeAll();
+
+    [ContextMenu("Start Simulation")]
+    public void TestStartSimulation() => StartSimulation();
+
     [ContextMenu("Initialize Scenario")]
     public void InitializeScenario()
     {
+        BindInferenceReferences();
+
         if (rebuildEnvironmentOnStart && roomBuilder != null) {
             roomBuilder.BuildRoom();
         }
@@ -186,16 +375,29 @@ public class SimulationManager : MonoBehaviour
             sceneAutoLayout.ApplyLayout();
         }
 
-        if (enableEnvironmentRandomization && environmentRandomizer != null) {
-            environmentRandomizer.ApplyRandomization();
-        }
+        if (enableEnvironmentRandomization) {
+            if (environmentRandomizer != null) {
+                environmentRandomizer.ApplyRandomization();
+            }
 
-        if (applyLightingOnStart && lightingManager != null) {
-            lightingManager.ApplyActiveProfile();
+            RandomizeAll();
         }
+        else {
+            if (applyLightingOnStart) {
+                RandomizeLighting();
+            }
 
-        if (spawnLiquidsOnStart && liquidSpawner != null) {
-            liquidSpawner.SpawnLiquids();
+            if (spawnFurnitureOnStart) {
+                RandomizeFurniture();
+            }
+
+            if (spawnLiquidsOnStart) {
+                RandomizeLiquid();
+            }
+
+            if (spawnFurnitureOnStart || spawnLiquidsOnStart) {
+                RandomizeRobotStart();
+            }
         }
 
         if (enableRobotCameraCapture && robotDownCamera != null) {
@@ -204,6 +406,14 @@ public class SimulationManager : MonoBehaviour
 
         if (robotViewYoloDetector != null && robotViewYoloDetector.runOnStart) {
             robotViewYoloDetector.Initialize();
+        }
+
+        if (robotViewSegmentationDetector != null && robotViewSegmentationDetector.runOnStart) {
+            if (driveSegmentationInferenceFromRobotViewAnalysis) {
+                robotViewSegmentationDetector.runContinuously = false;
+            }
+
+            robotViewSegmentationDetector.Initialize();
         }
 
         BindRobotDetectionEvents();
@@ -264,6 +474,11 @@ public class SimulationManager : MonoBehaviour
     [ContextMenu("Capture Robot View Frame")]
     public void CaptureRobotViewFrame()
     {
+        if (!enableRobotViewDatasetCapture) {
+            Debug.Log("[RobotViewCapture] Dataset capture is disabled. Enable it after liquid visuals and ONNX setup are ready.");
+            return;
+        }
+
         Camera captureCamera = ResolveRobotViewCamera();
         RenderTexture debugTexture = ResolveRobotViewTexture();
 
@@ -282,10 +497,11 @@ public class SimulationManager : MonoBehaviour
         if (datasetCaptureService == null) {
             string rootDirectory = Path.Combine(Application.dataPath, "StreamingAssets", "Logs", datasetCaptureFolderName);
             datasetCaptureService = new RobotViewDatasetCaptureService(rootDirectory);
+            datasetCaptureService.WriteSessionConfig(BuildExperimentConditionRecord(debugTexture));
             Debug.Log($"Robot View dataset session started: {datasetCaptureService.SessionDirectory}");
         }
 
-        datasetCaptureService.Capture(captureCamera, debugTexture, latestRobotViewAnalysis, latestPredictionResults);
+        datasetCaptureService.Capture(captureCamera, debugTexture, latestRobotViewAnalysis, latestPredictionResults, latestSegmentationResult);
         UpdateRobotViewHeader();
     }
 
@@ -399,6 +615,11 @@ public class SimulationManager : MonoBehaviour
 
         latestRobotViewAnalysis = robotViewAnalyzer.Analyze(captureCamera, debugTexture);
         latestPredictionResults = ResolveLatestPredictionResults();
+        latestSegmentationResult = ResolveLatestSegmentationResult();
+        if (driveSegmentationInferenceFromRobotViewAnalysis && robotViewSegmentationDetector != null && robotViewSegmentationDetector.HasValidModel) {
+            robotViewSegmentationDetector.RunInference(latestRobotViewAnalysis);
+        }
+
         nextRobotViewAnalysisTime = Time.unscaledTime + Mathf.Max(0.02f, robotViewAnalysisInterval);
         RefreshRobotViewDisplayTargets();
 
@@ -406,11 +627,11 @@ public class SimulationManager : MonoBehaviour
 
         if (robotViewMaskImage != null) {
             robotViewMaskImage.enabled = showAnalysisOverlay && enableRobotViewMaskOverlay;
-            robotViewMaskImage.texture = showAnalysisOverlay && enableRobotViewMaskOverlay && latestRobotViewAnalysis != null ? latestRobotViewAnalysis.maskTexture : null;
+            robotViewMaskImage.texture = ResolveRobotViewMaskOverlayTexture(showAnalysisOverlay);
         }
 
         DrawGroundTruthBoundingBoxes(showAnalysisOverlay ? latestRobotViewAnalysis : null);
-        DrawModelPredictionBoundingBoxes(showAnalysisOverlay ? latestPredictionResults : null);
+        DrawModelPredictionBoundingBoxes(showAnalysisOverlay ? ResolveModelOverlayDetections() : null);
         TryNotifyRobotControllerFromGroundTruth();
         UpdateRobotViewHeader();
     }
@@ -613,6 +834,33 @@ public class SimulationManager : MonoBehaviour
         return robotViewYoloDetector.LatestDetections;
     }
 
+    RobotViewSegmentationResult ResolveLatestSegmentationResult()
+    {
+        return robotViewSegmentationDetector != null ? robotViewSegmentationDetector.LatestResult : null;
+    }
+
+    Texture ResolveRobotViewMaskOverlayTexture(bool showAnalysisOverlay)
+    {
+        if (!showAnalysisOverlay || !enableRobotViewMaskOverlay) {
+            return null;
+        }
+
+        if (preferSegmentationMaskOverlay && latestSegmentationResult != null && latestSegmentationResult.maskTexture != null) {
+            return latestSegmentationResult.maskTexture;
+        }
+
+        return latestRobotViewAnalysis != null ? latestRobotViewAnalysis.maskTexture : null;
+    }
+
+    IReadOnlyList<YoloDetectionResult> ResolveModelOverlayDetections()
+    {
+        if (latestPredictionResults != null && latestPredictionResults.Count > 0) {
+            return latestPredictionResults;
+        }
+
+        return ConvertSegmentationResultToDetections(latestSegmentationResult);
+    }
+
     void SetRobotViewDebugOverlayVisible(bool isVisible)
     {
         if (robotViewDebugRoot == null) {
@@ -630,10 +878,11 @@ public class SimulationManager : MonoBehaviour
 
         int gtCount = latestRobotViewAnalysis != null ? latestRobotViewAnalysis.detections.Count : 0;
         int predictionCount = latestPredictionResults != null ? latestPredictionResults.Count : 0;
-        string robotState = robotController != null ? robotController.CurrentStateLabel : "No Robot";
+        int segmentationCount = latestSegmentationResult != null && latestSegmentationResult.HasLiquid ? 1 : 0;
+        string robotState = robotMovement != null ? robotMovement.CurrentStateLabel : "No Robot";
         string cameraMode = ResolveMainViewCamera() != null && ResolveMainViewCamera().TryGetComponent(out CameraController controller)
             ? controller.CurrentModeLabel
-            : "카메라";
+            : "Camera";
         string captureStatus = enableRobotViewDatasetCapture
             ? (continuousDatasetCapture ? "REC ON  (F9 Stop / F8 Snapshot)" : "REC OFF  (F9 Start / F8 Snapshot)")
             : "REC Disabled";
@@ -641,7 +890,7 @@ public class SimulationManager : MonoBehaviour
         string swapStatus = isRobotViewSwappedToMainScreen ? "Swapped" : "Inset";
 
         robotViewHeaderLabel.text = showRobotViewAnalysisOverlay
-            ? $"Robot View  (F2 Toggle / F6 Refresh / F1 Swap)\nState: {robotState}   Cam: {cameraMode}   GT: {gtCount}   PRED: {predictionCount}\n{overlayStatus}   {swapStatus}   {captureStatus}"
+            ? $"Robot View  (F2 Toggle / F6 Refresh / F1 Swap)\nState: {robotState}   Cam: {cameraMode}   GT: {gtCount}   SEG: {segmentationCount}   BBOX: {predictionCount}\n{overlayStatus}   {swapStatus}   {captureStatus}"
             : $"Robot View  (F2 Toggle / F6 Refresh / F1 Swap)\nState: {robotState}   Cam: {cameraMode}   {overlayStatus}\n{swapStatus}   {captureStatus}";
     }
 
@@ -734,19 +983,19 @@ public class SimulationManager : MonoBehaviour
 
         string cameraMode = ResolveMainViewCamera() != null && ResolveMainViewCamera().TryGetComponent(out CameraController controller)
             ? controller.CurrentModeLabel
-            : "카메라";
-        string robotMode = robotController != null && robotController.IsManualControlEnabled ? "수동 조종" : "자율 주행";
-        string speedMode = robotController != null && robotController.IsDebugSpeedBoostEnabled ? "5x" : "1x";
+            : "Camera";
+        string robotMode = robotMovement != null && robotMovement.IsManualControlEnabled ? "Manual" : "Autonomous";
+        string speedMode = robotMovement != null && robotMovement.IsDebugSpeedBoostEnabled ? "5x" : "1x";
         string speedKey = "`";
 
         debugShortcutLabel.text =
             "Debug Shortcuts\n" +
-            $"F1  화면 스왑 ({(isRobotViewSwappedToMainScreen ? "Robot Main" : "Robot Inset")})\n" +
-            "F2  Robot View 표시/숨김\n" +
-            $"F4  메인카메라 모드 전환 ({cameraMode})\n" +
-            $"F5  로봇 수동 조종 전환 ({robotMode})\n" +
-            $"F11 로봇 속도 토글 ({speedMode})\n" +
-            $"{speedKey}  배속 전환";
+            $"F1  Screen swap ({(isRobotViewSwappedToMainScreen ? "Robot Main" : "Robot Inset")})\n" +
+            "F2  Toggle Robot View\n" +
+            $"F4  Main camera mode ({cameraMode})\n" +
+            $"F5  Manual robot control ({robotMode})\n" +
+            $"F11 Robot speed toggle ({speedMode})\n" +
+            $"{speedKey}  Time scale toggle";
     }
 
     void ReleaseThirdPersonPreviewResources()
@@ -779,30 +1028,73 @@ public class SimulationManager : MonoBehaviour
 
     void BindRobotDetectionEvents()
     {
-        if (robotViewYoloDetector == null) {
-            return;
+        BindInferenceReferences();
+
+        if (robotViewYoloDetector != null) {
+            robotViewYoloDetector.DetectionsUpdated -= HandleRobotDetectionsUpdated;
+            robotViewYoloDetector.DetectionsUpdated += HandleRobotDetectionsUpdated;
         }
 
-        robotViewYoloDetector.DetectionsUpdated -= HandleRobotDetectionsUpdated;
-        robotViewYoloDetector.DetectionsUpdated += HandleRobotDetectionsUpdated;
+        if (robotViewSegmentationDetector != null) {
+            robotViewSegmentationDetector.SegmentationUpdated -= HandleRobotSegmentationUpdated;
+            robotViewSegmentationDetector.SegmentationUpdated += HandleRobotSegmentationUpdated;
+        }
+    }
+
+    void BindInferenceReferences()
+    {
+        if (robotMovement == null) {
+            robotMovement = FindAnyObjectByType<BasicRobotNavMovement>();
+        }
+
+        if (robotViewYoloDetector == null) {
+            robotViewYoloDetector = FindAnyObjectByType<RobotViewYoloSentisDetector>();
+        }
+
+        if (robotViewSegmentationDetector == null) {
+            robotViewSegmentationDetector = FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
+        }
+
+        if (segmentationDetector == null) {
+            segmentationDetector = FindAnyObjectByType<RobotViewSegmentationDetector>();
+        }
     }
 
     void UnbindRobotDetectionEvents()
     {
-        if (robotViewYoloDetector == null) {
-            return;
+        if (robotViewYoloDetector != null) {
+            robotViewYoloDetector.DetectionsUpdated -= HandleRobotDetectionsUpdated;
         }
 
-        robotViewYoloDetector.DetectionsUpdated -= HandleRobotDetectionsUpdated;
+        if (robotViewSegmentationDetector != null) {
+            robotViewSegmentationDetector.SegmentationUpdated -= HandleRobotSegmentationUpdated;
+        }
     }
 
     void HandleRobotDetectionsUpdated(IReadOnlyList<YoloDetectionResult> detections)
     {
-        if (!notifyRobotControllerFromPredictions || robotController == null) {
+        if (!notifyRobotControllerFromPredictions || robotMovement == null) {
             return;
         }
 
-        bool accepted = robotController.NotifyDetection(detections);
+        bool accepted = robotMovement.NotifyDetection(detections);
+        if (!accepted || !autoCaptureOnRobotDetection) {
+            return;
+        }
+
+        RefreshRobotViewAnalysis(force: true);
+        CaptureRobotViewFrame();
+    }
+
+    void HandleRobotSegmentationUpdated(RobotViewSegmentationResult result)
+    {
+        latestSegmentationResult = result;
+        if (!notifyRobotControllerFromPredictions || robotMovement == null || result == null || !result.HasLiquid) {
+            return;
+        }
+
+        IReadOnlyList<YoloDetectionResult> detections = ConvertSegmentationResultToDetections(result);
+        bool accepted = robotMovement.NotifyDetection(detections);
         if (!accepted || !autoCaptureOnRobotDetection) {
             return;
         }
@@ -813,11 +1105,11 @@ public class SimulationManager : MonoBehaviour
 
     void TryNotifyRobotControllerFromGroundTruth()
     {
-        if (!notifyRobotControllerFromGroundTruth || robotController == null || latestRobotViewAnalysis == null) {
+        if (!notifyRobotControllerFromGroundTruth || robotMovement == null || latestRobotViewAnalysis == null) {
             return;
         }
 
-        if (suppressGroundTruthDetectionWhenPredictionsExist && latestPredictionResults != null && latestPredictionResults.Count > 0) {
+        if (suppressGroundTruthDetectionWhenPredictionsExist && HasModelDetection()) {
             return;
         }
 
@@ -826,7 +1118,7 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
-        bool accepted = robotController.NotifyDetection(convertedDetections);
+        bool accepted = robotMovement.NotifyDetection(convertedDetections);
         if (!accepted || !autoCaptureOnRobotDetection) {
             return;
         }
@@ -860,4 +1152,93 @@ public class SimulationManager : MonoBehaviour
 
         return results;
     }
+
+    bool HasModelDetection()
+    {
+        return (latestPredictionResults != null && latestPredictionResults.Count > 0)
+            || (latestSegmentationResult != null && latestSegmentationResult.HasLiquid);
+    }
+
+    IReadOnlyList<YoloDetectionResult> ConvertSegmentationResultToDetections(RobotViewSegmentationResult result)
+    {
+        segmentationDetectionScratch.Clear();
+        if (result == null || !result.HasLiquid) {
+            return segmentationDetectionScratch;
+        }
+
+        Rect normalizedRect = result.normalizedBounds;
+        segmentationDetectionScratch.Add(new YoloDetectionResult {
+            label = string.IsNullOrEmpty(result.modelType) ? "Liquid" : result.modelType,
+            classIndex = 0,
+            confidence = result.confidence,
+            normalizedRect = normalizedRect,
+            pixelRect = new Rect(
+                normalizedRect.x * result.width,
+                normalizedRect.y * result.height,
+                normalizedRect.width * result.width,
+                normalizedRect.height * result.height
+            )
+        });
+
+        return segmentationDetectionScratch;
+    }
+
+    RobotViewExperimentConditionRecord BuildExperimentConditionRecord(RenderTexture robotViewTexture)
+    {
+        RobotViewSegmentationSentisConfig segmentationConfig = robotViewSegmentationDetector != null
+            ? robotViewSegmentationDetector.config
+            : null;
+
+        string outputMode = string.Empty;
+        if (segmentationConfig != null) {
+            outputMode = segmentationConfig.outputIsClassIndexMask
+                ? "ClassIndexMask"
+                : segmentationConfig.outputIsLogits ? "Logits" : "Probability";
+        }
+
+        return new RobotViewExperimentConditionRecord {
+            capturedAtUtc = System.DateTime.UtcNow.ToString("o"),
+            sceneName = SceneManager.GetActiveScene().name,
+            modelType = segmentationConfig != null ? segmentationConfig.modelType.ToString() : "None",
+            modelFileName = segmentationConfig != null && segmentationConfig.modelAsset != null ? segmentationConfig.modelAsset.name : string.Empty,
+            backend = segmentationConfig != null ? segmentationConfig.backend.ToString() : string.Empty,
+            inputResolution = ResolveSegmentationInputResolutionLabel(segmentationConfig),
+            outputName = segmentationConfig != null ? segmentationConfig.outputName : string.Empty,
+            outputMode = outputMode,
+            lightingProfileName = lightingManager != null && lightingManager.activeProfile != null ? lightingManager.activeProfile.displayName : string.Empty,
+            activeLiquidCount = CountTaggedLiquids(),
+            robotViewWidth = robotViewTexture != null ? robotViewTexture.width : 0,
+            robotViewHeight = robotViewTexture != null ? robotViewTexture.height : 0,
+            segmentationPrimary = robotViewSegmentationDetector != null && robotViewSegmentationDetector.HasValidModel,
+            yoloFallbackAvailable = robotViewYoloDetector != null && robotViewYoloDetector.HasValidModel
+        };
+    }
+
+    int CountTaggedLiquids()
+    {
+        try {
+            return GameObject.FindGameObjectsWithTag("Liquid").Length;
+        }
+        catch (UnityException) {
+            return 0;
+        }
+    }
+
+    string ResolveSegmentationInputResolutionLabel(RobotViewSegmentationSentisConfig segmentationConfig)
+    {
+        if (robotViewSegmentationDetector != null && robotViewSegmentationDetector.RuntimeInputResolution.x > 0) {
+            return $"{robotViewSegmentationDetector.RuntimeInputResolution.x}x{robotViewSegmentationDetector.RuntimeInputResolution.y}";
+        }
+
+        return segmentationConfig != null
+            ? $"{segmentationConfig.inputResolution.x}x{segmentationConfig.inputResolution.y}"
+            : string.Empty;
+    }
 }
+
+
+
+
+
+
+

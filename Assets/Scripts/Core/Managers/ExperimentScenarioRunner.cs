@@ -1,4 +1,4 @@
-using Unity.AI.Navigation;
+﻿using Unity.AI.Navigation;
 using UnityEngine;
 using System.Collections.Generic;
 
@@ -14,9 +14,8 @@ public class ExperimentScenarioRunner : MonoBehaviour
     public RobotStartRandomizer robotStartRandomizer;
     public SimulationBatchLoop simulationBatchLoop;
     public NavMeshSurface navMeshSurface;
-    public LiquidSpawner liquidSpawner;
     public LightingManager lightingManager;
-    public RobotController robotController;
+    public BasicRobotNavMovement robotMovement;
     public RobotDownCameraController robotDownCamera;
 
     [Header("Execution")]
@@ -83,10 +82,10 @@ public class ExperimentScenarioRunner : MonoBehaviour
             floorMaterialRandomizer.RandomizeFloorMaterials();
         }
 
-        if (spawnRandomLiquids && liquidSpawner != null) {
-            liquidSpawner.SpawnLiquids();
+        if (rebuildNavMesh && navMeshSurface != null) {
+            BuildNavigationSurface();
         }
-        else if (spawnRandomLiquids && randomizeExistingLiquidsWhenSpawnerMissing) {
+        if (spawnRandomLiquids && randomizeExistingLiquidsWhenSpawnerMissing) {
             RandomizeExistingLiquids();
         }
 
@@ -97,16 +96,12 @@ public class ExperimentScenarioRunner : MonoBehaviour
             lightingManager.ApplyActiveProfile();
         }
 
-        if (rebuildNavMesh && navMeshSurface != null) {
-            BuildNavigationSurface();
-        }
-
-        if (initializeRobot && robotController != null) {
+        if (initializeRobot && robotMovement != null) {
             if (!TryRandomizeRobotStartIfNeeded()) {
                 ResetRobotTransformIfNeeded();
             }
 
-            robotController.InitializeRobot();
+            robotMovement.InitializeRobot();
         }
 
         if (applyRobotCameraSettings && robotDownCamera != null) {
@@ -136,20 +131,20 @@ public class ExperimentScenarioRunner : MonoBehaviour
         }
 
         Vector3 nextPosition = robotSpawnPoint.position;
-        Quaternion nextRotation = robotController.transform.rotation;
+        Quaternion nextRotation = robotMovement.transform.rotation;
 
         if (alignRobotYawToSpawnPoint) {
             Vector3 euler = robotSpawnPoint.eulerAngles;
             nextRotation = Quaternion.Euler(0f, euler.y, 0f);
         }
 
-        Rigidbody body = robotController.GetComponent<Rigidbody>();
+        Rigidbody body = robotMovement.GetComponent<Rigidbody>();
         if (body != null && body.isKinematic) {
             body.MovePosition(nextPosition);
             body.MoveRotation(nextRotation);
         }
         else {
-            robotController.transform.SetPositionAndRotation(nextPosition, nextRotation);
+            robotMovement.transform.SetPositionAndRotation(nextPosition, nextRotation);
         }
     }
 
@@ -164,18 +159,15 @@ public class ExperimentScenarioRunner : MonoBehaviour
             sceneAutoLayout ??= simulationManager.sceneAutoLayout;
             environmentRandomizer ??= simulationManager.environmentRandomizer;
             navMeshSurface ??= simulationManager.navMeshSurface;
-            liquidSpawner ??= simulationManager.liquidSpawner;
             lightingManager ??= simulationManager.lightingManager;
-            robotController ??= simulationManager.robotController;
+            robotMovement ??= simulationManager.robotMovement;
             robotDownCamera ??= simulationManager.robotDownCamera;
         }
 
         lightingManager ??= FindAnyObjectByType<LightingManager>();
-        robotController ??= FindAnyObjectByType<RobotController>();
+        robotMovement ??= FindAnyObjectByType<BasicRobotNavMovement>();
         robotDownCamera ??= FindAnyObjectByType<RobotDownCameraController>();
         navMeshSurface ??= GetComponent<NavMeshSurface>();
-        liquidSpawner ??= FindAnyObjectByType<LiquidSpawner>();
-
         if (environmentRandomizer == null) {
             environmentRandomizer = GetComponent<EnvironmentRandomizer>();
         }
@@ -226,8 +218,8 @@ public class ExperimentScenarioRunner : MonoBehaviour
             }
         }
 
-        if (environmentRandomizer.reservedTransform == null && robotController != null) {
-            environmentRandomizer.reservedTransform = robotController.transform;
+        if (environmentRandomizer.reservedTransform == null && robotMovement != null) {
+            environmentRandomizer.reservedTransform = robotMovement.transform;
         }
 
         environmentRandomizer.autoCollectSceneRootTargets = true;
@@ -235,8 +227,10 @@ public class ExperimentScenarioRunner : MonoBehaviour
         if (!environmentRandomizer.excludedRootNames.Contains("Directional Light")) environmentRandomizer.excludedRootNames.Add("Directional Light");
         if (!environmentRandomizer.excludedRootNames.Contains("Robot")) environmentRandomizer.excludedRootNames.Add("Robot");
         if (!environmentRandomizer.excludedRootNames.Contains("Plane")) environmentRandomizer.excludedRootNames.Add("Plane");
+        if (!environmentRandomizer.excludedRootNames.Contains("Plane (1)")) environmentRandomizer.excludedRootNames.Add("Plane (1)");
         if (!environmentRandomizer.excludedRootNames.Contains("SimulationSystems")) environmentRandomizer.excludedRootNames.Add("SimulationSystems");
         if (!environmentRandomizer.excludedRootNames.Contains("FluidSystem")) environmentRandomizer.excludedRootNames.Add("FluidSystem");
+        if (!environmentRandomizer.excludedRootNames.Contains("__GeneratedScenarioLights")) environmentRandomizer.excludedRootNames.Add("__GeneratedScenarioLights");
     }
 
     bool TryRandomizeRobotStartIfNeeded()
@@ -267,7 +261,7 @@ public class ExperimentScenarioRunner : MonoBehaviour
         }
 
         robotStartRandomizer.ConfigureDefaults(
-            robotController != null ? robotController.transform : null,
+            robotMovement != null ? robotMovement.transform : null,
             floorCollider,
             floorRenderer,
             fallbackBounds
@@ -280,48 +274,42 @@ public class ExperimentScenarioRunner : MonoBehaviour
             return;
         }
 
-        IReadOnlyList<LiquidInstanceController> activeInstances = LiquidInstanceController.ActiveInstances;
-        if (activeInstances == null || activeInstances.Count == 0) {
+        GameObject[] liquidObjects;
+        try {
+            liquidObjects = GameObject.FindGameObjectsWithTag("Liquid");
+        }
+        catch (UnityException) {
             return;
         }
 
-        List<LiquidPreset> availablePresets = new List<LiquidPreset>();
+        if (liquidObjects == null || liquidObjects.Length == 0) {
+            return;
+        }
+
         List<Vector3> usedPositions = new List<Vector3>();
-        Vector3 robotPosition = robotController != null ? robotController.transform.position : Vector3.zero;
-
-        for (int i = 0; i < activeInstances.Count; i++) {
-            LiquidInstanceController instance = activeInstances[i];
-            if (instance != null && instance.preset != null && !availablePresets.Contains(instance.preset)) {
-                availablePresets.Add(instance.preset);
-            }
-        }
-
-        if (availablePresets.Count == 0) {
-            return;
-        }
-
+        Vector3 robotPosition = robotMovement != null ? robotMovement.transform.position : Vector3.zero;
         float minX = bounds.min.x + fallbackLiquidRoomPadding;
         float maxX = bounds.max.x - fallbackLiquidRoomPadding;
         float minZ = bounds.min.z + fallbackLiquidRoomPadding;
         float maxZ = bounds.max.z - fallbackLiquidRoomPadding;
 
-        for (int i = 0; i < activeInstances.Count; i++) {
-            LiquidInstanceController instance = activeInstances[i];
-            if (instance == null) {
+        for (int i = 0; i < liquidObjects.Length; i++) {
+            GameObject liquid = liquidObjects[i];
+            if (liquid == null) {
                 continue;
             }
 
-            Vector3 candidate = instance.transform.position;
+            Vector3 candidate = liquid.transform.position;
             bool found = false;
 
             for (int attempt = 0; attempt < 40; attempt++) {
                 candidate = new Vector3(
                     Random.Range(minX, maxX),
-                    instance.transform.position.y,
+                    liquid.transform.position.y,
                     Random.Range(minZ, maxZ)
                 );
 
-                if (robotController != null && Vector3.Distance(candidate, robotPosition) < fallbackLiquidRobotAvoidRadius) {
+                if (robotMovement != null && Vector3.Distance(candidate, robotPosition) < fallbackLiquidRobotAvoidRadius) {
                     continue;
                 }
 
@@ -339,16 +327,13 @@ public class ExperimentScenarioRunner : MonoBehaviour
                 }
             }
 
-            if (!found) {
-                candidate = instance.transform.position;
+            if (found) {
+                liquid.transform.position = candidate;
+                usedPositions.Add(candidate);
             }
-
-            LiquidPreset nextPreset = availablePresets[Random.Range(0, availablePresets.Count)];
-            float nextSizeMultiplier = nextPreset.GetRandomSizeMultiplier();
-
-            instance.transform.position = candidate;
-            instance.Configure(nextPreset, nextSizeMultiplier, true);
-            usedPositions.Add(candidate);
         }
     }
 }
+
+
+
