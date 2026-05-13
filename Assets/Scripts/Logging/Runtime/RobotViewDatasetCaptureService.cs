@@ -82,9 +82,13 @@ public sealed class RobotViewExperimentConditionRecord
     public string outputName;
     public string outputMode;
     public string lightingProfileName;
+    public string lightingTemperatureMode;
+    public float lightingColorTemperatureKelvin;
     public int activeLiquidCount;
     public int robotViewWidth;
     public int robotViewHeight;
+    public int datasetExportWidth;
+    public int datasetExportHeight;
     public bool segmentationPrimary;
     public bool yoloFallbackAvailable;
 }
@@ -92,21 +96,32 @@ public sealed class RobotViewExperimentConditionRecord
 public sealed class RobotViewDatasetCaptureService
 {
     private const float PredictionMatchIouThreshold = 0.45f;
+    private const int DefaultExportResolution = 512;
 
     private readonly string rootDirectory;
     private readonly string sessionId;
     private readonly string predictionSummaryCsvPath;
     private readonly string segmentationSummaryCsvPath;
     private readonly bool _captureEnabled;
+    private readonly Vector2Int exportResolution;
     private Texture2D rgbTexture;
+    private Texture2D groundTruthMaskTexture;
+    private Texture2D segmentationMaskTexture;
     private int frameIndex;
 
     public string SessionDirectory { get; }
+    public Vector2Int ExportResolution => exportResolution;
 
     public RobotViewDatasetCaptureService(string rootDirectoryPath, bool captureEnabled = false)
+        : this(rootDirectoryPath, captureEnabled, new Vector2Int(DefaultExportResolution, DefaultExportResolution))
+    {
+    }
+
+    public RobotViewDatasetCaptureService(string rootDirectoryPath, bool captureEnabled, Vector2Int exportResolution)
     {
         _captureEnabled = captureEnabled;
         rootDirectory = rootDirectoryPath;
+        this.exportResolution = ResolveExportResolution(exportResolution);
         sessionId = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
         SessionDirectory = Path.Combine(rootDirectory, sessionId);
         predictionSummaryCsvPath = Path.Combine(SessionDirectory, "prediction_summary.csv");
@@ -163,13 +178,10 @@ public sealed class RobotViewDatasetCaptureService
             return;
         }
 
-        EnsureRgbTexture(sourceTexture.width, sourceTexture.height);
-
-        RenderTexture previous = RenderTexture.active;
-        RenderTexture.active = sourceTexture;
-        rgbTexture.ReadPixels(new Rect(0, 0, sourceTexture.width, sourceTexture.height), 0, 0);
-        rgbTexture.Apply(false, false);
-        RenderTexture.active = previous;
+        int exportWidth = exportResolution.x;
+        int exportHeight = exportResolution.y;
+        EnsureRgbTexture(exportWidth, exportHeight);
+        ReadRobotViewRgb(sourceTexture, exportWidth, exportHeight);
 
         string frameName = $"frame_{frameIndex:D5}";
         string rgbPath = Path.Combine(SessionDirectory, $"{frameName}_rgb.png");
@@ -183,12 +195,19 @@ public sealed class RobotViewDatasetCaptureService
         File.WriteAllBytes(rgbPath, rgbTexture.EncodeToPNG());
 
         if (analysisResult.maskTexture != null) {
-            File.WriteAllBytes(maskPath, analysisResult.maskTexture.EncodeToPNG());
+            WriteTexturePngNearest(analysisResult.maskTexture, maskPath, ref groundTruthMaskTexture, exportWidth, exportHeight, "RobotViewGroundTruthMaskExport");
         }
 
         List<YoloDetectionResult> predictions = predictionResults != null
             ? new List<YoloDetectionResult>(predictionResults)
             : new List<YoloDetectionResult>();
+        List<YoloDetectionResult> exportPredictions = BuildExportPredictions(
+            predictions,
+            sourceTexture.width,
+            sourceTexture.height,
+            exportWidth,
+            exportHeight
+        );
         List<RobotViewPredictionMatchRecord> matches = BuildPredictionMatches(
             analysisResult,
             predictions,
@@ -203,8 +222,8 @@ public sealed class RobotViewDatasetCaptureService
         RobotViewPredictionRecord predictionRecord = new RobotViewPredictionRecord {
             frameIndex = frameIndex,
             sessionId = sessionId,
-            width = sourceTexture.width,
-            height = sourceTexture.height,
+            width = exportWidth,
+            height = exportHeight,
             capturedAtUtc = capturedAtUtc,
             matchIouThreshold = PredictionMatchIouThreshold,
             groundTruthCount = analysisResult.detections.Count,
@@ -214,7 +233,7 @@ public sealed class RobotViewDatasetCaptureService
             falseNegativeCount = falseNegativeCount,
             bestIou = bestIou,
             meanMatchedIou = meanMatchedIou,
-            detections = predictions,
+            detections = exportPredictions,
             matches = matches
         };
         File.WriteAllText(predictionPath, JsonUtility.ToJson(predictionRecord, true));
@@ -235,15 +254,15 @@ public sealed class RobotViewDatasetCaptureService
             segmentationFileName = Path.GetFileName(segmentationPath);
             string segmentationMaskFileName = string.Empty;
             if (segmentationResult.maskTexture != null) {
-                File.WriteAllBytes(segmentationMaskPath, segmentationResult.maskTexture.EncodeToPNG());
+                WriteTexturePngNearest(segmentationResult.maskTexture, segmentationMaskPath, ref segmentationMaskTexture, exportWidth, exportHeight, "RobotViewSegmentationMaskExport");
                 segmentationMaskFileName = Path.GetFileName(segmentationMaskPath);
             }
 
             RobotViewSegmentationRecord segmentationRecord = new RobotViewSegmentationRecord {
                 frameIndex = frameIndex,
                 sessionId = sessionId,
-                width = sourceTexture.width,
-                height = sourceTexture.height,
+                width = exportWidth,
+                height = exportHeight,
                 capturedAtUtc = capturedAtUtc,
                 modelType = segmentationResult.modelType,
                 modelFileName = segmentationResult.modelFileName,
@@ -265,16 +284,42 @@ public sealed class RobotViewDatasetCaptureService
             maskFileName = analysisResult.maskTexture != null ? Path.GetFileName(maskPath) : string.Empty,
             predictionFileName = Path.GetFileName(predictionPath),
             segmentationFileName = segmentationFileName,
-            width = sourceTexture.width,
-            height = sourceTexture.height,
+            width = exportWidth,
+            height = exportHeight,
             capturedAtUtc = capturedAtUtc,
             cameraPosition = robotCamera.transform.position,
             cameraEuler = new SerializableVector2(new Vector2(robotCamera.transform.eulerAngles.x, robotCamera.transform.eulerAngles.y)),
-            detections = new List<RobotViewLiquidDetection>(analysisResult.detections)
+            detections = BuildExportDetections(analysisResult.detections, analysisResult.width, analysisResult.height, exportWidth, exportHeight)
         };
 
         File.WriteAllText(metaPath, JsonUtility.ToJson(record, true));
         frameIndex++;
+    }
+
+    void ReadRobotViewRgb(RenderTexture sourceTexture, int exportWidth, int exportHeight)
+    {
+        RenderTexture readTexture = sourceTexture;
+        bool releaseReadTexture = false;
+
+        if (sourceTexture.width != exportWidth || sourceTexture.height != exportHeight) {
+            readTexture = RenderTexture.GetTemporary(exportWidth, exportHeight, 0, RenderTextureFormat.ARGB32);
+            readTexture.filterMode = FilterMode.Bilinear;
+            Graphics.Blit(sourceTexture, readTexture);
+            releaseReadTexture = true;
+        }
+
+        RenderTexture previous = RenderTexture.active;
+        try {
+            RenderTexture.active = readTexture;
+            rgbTexture.ReadPixels(new Rect(0, 0, exportWidth, exportHeight), 0, 0);
+            rgbTexture.Apply(false, false);
+        }
+        finally {
+            RenderTexture.active = previous;
+            if (releaseReadTexture) {
+                RenderTexture.ReleaseTemporary(readTexture);
+            }
+        }
     }
 
     void EnsureRgbTexture(int width, int height)
@@ -287,6 +332,131 @@ public sealed class RobotViewDatasetCaptureService
         rgbTexture.name = "RobotViewRgbCaptureRuntime";
         rgbTexture.wrapMode = TextureWrapMode.Clamp;
         rgbTexture.filterMode = FilterMode.Bilinear;
+    }
+
+    void EnsureMaskTexture(ref Texture2D texture, int width, int height, string textureName)
+    {
+        if (texture != null && texture.width == width && texture.height == height) {
+            return;
+        }
+
+        texture = new Texture2D(width, height, TextureFormat.RGBA32, false, false);
+        texture.name = textureName;
+        texture.wrapMode = TextureWrapMode.Clamp;
+        texture.filterMode = FilterMode.Point;
+    }
+
+    void WriteTexturePngNearest(Texture2D source, string path, ref Texture2D target, int width, int height, string textureName)
+    {
+        if (source == null) {
+            return;
+        }
+
+        if (source.width == width && source.height == height) {
+            File.WriteAllBytes(path, source.EncodeToPNG());
+            return;
+        }
+
+        EnsureMaskTexture(ref target, width, height, textureName);
+
+        Color32[] sourcePixels = source.GetPixels32();
+        Color32[] resizedPixels = new Color32[width * height];
+        for (int y = 0; y < height; y++) {
+            int sourceY = Mathf.Clamp(Mathf.FloorToInt((y + 0.5f) * source.height / height), 0, source.height - 1);
+            for (int x = 0; x < width; x++) {
+                int sourceX = Mathf.Clamp(Mathf.FloorToInt((x + 0.5f) * source.width / width), 0, source.width - 1);
+                resizedPixels[y * width + x] = sourcePixels[sourceY * source.width + sourceX];
+            }
+        }
+
+        target.SetPixels32(resizedPixels);
+        target.Apply(false, false);
+        File.WriteAllBytes(path, target.EncodeToPNG());
+    }
+
+    static List<RobotViewLiquidDetection> BuildExportDetections(
+        IReadOnlyList<RobotViewLiquidDetection> detections,
+        int sourceWidth,
+        int sourceHeight,
+        int exportWidth,
+        int exportHeight)
+    {
+        List<RobotViewLiquidDetection> exportDetections = new List<RobotViewLiquidDetection>();
+        if (detections == null) {
+            return exportDetections;
+        }
+
+        float scaleX = ResolveScale(sourceWidth, exportWidth);
+        float scaleY = ResolveScale(sourceHeight, exportHeight);
+        for (int i = 0; i < detections.Count; i++) {
+            RobotViewLiquidDetection detection = detections[i];
+            exportDetections.Add(new RobotViewLiquidDetection {
+                label = detection.label,
+                objectName = detection.objectName,
+                worldPosition = detection.worldPosition,
+                debugColor = detection.debugColor,
+                pixelRect = ScaleRect(detection.pixelRect, scaleX, scaleY),
+                normalizedRect = detection.normalizedRect,
+                normalizedPolygon = detection.normalizedPolygon
+            });
+        }
+
+        return exportDetections;
+    }
+
+    static List<YoloDetectionResult> BuildExportPredictions(
+        IReadOnlyList<YoloDetectionResult> predictions,
+        int sourceWidth,
+        int sourceHeight,
+        int exportWidth,
+        int exportHeight)
+    {
+        List<YoloDetectionResult> exportPredictions = new List<YoloDetectionResult>();
+        if (predictions == null) {
+            return exportPredictions;
+        }
+
+        float scaleX = ResolveScale(sourceWidth, exportWidth);
+        float scaleY = ResolveScale(sourceHeight, exportHeight);
+        for (int i = 0; i < predictions.Count; i++) {
+            YoloDetectionResult prediction = predictions[i];
+            prediction.pixelRect = ScaleRect(prediction.pixelRect, scaleX, scaleY);
+            exportPredictions.Add(prediction);
+        }
+
+        return exportPredictions;
+    }
+
+    static SerializableRect ScaleRect(SerializableRect rect, float scaleX, float scaleY)
+    {
+        return new SerializableRect(new Rect(
+            rect.x * scaleX,
+            rect.y * scaleY,
+            rect.width * scaleX,
+            rect.height * scaleY
+        ));
+    }
+
+    static Rect ScaleRect(Rect rect, float scaleX, float scaleY)
+    {
+        return new Rect(
+            rect.x * scaleX,
+            rect.y * scaleY,
+            rect.width * scaleX,
+            rect.height * scaleY
+        );
+    }
+
+    static float ResolveScale(int sourceSize, int exportSize)
+    {
+        return sourceSize > 0 ? exportSize / (float)sourceSize : 1f;
+    }
+
+    static Vector2Int ResolveExportResolution(Vector2Int requestedResolution)
+    {
+        int width = requestedResolution.x > 0 ? requestedResolution.x : DefaultExportResolution;
+        int height = requestedResolution.y > 0 ? requestedResolution.y : width;
+        return new Vector2Int(width, height);
     }
 
     private List<RobotViewPredictionMatchRecord> BuildPredictionMatches(

@@ -2,6 +2,14 @@
 using UnityEngine;
 using UnityEngine.Rendering;
 
+public enum LightingTemperatureMode
+{
+    Random,
+    Warm,
+    Neutral,
+    Cool
+}
+
 public class LightingManager : MonoBehaviour
 {
     public LightingProfile activeProfile;
@@ -25,6 +33,12 @@ public class LightingManager : MonoBehaviour
     public Vector3 primaryLightPositionOffsetRange = new Vector3(0.5f, 0.25f, 0.5f);
     public Vector3 primaryLightRotationOffsetRange = new Vector3(6f, 18f, 4f);
 
+    [Header("Color Temperature Test Bands")]
+    public LightingTemperatureMode temperatureMode = LightingTemperatureMode.Random;
+    public Vector2 warmTemperatureRange = new Vector2(2800f, 3600f);
+    public Vector2 neutralTemperatureRange = new Vector2(5000f, 5700f);
+    public Vector2 coolTemperatureRange = new Vector2(6500f, 7600f);
+
     [Header("Liquid Sync")]
     public bool synchronizeLiquidAppearance = true;
     [Range(0.5f, 1.5f)] public float randomLiquidBrightnessJitter = 0.08f;
@@ -35,10 +49,12 @@ public class LightingManager : MonoBehaviour
     private Vector3 appliedPrimaryLightLocalEulerAngles;
     private float appliedPrimaryLightIntensity = 1f;
     private float appliedColorTemperature = 6500f;
+    private LightingTemperatureMode appliedTemperatureMode = LightingTemperatureMode.Neutral;
     private Color appliedLiquidTint = Color.white;
     private float appliedLiquidBrightness = 1f;
     private float appliedLiquidOpacityMultiplier = 1f;
     private float appliedLiquidSpecularBoost = 1f;
+    private float appliedLiquidSceneExposure = 1f;
     private float appliedFrozenProxyOpacityMultiplier = 1f;
     private readonly List<Light> generatedLocalLights = new List<Light>();
 
@@ -55,6 +71,10 @@ public class LightingManager : MonoBehaviour
             ApplyActiveProfile();
         }
     }
+
+    public LightingTemperatureMode ActiveTemperatureMode => appliedTemperatureMode;
+    public float AppliedColorTemperature => appliedColorTemperature;
+    public string ActiveTemperatureLabel => TemperatureModeToLabel(appliedTemperatureMode);
 
     [ContextMenu("Apply Active Profile")]
     public void ApplyActiveProfile()
@@ -91,7 +111,8 @@ public class LightingManager : MonoBehaviour
         float maxRotY = Mathf.Max(profile.rotationYMin, profile.rotationYMax);
 
         appliedPrimaryLightIntensity = Random.Range(minIntensity, maxIntensity);
-        appliedColorTemperature = Random.Range(minTemperature, maxTemperature);
+        appliedTemperatureMode = ResolveAppliedTemperatureMode();
+        appliedColorTemperature = ResolveColorTemperature(appliedTemperatureMode, minTemperature, maxTemperature);
         appliedPrimaryLightLocalEulerAngles = new Vector3(
             Random.Range(minRotX, maxRotX),
             Random.Range(minRotY, maxRotY),
@@ -102,6 +123,7 @@ public class LightingManager : MonoBehaviour
         directionalLight.intensity = appliedPrimaryLightIntensity;
         directionalLight.useColorTemperature = true;
         directionalLight.colorTemperature = appliedColorTemperature;
+        directionalLight.color = MultiplyColors(profile.lightColor, TemperatureModeTint(appliedTemperatureMode, appliedColorTemperature));
         directionalLight.transform.rotation = Quaternion.Euler(appliedPrimaryLightLocalEulerAngles);
         directionalLight.transform.localPosition = appliedPrimaryLightLocalPosition;
 
@@ -111,7 +133,87 @@ public class LightingManager : MonoBehaviour
         ApplyRenderSettings(profile);
         ApplyLiquidLightingFromRandomizedValues(profile);
         ApplyRandomLocalLights(profile);
+        ApplyTemperatureToGeneratedLights(appliedColorTemperature, TemperatureModeTint(appliedTemperatureMode, appliedColorTemperature));
         ApplyCurrentLiquidLighting();
+    }
+
+    public void ApplyTemperatureMode(LightingTemperatureMode mode)
+    {
+        temperatureMode = mode;
+        ApplyCurrentTemperatureMode(true);
+    }
+
+    public void ApplyManualPrimaryIntensity(float intensity, bool refreshLiquidAppearance = false)
+    {
+        EnsureDirectionalLightBinding();
+        Light targetLight = directionalLight != null ? directionalLight : primaryLight;
+        if (targetLight == null) {
+            return;
+        }
+
+        appliedPrimaryLightIntensity = Mathf.Max(0f, intensity);
+        targetLight.intensity = appliedPrimaryLightIntensity;
+
+        if (refreshLiquidAppearance && activeProfile != null) {
+            ApplyLiquidLightingFromRandomizedValues(activeProfile);
+            ApplyCurrentLiquidLighting();
+        }
+    }
+
+    public void ApplyManualBrightness(float primaryIntensity, float ambientIntensity, bool refreshLiquidAppearance = false)
+    {
+        ApplyManualBrightness(primaryIntensity, ambientIntensity, RenderSettings.reflectionIntensity, RenderSettings.ambientLight, refreshLiquidAppearance);
+    }
+
+    public void ApplyManualBrightness(float primaryIntensity, float ambientIntensity, float reflectionIntensity, Color ambientLightColor, bool refreshLiquidAppearance = false)
+    {
+        float resolvedExposure = Mathf.Clamp01(Mathf.Max(primaryIntensity / 3.2f, ambientIntensity / 1.35f, reflectionIntensity / 0.75f));
+        ApplyManualBrightness(primaryIntensity, ambientIntensity, reflectionIntensity, ambientLightColor, resolvedExposure, refreshLiquidAppearance);
+    }
+
+    public void ApplyManualBrightness(float primaryIntensity, float ambientIntensity, float reflectionIntensity, Color ambientLightColor, float liquidSceneExposure, bool refreshLiquidAppearance = false)
+    {
+        ApplyManualPrimaryIntensity(primaryIntensity, false);
+        appliedLiquidSceneExposure = Mathf.Clamp01(liquidSceneExposure);
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = ambientLightColor;
+        RenderSettings.ambientIntensity = Mathf.Max(0f, ambientIntensity);
+        RenderSettings.reflectionIntensity = Mathf.Max(0f, reflectionIntensity);
+        DynamicGI.UpdateEnvironment();
+
+        if (refreshLiquidAppearance && activeProfile != null) {
+            ApplyLiquidLightingFromRandomizedValues(activeProfile);
+        }
+
+        ApplyCurrentLiquidLighting();
+    }
+
+    public void ApplyCurrentTemperatureMode(bool refreshLiquidAppearance)
+    {
+        EnsureDirectionalLightBinding();
+        Light targetLight = directionalLight != null ? directionalLight : primaryLight;
+        LightingProfile currentProfile = activeProfile != null ? activeProfile : profile;
+
+        float minTemperature = currentProfile != null ? Mathf.Min(currentProfile.colorTempMin, currentProfile.colorTempMax) : 2700f;
+        float maxTemperature = currentProfile != null ? Mathf.Max(currentProfile.colorTempMin, currentProfile.colorTempMax) : 7600f;
+        appliedTemperatureMode = ResolveAppliedTemperatureMode();
+        appliedColorTemperature = ResolveColorTemperature(appliedTemperatureMode, minTemperature, maxTemperature);
+        Color baseColor = currentProfile != null ? currentProfile.lightColor : Color.white;
+        Color temperatureTint = TemperatureModeTint(appliedTemperatureMode, appliedColorTemperature);
+
+        if (targetLight != null) {
+            targetLight.enabled = true;
+            targetLight.useColorTemperature = true;
+            targetLight.colorTemperature = appliedColorTemperature;
+            targetLight.color = MultiplyColors(baseColor, temperatureTint);
+        }
+
+        ApplyTemperatureToGeneratedLights(appliedColorTemperature, temperatureTint);
+
+        if (refreshLiquidAppearance && currentProfile != null) {
+            ApplyLiquidLightingFromRandomizedValues(currentProfile);
+            ApplyCurrentLiquidLighting();
+        }
     }
 
     [ContextMenu("Test Randomize")]
@@ -197,9 +299,9 @@ public class LightingManager : MonoBehaviour
         float randomSpecularScale = Random.Range(1f - randomLiquidSpecularJitter, 1f + randomLiquidSpecularJitter);
 
         appliedLiquidTint = MultiplyColors(p.liquidTint, temperatureTint);
-        appliedLiquidBrightness = Mathf.Max(0.1f, p.liquidBrightness * Mathf.Lerp(0.88f, 1.22f, intensity01) * randomBrightnessScale);
-        appliedLiquidOpacityMultiplier = Mathf.Clamp(p.liquidOpacityMultiplier * randomOpacityScale, 0.1f, 2f);
-        appliedLiquidSpecularBoost = Mathf.Max(0.1f, p.liquidSpecularBoost * Mathf.Lerp(0.92f, 1.28f, intensity01) * randomSpecularScale);
+        appliedLiquidBrightness = Mathf.Max(0f, p.liquidBrightness * Mathf.Lerp(0.88f, 1.22f, intensity01) * randomBrightnessScale);
+        appliedLiquidOpacityMultiplier = Mathf.Clamp(p.liquidOpacityMultiplier * randomOpacityScale, 0f, 2f);
+        appliedLiquidSpecularBoost = Mathf.Max(0f, p.liquidSpecularBoost * Mathf.Lerp(0.92f, 1.28f, intensity01) * randomSpecularScale);
         appliedFrozenProxyOpacityMultiplier = Mathf.Clamp(p.frozenProxyOpacityMultiplier * Mathf.Lerp(0.95f, 1.08f, randomOpacityScale), 0.1f, 2f);
     }
 
@@ -392,9 +494,9 @@ public class LightingManager : MonoBehaviour
         float randomSpecularScale = Random.Range(1f - randomLiquidSpecularJitter, 1f + randomLiquidSpecularJitter);
 
         appliedLiquidTint = MultiplyColors(profile.liquidTint, temperatureTint);
-        appliedLiquidBrightness = Mathf.Max(0.1f, profile.liquidBrightness * Mathf.Lerp(0.92f, 1.18f, intensityMultiplier) * randomBrightnessScale);
-        appliedLiquidOpacityMultiplier = Mathf.Clamp(profile.liquidOpacityMultiplier * randomOpacityScale, 0.1f, 2f);
-        appliedLiquidSpecularBoost = Mathf.Max(0.1f, profile.liquidSpecularBoost * Mathf.Lerp(0.95f, 1.25f, intensityMultiplier) * randomSpecularScale);
+        appliedLiquidBrightness = Mathf.Max(0f, profile.liquidBrightness * Mathf.Lerp(0.92f, 1.18f, intensityMultiplier) * randomBrightnessScale);
+        appliedLiquidOpacityMultiplier = Mathf.Clamp(profile.liquidOpacityMultiplier * randomOpacityScale, 0f, 2f);
+        appliedLiquidSpecularBoost = Mathf.Max(0f, profile.liquidSpecularBoost * Mathf.Lerp(0.95f, 1.25f, intensityMultiplier) * randomSpecularScale);
         appliedFrozenProxyOpacityMultiplier = Mathf.Clamp(profile.frozenProxyOpacityMultiplier * Mathf.Lerp(0.95f, 1.08f, randomOpacityScale), 0.1f, 2f);
     }
 
@@ -431,6 +533,7 @@ public class LightingManager : MonoBehaviour
                 block.SetFloat("_LiquidLightingBrightness", activeProfile.affectLiquids ? appliedLiquidBrightness : 1f);
                 block.SetFloat("_LiquidLightingOpacityMultiplier", activeProfile.affectLiquids ? appliedLiquidOpacityMultiplier : 1f);
                 block.SetFloat("_LiquidLightingSpecularBoost", activeProfile.affectLiquids ? appliedLiquidSpecularBoost : 1f);
+                block.SetFloat("_LiquidSceneExposure", activeProfile.affectLiquids ? appliedLiquidSceneExposure : 1f);
                 renderer.SetPropertyBlock(block);
             }
         }
@@ -490,6 +593,78 @@ public class LightingManager : MonoBehaviour
         Transform lightTransform = lightComponent.transform;
         return lightTransform.name.StartsWith(generatedLightPrefix)
             || lightTransform.parent != null && lightTransform.parent.name == "__GeneratedScenarioLights";
+    }
+
+    LightingTemperatureMode ResolveAppliedTemperatureMode()
+    {
+        if (temperatureMode != LightingTemperatureMode.Random) {
+            return temperatureMode;
+        }
+
+        int index = Random.Range(0, 3);
+        return index == 0
+            ? LightingTemperatureMode.Warm
+            : index == 1 ? LightingTemperatureMode.Neutral : LightingTemperatureMode.Cool;
+    }
+
+    float ResolveColorTemperature(LightingTemperatureMode mode, float fallbackMin, float fallbackMax)
+    {
+        Vector2 range = mode switch {
+            LightingTemperatureMode.Warm => warmTemperatureRange,
+            LightingTemperatureMode.Cool => coolTemperatureRange,
+            LightingTemperatureMode.Neutral => neutralTemperatureRange,
+            _ => new Vector2(fallbackMin, fallbackMax)
+        };
+
+        float min = Mathf.Min(range.x, range.y);
+        float max = Mathf.Max(range.x, range.y);
+        if (Mathf.Approximately(min, max)) {
+            return min;
+        }
+
+        return Random.Range(min, max);
+    }
+
+    static Color TemperatureModeTint(LightingTemperatureMode mode, float colorTemperature)
+    {
+        if (mode == LightingTemperatureMode.Warm) {
+            return new Color(1f, 0.86f, 0.68f, 1f);
+        }
+
+        if (mode == LightingTemperatureMode.Cool) {
+            return new Color(0.78f, 0.88f, 1f, 1f);
+        }
+
+        float normalizedTemperature = Mathf.InverseLerp(2700f, 7600f, colorTemperature);
+        return Color.Lerp(new Color(1f, 0.96f, 0.90f, 1f), new Color(0.94f, 0.97f, 1f, 1f), normalizedTemperature);
+    }
+
+    void ApplyTemperatureToGeneratedLights(float colorTemperature, Color temperatureTint)
+    {
+        for (int i = 0; i < generatedLocalLights.Count; i++) {
+            Light lightComponent = generatedLocalLights[i];
+            if (lightComponent == null) {
+                continue;
+            }
+
+            lightComponent.useColorTemperature = true;
+            lightComponent.colorTemperature = colorTemperature;
+            lightComponent.color = temperatureTint;
+        }
+    }
+
+    public static string TemperatureModeToLabel(LightingTemperatureMode mode)
+    {
+        switch (mode) {
+            case LightingTemperatureMode.Warm:
+                return "주황";
+            case LightingTemperatureMode.Neutral:
+                return "흰색";
+            case LightingTemperatureMode.Cool:
+                return "파랑";
+            default:
+                return "랜덤";
+        }
     }
 
     static Color MultiplyColors(Color a, Color b)

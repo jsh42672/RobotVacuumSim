@@ -1,0 +1,78 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: MAT_WaterPuddle_RobotLowAngle_Surface
+  m_Shader: {fileID: 4800000, guid: 2c4f0f3b9ef44f63a4be44cc2fd4d101, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 3001
+  stringTagMap:
+    RenderType: Transparent
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _NormalMap:
+        m_Texture: {fileID: 2800000, guid: eeff2bc088392464bb0eabadf5278e14, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RoughnessMap:
+        m_Texture: {fileID: 2800000, guid: eeff2bc088392464bb0eabadf5278e14, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _ShapeMask:
+        m_Texture: {fileID: 2800000, guid: 4794621038d330043a97035110520434, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Alpha: 0.052
+    - _ChromaticAberration: 0.003
+    - _EdgeAlphaBoost: 0.22
+    - _EdgeRefractionBoost: 0.55
+    - _FresnelPower: 3.6
+    - _FresnelStrength: 1.15
+    - _GrazingAlphaBoost: 0.18
+    - _IOR: 1.33
+    - _LiquidLightingBrightness: 1
+    - _LiquidLightingOpacityMultiplier: 1
+    - _LiquidLightingSpecularBoost: 1
+    - _DarkAlphaPower: 1.05
+    - _DarkColorPower: 1.25
+    - _DarkVisibilityBias: 0.38
+    - _DirectLightVisibilityScale: 1.25
+    - _NormalMapTile: 1
+    - _NormalStrength: 0.14
+    - _NormalStrength2: 0.035
+    - _NormalTiling: 1.2
+    - _NormalTiling2: 5.5
+    - _ReflectionStrength: 0.58
+    - _RefractionStrength: 0.025
+    - _RimEnd: 0.92
+    - _RimStart: 0.6
+    - _RoughnessStrength: 0.18
+    - _ShapeMaskInvert: 1
+    - _Smoothness: 0.975
+    - _SpecularAlphaBoost: 0.08
+    - _SpecularStrength: 4.2
+    - _UseShapeMask: 0
+    - _WetStrength: 0.08
+    m_Colors:
+    - _BaseColor: {r: 0.9, g: 0.97, b: 1, a: 1}
+    - _LiquidLightingTint: {r: 1, g: 1, b: 1, a: 1}
+    - _ReflectionColor: {r: 0.92, g: 0.98, b: 1, a: 1}
+    - _WetColor: {r: 0.68, g: 0.68, b: 0.65, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

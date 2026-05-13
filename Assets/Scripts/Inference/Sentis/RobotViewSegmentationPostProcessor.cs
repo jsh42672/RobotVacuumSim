@@ -12,6 +12,29 @@ public static class RobotViewSegmentationPostProcessor
         ChannelsLast
     }
 
+    struct RoiLetterboxInfo
+    {
+        public int sourceWidth;
+        public int sourceHeight;
+        public int cropTop;
+        public int roiWidth;
+        public int roiHeight;
+        public int contentLeft;
+        public int contentTop;
+        public int contentWidth;
+        public int contentHeight;
+    }
+
+    struct ComponentCandidate
+    {
+        public bool isValid;
+        public Rect normalizedBounds;
+        public int pixelCount;
+        public float confidence;
+        public float sourcePixelRatio;
+        public float score;
+    }
+
     public static RobotViewSegmentationResult Parse(
         Tensor<float> outputTensor,
         RobotViewSegmentationSentisConfig config,
@@ -27,7 +50,9 @@ public static class RobotViewSegmentationPostProcessor
         };
 
         if (outputTensor == null || config == null) {
-            result.maskTexture = CreateEmptyMask(result.width, result.height);
+            if (config != null && config.generateSourceResolutionMaskTexture) {
+                result.maskTexture = CreateEmptyMask(result.width, result.height);
+            }
             return result;
         }
 
@@ -35,26 +60,349 @@ public static class RobotViewSegmentationPostProcessor
         int maskWidth = ResolveMaskWidth(outputTensor, layout);
         int maskHeight = ResolveMaskHeight(outputTensor, layout);
         int classCount = ResolveClassCount(outputTensor, layout);
+
+        if (config.generateSourceResolutionMaskTexture || config.computeGroundTruthMetrics) {
+            return ParseSourceResolution(outputTensor, config, result, groundTruth, layout, maskWidth, maskHeight, classCount);
+        }
+
+        return ParseModelResolution(outputTensor, config, result, layout, maskWidth, maskHeight, classCount);
+    }
+
+    static RobotViewSegmentationResult ParseModelResolution(
+        Tensor<float> outputTensor,
+        RobotViewSegmentationSentisConfig config,
+        RobotViewSegmentationResult result,
+        SegmentationOutputLayout layout,
+        int maskWidth,
+        int maskHeight,
+        int classCount)
+    {
         int liquidClassIndex = Mathf.Max(0, config.liquidClassIndex);
+        bool useRoiLetterbox = config.useRoiLetterboxPreprocessing && config.roiTopRemoveRatio > 0f;
+        RoiLetterboxInfo roiInfo = useRoiLetterbox
+            ? BuildRoiLetterboxInfo(result.width, result.height, maskWidth, maskHeight, config.roiTopRemoveRatio)
+            : new RoiLetterboxInfo {
+                sourceWidth = result.width,
+                sourceHeight = result.height,
+                roiWidth = result.width,
+                roiHeight = result.height,
+                contentLeft = 0,
+                contentTop = 0,
+                contentWidth = Mathf.Max(1, maskWidth),
+                contentHeight = Mathf.Max(1, maskHeight)
+            };
+
+        int outputPixelCount = Mathf.Max(1, maskWidth * maskHeight);
+        bool[] liquidPixels = new bool[outputPixelCount];
+        float[] scorePixels = new float[outputPixelCount];
+        int[] sourceXs = new int[outputPixelCount];
+        int[] sourceYs = new int[outputPixelCount];
+        int liquidPixelCount = 0;
+
+        for (int outputY = 0; outputY < maskHeight; outputY++) {
+            for (int outputX = 0; outputX < maskWidth; outputX++) {
+                if (!TryMapOutputPixelToSource(outputX, outputY, maskWidth, maskHeight, useRoiLetterbox, roiInfo, config.flipVerticalOutput, out int sourceX, out int sourceY)) {
+                    continue;
+                }
+
+                float liquidScore = GetLiquidScore(outputTensor, layout, outputX, outputY, liquidClassIndex, classCount, config.outputIsLogits, config.outputIsClassIndexMask);
+                if (liquidScore < config.probabilityThreshold) {
+                    continue;
+                }
+
+                int pixelIndex = outputY * maskWidth + outputX;
+                liquidPixels[pixelIndex] = true;
+                scorePixels[pixelIndex] = liquidScore;
+                sourceXs[pixelIndex] = sourceX;
+                sourceYs[pixelIndex] = sourceY;
+                liquidPixelCount++;
+            }
+        }
+
+        ComponentCandidate bestComponent = config.filterSegmentationComponents
+            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, maskWidth, maskHeight, roiInfo, useRoiLetterbox, config)
+            : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, maskWidth, maskHeight, roiInfo, useRoiLetterbox, config);
+
+        if (bestComponent.isValid) {
+            result.normalizedBounds = bestComponent.normalizedBounds;
+            result.confidence = bestComponent.confidence;
+        }
+        else {
+            result.normalizedBounds = Rect.zero;
+            result.confidence = 0f;
+        }
+
+        result.metrics = new RobotViewSegmentationMetrics();
+        result.metrics.predictedLiquidPixelRatio = bestComponent.isValid
+            ? bestComponent.sourcePixelRatio
+            : EstimateSourcePixelRatio(liquidPixelCount, maskWidth, maskHeight, useRoiLetterbox, roiInfo, result.width, result.height);
+        result.isDetected = bestComponent.isValid && result.metrics.predictedLiquidPixelRatio >= config.minLiquidPixelRatio;
+        result.detectionStatus = result.isDetected ? "Detected" : "NoLiquid";
+        return result;
+    }
+
+    static ComponentCandidate FindBestComponent(
+        bool[] liquidPixels,
+        float[] scorePixels,
+        int[] sourceXs,
+        int[] sourceYs,
+        int width,
+        int height,
+        RoiLetterboxInfo roiInfo,
+        bool useRoiLetterbox,
+        RobotViewSegmentationSentisConfig config)
+    {
+        bool[] visited = new bool[liquidPixels.Length];
+        int[] stack = new int[liquidPixels.Length];
+        ComponentCandidate best = default;
+
+        for (int startIndex = 0; startIndex < liquidPixels.Length; startIndex++) {
+            if (!liquidPixels[startIndex] || visited[startIndex]) {
+                continue;
+            }
+
+            ComponentCandidate candidate = FloodFillComponent(
+                startIndex,
+                liquidPixels,
+                scorePixels,
+                sourceXs,
+                sourceYs,
+                visited,
+                stack,
+                width,
+                height,
+                roiInfo,
+                useRoiLetterbox,
+                config);
+
+            if (!candidate.isValid) {
+                continue;
+            }
+
+            if (!best.isValid || candidate.score > best.score) {
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
+
+    static ComponentCandidate FloodFillComponent(
+        int startIndex,
+        bool[] liquidPixels,
+        float[] scorePixels,
+        int[] sourceXs,
+        int[] sourceYs,
+        bool[] visited,
+        int[] stack,
+        int width,
+        int height,
+        RoiLetterboxInfo roiInfo,
+        bool useRoiLetterbox,
+        RobotViewSegmentationSentisConfig config)
+    {
+        int stackCount = 0;
+        stack[stackCount++] = startIndex;
+        visited[startIndex] = true;
+
+        int minX = roiInfo.sourceWidth;
+        int minY = roiInfo.sourceHeight;
+        int maxX = -1;
+        int maxY = -1;
+        int pixelCount = 0;
+        double confidenceSum = 0.0;
+
+        while (stackCount > 0) {
+            int pixelIndex = stack[--stackCount];
+            int x = pixelIndex % width;
+            int y = pixelIndex / width;
+
+            pixelCount++;
+            confidenceSum += scorePixels[pixelIndex];
+            minX = Mathf.Min(minX, sourceXs[pixelIndex]);
+            minY = Mathf.Min(minY, sourceYs[pixelIndex]);
+            maxX = Mathf.Max(maxX, sourceXs[pixelIndex]);
+            maxY = Mathf.Max(maxY, sourceYs[pixelIndex]);
+
+            PushNeighbor(x - 1, y, width, height, liquidPixels, visited, stack, ref stackCount);
+            PushNeighbor(x + 1, y, width, height, liquidPixels, visited, stack, ref stackCount);
+            PushNeighbor(x, y - 1, width, height, liquidPixels, visited, stack, ref stackCount);
+            PushNeighbor(x, y + 1, width, height, liquidPixels, visited, stack, ref stackCount);
+        }
+
+        if (pixelCount <= 0) {
+            return default;
+        }
+
+        Rect normalizedBounds = Rect.MinMaxRect(
+            minX / (float)Mathf.Max(1, roiInfo.sourceWidth),
+            minY / (float)Mathf.Max(1, roiInfo.sourceHeight),
+            (maxX + 1) / (float)Mathf.Max(1, roiInfo.sourceWidth),
+            (maxY + 1) / (float)Mathf.Max(1, roiInfo.sourceHeight)
+        );
+        float sourceRatio = EstimateSourcePixelRatio(pixelCount, width, height, useRoiLetterbox, roiInfo, roiInfo.sourceWidth, roiInfo.sourceHeight);
+        float confidence = Mathf.Clamp01((float)(confidenceSum / pixelCount));
+
+        if (!IsPlausibleDetectionBounds(normalizedBounds, sourceRatio, config)) {
+            return default;
+        }
+
+        float sizeScore = Mathf.Clamp01(sourceRatio / Mathf.Max(0.0001f, config.minLiquidPixelRatio * 6f));
+        return new ComponentCandidate {
+            isValid = true,
+            normalizedBounds = normalizedBounds,
+            pixelCount = pixelCount,
+            confidence = confidence,
+            sourcePixelRatio = sourceRatio,
+            score = confidence * 0.72f + sizeScore * 0.28f
+        };
+    }
+
+    static ComponentCandidate BuildWholeMaskCandidate(
+        bool[] liquidPixels,
+        float[] scorePixels,
+        int[] sourceXs,
+        int[] sourceYs,
+        int width,
+        int height,
+        RoiLetterboxInfo roiInfo,
+        bool useRoiLetterbox,
+        RobotViewSegmentationSentisConfig config)
+    {
+        int minX = roiInfo.sourceWidth;
+        int minY = roiInfo.sourceHeight;
+        int maxX = -1;
+        int maxY = -1;
+        int pixelCount = 0;
+        double confidenceSum = 0.0;
+
+        for (int i = 0; i < liquidPixels.Length; i++) {
+            if (!liquidPixels[i]) {
+                continue;
+            }
+
+            pixelCount++;
+            confidenceSum += scorePixels[i];
+            minX = Mathf.Min(minX, sourceXs[i]);
+            minY = Mathf.Min(minY, sourceYs[i]);
+            maxX = Mathf.Max(maxX, sourceXs[i]);
+            maxY = Mathf.Max(maxY, sourceYs[i]);
+        }
+
+        if (pixelCount <= 0) {
+            return default;
+        }
+
+        Rect normalizedBounds = Rect.MinMaxRect(
+            minX / (float)Mathf.Max(1, roiInfo.sourceWidth),
+            minY / (float)Mathf.Max(1, roiInfo.sourceHeight),
+            (maxX + 1) / (float)Mathf.Max(1, roiInfo.sourceWidth),
+            (maxY + 1) / (float)Mathf.Max(1, roiInfo.sourceHeight)
+        );
+        float sourceRatio = EstimateSourcePixelRatio(pixelCount, width, height, useRoiLetterbox, roiInfo, roiInfo.sourceWidth, roiInfo.sourceHeight);
+
+        if (!IsPlausibleDetectionBounds(normalizedBounds, sourceRatio, config)) {
+            return default;
+        }
+
+        return new ComponentCandidate {
+            isValid = true,
+            normalizedBounds = normalizedBounds,
+            pixelCount = pixelCount,
+            confidence = Mathf.Clamp01((float)(confidenceSum / pixelCount)),
+            sourcePixelRatio = sourceRatio,
+            score = Mathf.Clamp01((float)(confidenceSum / pixelCount))
+        };
+    }
+
+    static void PushNeighbor(
+        int x,
+        int y,
+        int width,
+        int height,
+        bool[] liquidPixels,
+        bool[] visited,
+        int[] stack,
+        ref int stackCount)
+    {
+        if (x < 0 || x >= width || y < 0 || y >= height) {
+            return;
+        }
+
+        int index = y * width + x;
+        if (!liquidPixels[index] || visited[index]) {
+            return;
+        }
+
+        visited[index] = true;
+        stack[stackCount++] = index;
+    }
+
+    static bool IsPlausibleDetectionBounds(Rect bounds, float sourceRatio, RobotViewSegmentationSentisConfig config)
+    {
+        if (sourceRatio < config.minLiquidPixelRatio) {
+            return false;
+        }
+
+        if (config.maxLiquidPixelRatio > 0f && sourceRatio > config.maxLiquidPixelRatio) {
+            return false;
+        }
+
+        float boundsArea = Mathf.Max(0f, bounds.width) * Mathf.Max(0f, bounds.height);
+        if (config.maxDetectionBoundsArea > 0f && boundsArea > config.maxDetectionBoundsArea) {
+            return false;
+        }
+
+        float minSide = Mathf.Max(0.0001f, Mathf.Min(bounds.width, bounds.height));
+        float maxSide = Mathf.Max(bounds.width, bounds.height);
+        if (maxSide / minSide > config.maxDetectionAspectRatio) {
+            return false;
+        }
+
+        float edgeMargin = Mathf.Clamp01(config.detectionEdgeRejectMargin);
+        if (edgeMargin > 0f && (bounds.xMin < edgeMargin || bounds.xMax > 1f - edgeMargin || bounds.yMax > 1f - edgeMargin)) {
+            return false;
+        }
+
+        float bottomMargin = Mathf.Clamp01(config.detectionBottomRejectMargin);
+        if (bottomMargin > 0f && bounds.yMin < bottomMargin) {
+            return false;
+        }
+
+        return true;
+    }
+
+    static RobotViewSegmentationResult ParseSourceResolution(
+        Tensor<float> outputTensor,
+        RobotViewSegmentationSentisConfig config,
+        RobotViewSegmentationResult result,
+        RobotViewAnalysisResult groundTruth,
+        SegmentationOutputLayout layout,
+        int maskWidth,
+        int maskHeight,
+        int classCount)
+    {
+        int liquidClassIndex = Mathf.Max(0, config.liquidClassIndex);
+        bool useRoiLetterbox = config.useRoiLetterboxPreprocessing && config.roiTopRemoveRatio > 0f;
+        RoiLetterboxInfo roiInfo = useRoiLetterbox
+            ? BuildRoiLetterboxInfo(result.width, result.height, maskWidth, maskHeight, config.roiTopRemoveRatio)
+            : default;
 
         Color32 liquidColor = config.maskOverlayColor;
         Color32[] pixels = new Color32[result.width * result.height];
 
-        int minX = result.width;
-        int minY = result.height;
-        int maxX = -1;
-        int maxY = -1;
+        bool[] liquidPixels = new bool[pixels.Length];
+        float[] scorePixels = new float[pixels.Length];
+        int[] sourceXs = new int[pixels.Length];
+        int[] sourceYs = new int[pixels.Length];
         int liquidPixelCount = 0;
-        double confidenceSum = 0.0;
 
         for (int y = 0; y < result.height; y++) {
-            int outputY = Mathf.Clamp(Mathf.FloorToInt((y + 0.5f) / result.height * maskHeight), 0, maskHeight - 1);
-            if (config.flipVerticalOutput) {
-                outputY = maskHeight - 1 - outputY;
-            }
-
             for (int x = 0; x < result.width; x++) {
-                int outputX = Mathf.Clamp(Mathf.FloorToInt((x + 0.5f) / result.width * maskWidth), 0, maskWidth - 1);
+                if (!TryMapSourcePixelToOutput(x, y, result.width, result.height, maskWidth, maskHeight, useRoiLetterbox, roiInfo, config.flipVerticalOutput, out int outputX, out int outputY)) {
+                    continue;
+                }
+
                 float liquidScore = GetLiquidScore(outputTensor, layout, outputX, outputY, liquidClassIndex, classCount, config.outputIsLogits, config.outputIsClassIndexMask);
                 bool isLiquid = liquidScore >= config.probabilityThreshold;
 
@@ -64,13 +412,11 @@ public static class RobotViewSegmentationPostProcessor
 
                 int pixelIndex = y * result.width + x;
                 pixels[pixelIndex] = liquidColor;
+                liquidPixels[pixelIndex] = true;
+                scorePixels[pixelIndex] = liquidScore;
+                sourceXs[pixelIndex] = x;
+                sourceYs[pixelIndex] = y;
                 liquidPixelCount++;
-                confidenceSum += liquidScore;
-
-                minX = Mathf.Min(minX, x);
-                minY = Mathf.Min(minY, y);
-                maxX = Mathf.Max(maxX, x);
-                maxY = Mathf.Max(maxY, y);
             }
         }
 
@@ -81,25 +427,182 @@ public static class RobotViewSegmentationPostProcessor
         result.maskTexture.SetPixels32(pixels);
         result.maskTexture.Apply(false, false);
 
-        if (liquidPixelCount > 0) {
-            result.normalizedBounds = Rect.MinMaxRect(
-                minX / (float)result.width,
-                minY / (float)result.height,
-                (maxX + 1) / (float)result.width,
-                (maxY + 1) / (float)result.height
-            );
-            result.confidence = Mathf.Clamp01((float)(confidenceSum / liquidPixelCount));
+        RoiLetterboxInfo sourceInfo = new RoiLetterboxInfo {
+            sourceWidth = result.width,
+            sourceHeight = result.height,
+            roiWidth = result.width,
+            roiHeight = result.height,
+            contentLeft = 0,
+            contentTop = 0,
+            contentWidth = result.width,
+            contentHeight = result.height
+        };
+        ComponentCandidate bestComponent = config.filterSegmentationComponents
+            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config)
+            : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config);
+
+        if (bestComponent.isValid) {
+            result.normalizedBounds = bestComponent.normalizedBounds;
+            result.confidence = bestComponent.confidence;
         }
         else {
             result.normalizedBounds = Rect.zero;
             result.confidence = 0f;
         }
 
-        result.metrics = ComputeMetrics(pixels, groundTruth, config.groundTruthAlphaThreshold);
-        result.metrics.predictedLiquidPixelRatio = liquidPixelCount / (float)Mathf.Max(1, result.width * result.height);
-        result.isDetected = result.metrics.predictedLiquidPixelRatio >= config.minLiquidPixelRatio;
+        result.hasGroundTruthMetrics = config.computeGroundTruthMetrics && groundTruth != null && groundTruth.maskTexture != null;
+        result.metrics = result.hasGroundTruthMetrics
+            ? ComputeMetrics(pixels, groundTruth, config.groundTruthAlphaThreshold)
+            : new RobotViewSegmentationMetrics();
+        result.metrics.predictedLiquidPixelRatio = bestComponent.isValid
+            ? bestComponent.sourcePixelRatio
+            : liquidPixelCount / (float)Mathf.Max(1, result.width * result.height);
+        result.isDetected = bestComponent.isValid && result.metrics.predictedLiquidPixelRatio >= config.minLiquidPixelRatio;
         result.detectionStatus = ResolveDetectionStatus(result, config.iouSuccessThreshold);
         return result;
+    }
+
+    static bool TryMapOutputPixelToSource(
+        int outputX,
+        int outputY,
+        int outputWidth,
+        int outputHeight,
+        bool useRoiLetterbox,
+        RoiLetterboxInfo roiInfo,
+        bool flipVerticalOutput,
+        out int sourceX,
+        out int sourceY)
+    {
+        sourceX = 0;
+        sourceY = 0;
+
+        outputWidth = Mathf.Max(1, outputWidth);
+        outputHeight = Mathf.Max(1, outputHeight);
+        int sampleY = flipVerticalOutput ? outputHeight - 1 - outputY : outputY;
+
+        if (!useRoiLetterbox) {
+            sourceX = Mathf.Clamp(Mathf.FloorToInt((outputX + 0.5f) / outputWidth * roiInfo.sourceWidth), 0, Mathf.Max(0, roiInfo.sourceWidth - 1));
+            sourceY = Mathf.Clamp(Mathf.FloorToInt((sampleY + 0.5f) / outputHeight * roiInfo.sourceHeight), 0, Mathf.Max(0, roiInfo.sourceHeight - 1));
+            return roiInfo.sourceWidth > 0 && roiInfo.sourceHeight > 0;
+        }
+
+        if (outputX < roiInfo.contentLeft || outputX >= roiInfo.contentLeft + roiInfo.contentWidth
+            || sampleY < roiInfo.contentTop || sampleY >= roiInfo.contentTop + roiInfo.contentHeight) {
+            return false;
+        }
+
+        float u = (outputX + 0.5f - roiInfo.contentLeft) / Mathf.Max(1, roiInfo.contentWidth);
+        float vTopDown = (sampleY + 0.5f - roiInfo.contentTop) / Mathf.Max(1, roiInfo.contentHeight);
+        if (u < 0f || u >= 1f || vTopDown < 0f || vTopDown >= 1f) {
+            return false;
+        }
+
+        sourceX = Mathf.Clamp(Mathf.FloorToInt(u * roiInfo.roiWidth), 0, roiInfo.sourceWidth - 1);
+        int roiYTopDown = Mathf.Clamp(Mathf.FloorToInt(vTopDown * roiInfo.roiHeight), 0, roiInfo.roiHeight - 1);
+        int sourceYTopDown = roiInfo.cropTop + roiYTopDown;
+        sourceY = Mathf.Clamp(roiInfo.sourceHeight - 1 - sourceYTopDown, 0, roiInfo.sourceHeight - 1);
+        return true;
+    }
+
+    static float EstimateSourcePixelRatio(
+        int liquidPixelCount,
+        int outputWidth,
+        int outputHeight,
+        bool useRoiLetterbox,
+        RoiLetterboxInfo roiInfo,
+        int sourceWidth,
+        int sourceHeight)
+    {
+        if (liquidPixelCount <= 0) {
+            return 0f;
+        }
+
+        if (!useRoiLetterbox) {
+            return liquidPixelCount / (float)Mathf.Max(1, outputWidth * outputHeight);
+        }
+
+        int validOutputPixels = Mathf.Max(1, roiInfo.contentWidth * roiInfo.contentHeight);
+        float roiSourceRatio = (roiInfo.roiWidth * roiInfo.roiHeight) / (float)Mathf.Max(1, sourceWidth * sourceHeight);
+        return liquidPixelCount / (float)validOutputPixels * roiSourceRatio;
+    }
+
+    static RoiLetterboxInfo BuildRoiLetterboxInfo(int sourceWidth, int sourceHeight, int outputWidth, int outputHeight, float topRemoveRatio)
+    {
+        sourceWidth = Mathf.Max(1, sourceWidth);
+        sourceHeight = Mathf.Max(1, sourceHeight);
+        outputWidth = Mathf.Max(1, outputWidth);
+        outputHeight = Mathf.Max(1, outputHeight);
+
+        int cropTop = Mathf.Clamp(Mathf.RoundToInt(sourceHeight * Mathf.Clamp01(topRemoveRatio)), 0, sourceHeight - 1);
+        int roiWidth = sourceWidth;
+        int roiHeight = Mathf.Max(1, sourceHeight - cropTop);
+        float scale = Mathf.Min(outputWidth / (float)roiWidth, outputHeight / (float)roiHeight);
+        int contentWidth = Mathf.Max(1, Mathf.RoundToInt(roiWidth * scale));
+        int contentHeight = Mathf.Max(1, Mathf.RoundToInt(roiHeight * scale));
+
+        return new RoiLetterboxInfo {
+            sourceWidth = sourceWidth,
+            sourceHeight = sourceHeight,
+            cropTop = cropTop,
+            roiWidth = roiWidth,
+            roiHeight = roiHeight,
+            contentLeft = (outputWidth - contentWidth) / 2,
+            contentTop = (outputHeight - contentHeight) / 2,
+            contentWidth = contentWidth,
+            contentHeight = contentHeight
+        };
+    }
+
+    static bool TryMapSourcePixelToOutput(
+        int sourceX,
+        int sourceY,
+        int sourceWidth,
+        int sourceHeight,
+        int outputWidth,
+        int outputHeight,
+        bool useRoiLetterbox,
+        RoiLetterboxInfo roiInfo,
+        bool flipVerticalOutput,
+        out int outputX,
+        out int outputY)
+    {
+        outputX = 0;
+        outputY = 0;
+
+        if (!useRoiLetterbox) {
+            outputX = Mathf.Clamp(Mathf.FloorToInt((sourceX + 0.5f) / Mathf.Max(1, sourceWidth) * outputWidth), 0, outputWidth - 1);
+            outputY = Mathf.Clamp(Mathf.FloorToInt((sourceY + 0.5f) / Mathf.Max(1, sourceHeight) * outputHeight), 0, outputHeight - 1);
+            if (flipVerticalOutput) {
+                outputY = outputHeight - 1 - outputY;
+            }
+
+            return true;
+        }
+
+        int sourceYTopDown = roiInfo.sourceHeight - 1 - sourceY;
+        if (sourceYTopDown < roiInfo.cropTop) {
+            return false;
+        }
+
+        int roiYTopDown = sourceYTopDown - roiInfo.cropTop;
+        outputX = roiInfo.contentLeft + Mathf.Clamp(
+            Mathf.FloorToInt((sourceX + 0.5f) / Mathf.Max(1, roiInfo.roiWidth) * roiInfo.contentWidth),
+            0,
+            roiInfo.contentWidth - 1
+        );
+        outputY = roiInfo.contentTop + Mathf.Clamp(
+            Mathf.FloorToInt((roiYTopDown + 0.5f) / Mathf.Max(1, roiInfo.roiHeight) * roiInfo.contentHeight),
+            0,
+            roiInfo.contentHeight - 1
+        );
+
+        outputX = Mathf.Clamp(outputX, 0, outputWidth - 1);
+        outputY = Mathf.Clamp(outputY, 0, outputHeight - 1);
+        if (flipVerticalOutput) {
+            outputY = outputHeight - 1 - outputY;
+        }
+
+        return true;
     }
 
     static SegmentationOutputLayout ResolveLayout(Tensor<float> tensor, RobotViewSegmentationSentisConfig config)

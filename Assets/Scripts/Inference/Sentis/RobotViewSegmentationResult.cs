@@ -28,6 +28,7 @@ public sealed class RobotViewSegmentationResult
     public float confidence;
     public bool isDetected;
     public string detectionStatus;
+    public bool hasGroundTruthMetrics;
     public RobotViewSegmentationMetrics metrics = new RobotViewSegmentationMetrics();
 
     public bool HasLiquid => isDetected;

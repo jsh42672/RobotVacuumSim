@@ -22,7 +22,18 @@ public class RobotViewSegmentationSentisConfig : ScriptableObject
     public bool autoDetectInputResolution = true;
     public Vector2Int fallbackInputResolution = new Vector2Int(512, 512);
     public bool useManualScheduling = true;
-    public int layersPerFrame = 9999;
+    public int layersPerFrame = 8;
+
+    [Header("Pre/Post Processing")]
+    public bool useRoiLetterboxPreprocessing;
+    [Range(0f, 0.9f)] public float roiTopRemoveRatio;
+    public Color letterboxFillColor = Color.black;
+
+    [Header("Performance")]
+    [Tooltip("Keep this off during simulation. The detector can compute bounds directly from the 512x512 model output without allocating a source-resolution mask every inference.")]
+    public bool generateSourceResolutionMaskTexture;
+    [Tooltip("Ground-truth metrics are useful for dataset QA, but they add CPU work every inference. Leave off for interactive simulation.")]
+    public bool computeGroundTruthMetrics;
 
     [Header("Output Layout")]
     [Tooltip("Optional ONNX output tensor name. Leave empty to use the first model output.")]
@@ -38,6 +49,12 @@ public class RobotViewSegmentationSentisConfig : ScriptableObject
     [Header("Thresholds")]
     [Range(0f, 1f)] public float probabilityThreshold = 0.5f;
     [Range(0f, 0.25f)] public float minLiquidPixelRatio = 0.0025f;
+    public bool filterSegmentationComponents = true;
+    [Range(0f, 0.5f)] public float maxLiquidPixelRatio = 0.18f;
+    [Range(0f, 1f)] public float maxDetectionBoundsArea = 0.32f;
+    [Range(1f, 20f)] public float maxDetectionAspectRatio = 6f;
+    [Range(0f, 0.2f)] public float detectionEdgeRejectMargin = 0.012f;
+    [Range(0f, 0.25f)] public float detectionBottomRejectMargin = 0.06f;
     [Range(0f, 1f)] public float iouSuccessThreshold = 0.9f;
     [Range(0f, 1f)] public float groundTruthAlphaThreshold = 0.02f;
 

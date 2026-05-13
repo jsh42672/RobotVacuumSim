@@ -14,6 +14,14 @@ Shader "RobotVacuumSim/Liquid/Light Aware Contact Rim"
         _RimOuter ("Rim Outer", Range(0, 1)) = 0.56
         _BoundaryNoiseStrength ("Boundary Noise Strength", Range(0, 0.2)) = 0.025
         _BoundaryNoiseScale ("Boundary Noise Scale", Range(0.2, 8)) = 2.0
+        [HideInInspector] _LiquidLightingTint ("Liquid Lighting Tint", Color) = (1, 1, 1, 1)
+        [HideInInspector] _LiquidLightingBrightness ("Liquid Lighting Brightness", Float) = 1
+        [HideInInspector] _LiquidLightingOpacityMultiplier ("Liquid Lighting Opacity Multiplier", Float) = 1
+        [HideInInspector] _LiquidSceneExposure ("Liquid Scene Exposure", Float) = 1
+        _DarkVisibilityBias ("Dark Visibility Bias", Range(0, 1)) = 0.16
+        _DarkColorPower ("Dark Color Power", Range(0.5, 6)) = 3.0
+        _DarkAlphaPower ("Dark Alpha Power", Range(0.5, 6)) = 2.6
+        _DirectLightVisibilityScale ("Direct Light Visibility Scale", Range(0, 2)) = 1.0
     }
 
     SubShader
@@ -71,6 +79,14 @@ Shader "RobotVacuumSim/Liquid/Light Aware Contact Rim"
                 float _RimOuter;
                 float _BoundaryNoiseStrength;
                 float _BoundaryNoiseScale;
+                float4 _LiquidLightingTint;
+                float _LiquidLightingBrightness;
+                float _LiquidLightingOpacityMultiplier;
+                float _LiquidSceneExposure;
+                float _DarkVisibilityBias;
+                float _DarkColorPower;
+                float _DarkAlphaPower;
+                float _DirectLightVisibilityScale;
             CBUFFER_END
 
             float Luma(float3 color)
@@ -127,6 +143,7 @@ Shader "RobotVacuumSim/Liquid/Light Aware Contact Rim"
                 float2 accumulatedLightDir = 0.0;
                 float3 accumulatedLightColor = 0.0;
                 float accumulatedStrength = 0.0;
+                float additionalVisibilityStrength = 0.0;
 
                 Light mainLight = GetMainLight();
                 float mainStrength = max(0.0, Luma(mainLight.color.rgb)) * mainLight.distanceAttenuation * mainLight.shadowAttenuation;
@@ -144,6 +161,7 @@ Shader "RobotVacuumSim/Liquid/Light Aware Contact Rim"
                     accumulatedLightDir += additionalLight.direction.xz * additionalStrength;
                     accumulatedLightColor += additionalLight.color.rgb * additionalStrength;
                     accumulatedStrength += additionalStrength;
+                    additionalVisibilityStrength += additionalStrength;
                 }
                 #endif
 
@@ -161,10 +179,21 @@ Shader "RobotVacuumSim/Liquid/Light Aware Contact Rim"
 
                 float shadowAlpha = rimBand * (_BaseShadowAlpha + _ShadowDirectionalBoost * shadowSide) * (0.35 + lightStrength * 0.65);
                 float highlightAlpha = rimBand * _HighlightAlpha * lightSide * lightStrength;
-                float totalAlpha = saturate(shadowAlpha + highlightAlpha);
+                float sceneExposure = saturate(_LiquidSceneExposure);
+                float indirectExposure = saturate(max(sceneExposure * (0.35 + sceneExposure * 0.65), lightStrength * 0.35));
+                float sceneColorVisibility = pow(indirectExposure, max(0.01, _DarkColorPower)) *
+                    lerp(_DarkVisibilityBias, 1.0, indirectExposure);
+                float sceneAlphaVisibility = pow(indirectExposure, max(0.01, _DarkAlphaPower)) *
+                    lerp(_DarkVisibilityBias, 1.0, indirectExposure);
+                float directVisibility = saturate(additionalVisibilityStrength * _LightResponse * _DirectLightVisibilityScale);
+                float colorVisibility = saturate(max(sceneColorVisibility, directVisibility));
+                float alphaVisibility = saturate(max(sceneAlphaVisibility, directVisibility));
+                float rawAlpha = shadowAlpha + highlightAlpha;
+                float totalAlpha = saturate(rawAlpha * alphaVisibility * max(0.0, _LiquidLightingOpacityMultiplier));
 
-                float highlightMix = saturate(highlightAlpha / max(totalAlpha, 1e-5));
+                float highlightMix = saturate(highlightAlpha / max(rawAlpha, 1e-5));
                 float3 rimColor = lerp(_ShadowColor.rgb, _HighlightColor.rgb * lightColor, highlightMix);
+                rimColor *= _LiquidLightingTint.rgb * max(0.0, _LiquidLightingBrightness) * colorVisibility;
 
                 return half4(rimColor, totalAlpha);
             }

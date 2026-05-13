@@ -8,13 +8,19 @@ public class LiquidRandomizer : MonoBehaviour
     public GameObject[] liquidPrefabs;
 
     [Header("Spawn Settings")]
+    [Range(1, 20)]
     public int liquidCountMin = 2;
+    [Range(1, 20)]
     public int liquidCountMax = 5;
     public Transform liquidParent;
 
     [Header("Size Randomization")]
-    public float scaleMin = 0.4f;
-    public float scaleMax = 1.2f;
+    public float scaleMin = 1f;
+    public float scaleMax = 1.6f;
+
+    [Header("Surface Placement")]
+    [Min(0f)]
+    public float spawnHeightOffset = 0.004f;
 
     [Header("Room Bounds")]
     public Vector3 roomCenter = Vector3.zero;
@@ -51,6 +57,8 @@ public class LiquidRandomizer : MonoBehaviour
         float minZ = roomCenter.z - roomSize.y * 0.5f + wallMargin;
         float maxZ = roomCenter.z + roomSize.y * 0.5f - wallMargin;
 
+        liquidCountMin = Mathf.Clamp(liquidCountMin, 1, 20);
+        liquidCountMax = Mathf.Clamp(liquidCountMax, liquidCountMin, 20);
         int count = Random.Range(liquidCountMin, liquidCountMax + 1);
         List<Vector3> placedPositions = new List<Vector3>();
 
@@ -58,32 +66,38 @@ public class LiquidRandomizer : MonoBehaviour
             Vector3 spawnPosition = Vector3.zero;
             bool found = false;
 
-            for (int attempt = 0; attempt < maxRetries; attempt++) {
-                float x = Random.Range(minX, maxX);
-                float z = Random.Range(minZ, maxZ);
-                Vector3 candidate = new Vector3(x, 0f, z);
+            for (int spacingPass = 0; spacingPass < 4 && !found; spacingPass++) {
+                float requiredDistance = minDistanceBetweenLiquids * (spacingPass == 0 ? 1f : spacingPass == 1 ? 0.65f : spacingPass == 2 ? 0.35f : 0f);
+                for (int attempt = 0; attempt < maxRetries; attempt++) {
+                    float x = Random.Range(minX, maxX);
+                    float z = Random.Range(minZ, maxZ);
+                    Vector3 candidate = new Vector3(x, 0f, z);
 
-                if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas)) {
-                    continue;
-                }
-
-                Vector3 position = new Vector3(hit.position.x, 0.001f, hit.position.z);
-
-                bool tooClose = false;
-                foreach (Vector3 placedPosition in placedPositions) {
-                    if (Vector3.Distance(position, placedPosition) < minDistanceBetweenLiquids) {
-                        tooClose = true;
-                        break;
+                    if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas)) {
+                        continue;
                     }
-                }
 
-                if (tooClose) {
-                    continue;
-                }
+                    Vector3 position = new Vector3(
+                        hit.position.x,
+                        hit.position.y + spawnHeightOffset,
+                        hit.position.z);
 
-                spawnPosition = position;
-                found = true;
-                break;
+                    bool tooClose = false;
+                    foreach (Vector3 placedPosition in placedPositions) {
+                        if (Vector3.Distance(position, placedPosition) < requiredDistance) {
+                            tooClose = true;
+                            break;
+                        }
+                    }
+
+                    if (tooClose) {
+                        continue;
+                    }
+
+                    spawnPosition = position;
+                    found = true;
+                    break;
+                }
             }
 
             if (!found) {
@@ -100,7 +114,9 @@ public class LiquidRandomizer : MonoBehaviour
                 spawnRotation,
                 liquidParent);
 
-            float scale = Random.Range(scaleMin, scaleMax);
+            float minScale = Mathf.Min(scaleMin, scaleMax);
+            float maxScale = Mathf.Max(scaleMin, scaleMax);
+            float scale = Random.Range(minScale, maxScale);
             Vector3 originalScale = spawned.transform.localScale;
             spawned.transform.localScale = new Vector3(
                 originalScale.x * scale,

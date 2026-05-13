@@ -4,6 +4,9 @@ using UnityEngine.AI;
 
 public class BoustrophedonNavigator : MonoBehaviour
 {
+    [Header("Debug Visualization")]
+    [SerializeField] private bool showGizmos = false;
+
     [SerializeField] private float rowSpacing = 0.5f;
     [SerializeField] private float marginFromWall = 0.3f;
     [SerializeField] private bool enableWallFollowFirst = false;
@@ -164,6 +167,10 @@ public class BoustrophedonNavigator : MonoBehaviour
 
     private void OnDrawGizmos()
     {
+        if (!showGizmos) {
+            return;
+        }
+
         if ((_rows == null || _rows.Count == 0) && TryGetFloorBounds(out Vector3 center, out Vector2 size)) {
             _roomCenter = center;
             _roomSize = size;
