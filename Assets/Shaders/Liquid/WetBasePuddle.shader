@@ -9,6 +9,13 @@ Shader "RobotVacuumSim/Liquid/Wet Base Puddle"
         _BoundaryNoiseStrength ("Boundary Noise Strength", Range(0, 0.3)) = 0.045
         _BoundaryNoiseScale ("Boundary Noise Scale", Range(0.2, 8)) = 2.0
         _TileLinePreserve ("Tile Line Preserve", Range(0, 1)) = 0.35
+        [HideInInspector] _LiquidLightingTint ("Liquid Lighting Tint", Color) = (1, 1, 1, 1)
+        [HideInInspector] _LiquidLightingBrightness ("Liquid Lighting Brightness", Float) = 1
+        [HideInInspector] _LiquidLightingOpacityMultiplier ("Liquid Lighting Opacity Multiplier", Float) = 1
+        [HideInInspector] _LiquidSceneExposure ("Liquid Scene Exposure", Float) = 1
+        _DarkVisibilityBias ("Dark Visibility Bias", Range(0, 1)) = 0.12
+        _DarkColorPower ("Dark Color Power", Range(0.5, 6)) = 3.4
+        _DarkAlphaPower ("Dark Alpha Power", Range(0.5, 6)) = 3.0
     }
 
     SubShader
@@ -59,6 +66,13 @@ Shader "RobotVacuumSim/Liquid/Wet Base Puddle"
                 float _BoundaryNoiseStrength;
                 float _BoundaryNoiseScale;
                 float _TileLinePreserve;
+                float4 _LiquidLightingTint;
+                float _LiquidLightingBrightness;
+                float _LiquidLightingOpacityMultiplier;
+                float _LiquidSceneExposure;
+                float _DarkVisibilityBias;
+                float _DarkColorPower;
+                float _DarkAlphaPower;
             CBUFFER_END
 
             float Hash21(float2 p)
@@ -101,9 +115,15 @@ Shader "RobotVacuumSim/Liquid/Wet Base Puddle"
                 // Keep the center subtly dark and fade toward the edge, so the upper water layer can define the rim.
                 float centerMask = 1.0 - smoothstep(_EdgeFadeStart, _EdgeFadeEnd, radial);
                 float softInterior = lerp(centerMask, sqrt(saturate(centerMask)), _TileLinePreserve);
-                float alpha = saturate(_WetAlpha * softInterior);
+                float sceneExposure = saturate(_LiquidSceneExposure);
+                float indirectExposure = saturate(sceneExposure * (0.35 + sceneExposure * 0.65));
+                float colorVisibility = pow(indirectExposure, max(0.01, _DarkColorPower)) *
+                    lerp(_DarkVisibilityBias, 1.0, indirectExposure) * max(0.0, _LiquidLightingBrightness);
+                float alphaVisibility = pow(indirectExposure, max(0.01, _DarkAlphaPower)) *
+                    lerp(_DarkVisibilityBias, 1.0, indirectExposure) * max(0.0, _LiquidLightingBrightness);
+                float alpha = saturate(_WetAlpha * softInterior * alphaVisibility * max(0.0, _LiquidLightingOpacityMultiplier));
 
-                return half4(_WetColor.rgb, alpha);
+                return half4(_WetColor.rgb * _LiquidLightingTint.rgb * colorVisibility, alpha);
             }
             ENDHLSL
         }

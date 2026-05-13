@@ -83,7 +83,7 @@ public class SimulationManager : MonoBehaviour
     public bool preferSegmentationMaskOverlay = true;
     public bool enableGroundTruthBoundingBoxes = true;
     public bool enableModelPredictionBoundingBoxes = true;
-    public float robotViewAnalysisInterval = 0.12f;
+    public float robotViewAnalysisInterval = 0.5f;
 
     [Header("Robot View Dataset Capture")]
     public bool enableRobotViewDatasetCapture = false;
@@ -92,13 +92,17 @@ public class SimulationManager : MonoBehaviour
     public KeyCode captureSingleRobotViewFrameKey = KeyCode.F8;
     public KeyCode toggleContinuousDatasetCaptureKey = KeyCode.F9;
     public string datasetCaptureFolderName = "RobotViewCaptures";
+    public Vector2Int datasetExportResolution = new Vector2Int(512, 512);
 
     [Header("Robot Detection Loop")]
     public bool notifyRobotControllerFromPredictions = true;
-    public bool notifyRobotControllerFromGroundTruth = true;
-    public bool suppressGroundTruthDetectionWhenPredictionsExist = true;
+    public bool notifyRobotControllerFromGroundTruth = false;
+    public bool suppressGroundTruthDetectionWhenPredictionsExist = false;
     public bool driveSegmentationInferenceFromRobotViewAnalysis = true;
-    [Range(0.0005f, 0.25f)] public float groundTruthDetectionMinNormalizedArea = 0.008f;
+    public bool allowRobotViewSegmentationInference = false;
+    [Range(0.0005f, 0.25f)] public float groundTruthDetectionMinNormalizedArea = 0.018f;
+    [Range(0f, 0.2f)] public float groundTruthDetectionViewMargin = 0.025f;
+    public float groundTruthDetectionMaxDistance = 3.0f;
     public bool autoCaptureOnRobotDetection = false;
 
     [Header("State (Read Only)")]
@@ -127,6 +131,7 @@ public class SimulationManager : MonoBehaviour
     private IReadOnlyList<YoloDetectionResult> latestPredictionResults;
     private RobotViewSegmentationResult latestSegmentationResult;
     private readonly List<YoloDetectionResult> segmentationDetectionScratch = new List<YoloDetectionResult>();
+    private readonly List<YoloDetectionResult> robotStopDetectionScratch = new List<YoloDetectionResult>();
 
     private float nextRobotViewAnalysisTime;
     private float nextRobotViewCaptureTime;
@@ -134,6 +139,45 @@ public class SimulationManager : MonoBehaviour
     public RobotViewAnalysisResult LatestRobotViewAnalysis => latestRobotViewAnalysis;
     public IReadOnlyList<YoloDetectionResult> LatestPredictionResults => latestPredictionResults;
     public RobotViewSegmentationResult LatestSegmentationResult => latestSegmentationResult;
+    public bool HasLastRobotStopDetection { get; private set; }
+    public YoloDetectionResult LastRobotStopDetection { get; private set; }
+    public int OnnxDetectionCount { get; private set; }
+    public bool HasLastOnnxDetection { get; private set; }
+    public YoloDetectionResult LastOnnxDetection { get; private set; }
+
+    public void SetRobotViewSegmentationInferenceEnabled(bool enabled)
+    {
+        allowRobotViewSegmentationInference = enabled;
+        BindInferenceReferences();
+        if (robotViewSegmentationDetector != null) {
+            robotViewSegmentationDetector.SetInferenceEnabled(enabled);
+        }
+    }
+
+    public void ResetRobotViewSegmentationRuntimeStats()
+    {
+        BindInferenceReferences();
+        if (robotViewSegmentationDetector != null) {
+            robotViewSegmentationDetector.ResetRuntimeStats();
+        }
+    }
+
+    public bool CanRunRobotViewSegmentationInference()
+    {
+        if (!allowRobotViewSegmentationInference) {
+            return false;
+        }
+
+        if (Mathf.Approximately(Time.timeScale, 0f)) {
+            return false;
+        }
+
+        if (robotMovement != null && robotMovement.IsLiquidCurrentlyDetected) {
+            return false;
+        }
+
+        return true;
+    }
 
     void Awake()
     {
@@ -176,7 +220,7 @@ public class SimulationManager : MonoBehaviour
             RefreshRobotViewAnalysis(force: true);
         }
 
-        if (ShouldAnalyzeRobotView() && Time.unscaledTime >= nextRobotViewAnalysisTime) {
+        if (ShouldAnalyzeRobotView() && Time.time >= nextRobotViewAnalysisTime) {
             RefreshRobotViewAnalysis(force: false);
         }
 
@@ -366,6 +410,11 @@ public class SimulationManager : MonoBehaviour
     public void InitializeScenario()
     {
         BindInferenceReferences();
+        HasLastRobotStopDetection = false;
+        LastRobotStopDetection = default;
+        OnnxDetectionCount = 0;
+        HasLastOnnxDetection = false;
+        LastOnnxDetection = default;
 
         if (rebuildEnvironmentOnStart && roomBuilder != null) {
             roomBuilder.BuildRoom();
@@ -386,6 +435,8 @@ public class SimulationManager : MonoBehaviour
             if (applyLightingOnStart) {
                 RandomizeLighting();
             }
+
+            RandomizeFloor();
 
             if (spawnFurnitureOnStart) {
                 RandomizeFurniture();
@@ -414,6 +465,7 @@ public class SimulationManager : MonoBehaviour
             }
 
             robotViewSegmentationDetector.Initialize();
+            robotViewSegmentationDetector.SetInferenceEnabled(allowRobotViewSegmentationInference);
         }
 
         BindRobotDetectionEvents();
@@ -496,7 +548,7 @@ public class SimulationManager : MonoBehaviour
 
         if (datasetCaptureService == null) {
             string rootDirectory = Path.Combine(Application.dataPath, "StreamingAssets", "Logs", datasetCaptureFolderName);
-            datasetCaptureService = new RobotViewDatasetCaptureService(rootDirectory);
+            datasetCaptureService = new RobotViewDatasetCaptureService(rootDirectory, true, ResolveDatasetExportResolution());
             datasetCaptureService.WriteSessionConfig(BuildExperimentConditionRecord(debugTexture));
             Debug.Log($"Robot View dataset session started: {datasetCaptureService.SessionDirectory}");
         }
@@ -605,7 +657,7 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
-        if (!force && Time.unscaledTime < nextRobotViewAnalysisTime) {
+        if (!force && Time.time < nextRobotViewAnalysisTime) {
             return;
         }
 
@@ -616,11 +668,14 @@ public class SimulationManager : MonoBehaviour
         latestRobotViewAnalysis = robotViewAnalyzer.Analyze(captureCamera, debugTexture);
         latestPredictionResults = ResolveLatestPredictionResults();
         latestSegmentationResult = ResolveLatestSegmentationResult();
-        if (driveSegmentationInferenceFromRobotViewAnalysis && robotViewSegmentationDetector != null && robotViewSegmentationDetector.HasValidModel) {
+        if (driveSegmentationInferenceFromRobotViewAnalysis
+            && CanRunRobotViewSegmentationInference()
+            && robotViewSegmentationDetector != null
+            && robotViewSegmentationDetector.HasValidModel) {
             robotViewSegmentationDetector.RunInference(latestRobotViewAnalysis);
         }
 
-        nextRobotViewAnalysisTime = Time.unscaledTime + Mathf.Max(0.02f, robotViewAnalysisInterval);
+        nextRobotViewAnalysisTime = Time.time + Mathf.Max(0.02f, robotViewAnalysisInterval);
         RefreshRobotViewDisplayTargets();
 
         bool showAnalysisOverlay = showRobotViewAnalysisOverlay;
@@ -663,20 +718,16 @@ public class SimulationManager : MonoBehaviour
             boxRect.offsetMax = Vector2.zero;
 
             Image boxImage = boxObject.GetComponent<Image>();
-            Outline outline = boxObject.GetComponent<Outline>();
             Text label = boxObject.GetComponentInChildren<Text>(true);
 
             Color labelColor = detection.debugColor;
-            labelColor.a = 0.14f;
+            labelColor.a = 0f;
             boxImage.color = labelColor;
 
-            Color outlineColor = detection.debugColor;
-            outlineColor.a = 0.95f;
-            outline.effectColor = outlineColor;
+            SetBoundingBoxBorderColor(boxObject.transform, detection.debugColor);
 
             if (label != null) {
-                label.text = $"GT {detection.label}";
-                label.color = Color.white;
+                label.gameObject.SetActive(false);
             }
         }
 
@@ -712,16 +763,14 @@ public class SimulationManager : MonoBehaviour
             boxRect.offsetMax = Vector2.zero;
 
             Image boxImage = boxObject.GetComponent<Image>();
-            Outline outline = boxObject.GetComponent<Outline>();
             Text label = boxObject.GetComponentInChildren<Text>(true);
 
-            Color baseColor = new Color(0.18f, 0.95f, 1f, 0.08f);
+            Color baseColor = new Color(0.18f, 0.95f, 1f, 0f);
             boxImage.color = baseColor;
-            outline.effectColor = new Color(0.18f, 0.95f, 1f, 0.98f);
+            SetBoundingBoxBorderColor(boxObject.transform, new Color(0.18f, 0.95f, 1f, 0.98f));
 
             if (label != null) {
-                label.text = $"PRED {prediction.label} {(prediction.confidence * 100f):F1}%";
-                label.color = new Color(0.9f, 1f, 1f, 1f);
+                label.gameObject.SetActive(false);
             }
         }
 
@@ -759,8 +808,7 @@ public class SimulationManager : MonoBehaviour
         Image boxImage = boxObject.AddComponent<Image>();
         boxImage.raycastTarget = false;
 
-        Outline outline = boxObject.AddComponent<Outline>();
-        outline.effectDistance = new Vector2(2f, -2f);
+        CreateBoundingBoxBorder(rectTransform, Color.white, 2f);
 
         RectTransform labelRect = CreateUiElement("Label", boxObject.transform).GetComponent<RectTransform>();
         labelRect.anchorMin = new Vector2(0f, 1f);
@@ -776,6 +824,47 @@ public class SimulationManager : MonoBehaviour
         label.raycastTarget = false;
 
         return boxObject;
+    }
+
+    void CreateBoundingBoxBorder(RectTransform parent, Color color, float thickness)
+    {
+        CreateBoundingBoxBorderLine(parent, "BorderTop", color, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -thickness), Vector2.zero);
+        CreateBoundingBoxBorderLine(parent, "BorderBottom", color, Vector2.zero, new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, thickness));
+        CreateBoundingBoxBorderLine(parent, "BorderLeft", color, Vector2.zero, new Vector2(0f, 1f), Vector2.zero, new Vector2(thickness, 0f));
+        CreateBoundingBoxBorderLine(parent, "BorderRight", color, new Vector2(1f, 0f), Vector2.one, new Vector2(-thickness, 0f), Vector2.zero);
+    }
+
+    void CreateBoundingBoxBorderLine(RectTransform parent, string objectName, Color color, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
+    {
+        RectTransform line = CreateUiElement(objectName, parent).GetComponent<RectTransform>();
+        line.anchorMin = anchorMin;
+        line.anchorMax = anchorMax;
+        line.offsetMin = offsetMin;
+        line.offsetMax = offsetMax;
+
+        Image image = line.gameObject.AddComponent<Image>();
+        image.color = color;
+        image.raycastTarget = false;
+    }
+
+    void SetBoundingBoxBorderColor(Transform boxTransform, Color color)
+    {
+        Color borderColor = color;
+        borderColor.a = Mathf.Max(borderColor.a, 0.95f);
+
+        SetBoundingBoxBorderLineColor(boxTransform, "BorderTop", borderColor);
+        SetBoundingBoxBorderLineColor(boxTransform, "BorderBottom", borderColor);
+        SetBoundingBoxBorderLineColor(boxTransform, "BorderLeft", borderColor);
+        SetBoundingBoxBorderLineColor(boxTransform, "BorderRight", borderColor);
+    }
+
+    void SetBoundingBoxBorderLineColor(Transform boxTransform, string lineName, Color color)
+    {
+        Transform line = boxTransform != null ? boxTransform.Find(lineName) : null;
+        Image image = line != null ? line.GetComponent<Image>() : null;
+        if (image != null) {
+            image.color = color;
+        }
     }
 
     GameObject CreateUiElement(string elementName, Transform parent)
@@ -1077,7 +1166,17 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
-        bool accepted = robotMovement.NotifyDetection(detections);
+        IReadOnlyList<YoloDetectionResult> readyDetections = FilterDetectionsReadyForRobotStop(detections);
+        if (readyDetections.Count == 0) {
+            return;
+        }
+
+        bool accepted = robotMovement.NotifyDetection(readyDetections);
+        if (accepted) {
+            RememberRobotStopDetection(readyDetections);
+            RememberOnnxDetection(readyDetections);
+            SetRobotViewSegmentationInferenceEnabled(false);
+        }
         if (!accepted || !autoCaptureOnRobotDetection) {
             return;
         }
@@ -1094,7 +1193,17 @@ public class SimulationManager : MonoBehaviour
         }
 
         IReadOnlyList<YoloDetectionResult> detections = ConvertSegmentationResultToDetections(result);
-        bool accepted = robotMovement.NotifyDetection(detections);
+        IReadOnlyList<YoloDetectionResult> readyDetections = FilterDetectionsReadyForRobotStop(detections);
+        if (readyDetections.Count == 0) {
+            return;
+        }
+
+        bool accepted = robotMovement.NotifyDetection(readyDetections);
+        if (accepted) {
+            RememberRobotStopDetection(readyDetections);
+            RememberOnnxDetection(readyDetections);
+            SetRobotViewSegmentationInferenceEnabled(false);
+        }
         if (!accepted || !autoCaptureOnRobotDetection) {
             return;
         }
@@ -1109,7 +1218,7 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
-        if (suppressGroundTruthDetectionWhenPredictionsExist && HasModelDetection()) {
+        if (suppressGroundTruthDetectionWhenPredictionsExist && HasReadyModelDetection()) {
             return;
         }
 
@@ -1119,6 +1228,9 @@ public class SimulationManager : MonoBehaviour
         }
 
         bool accepted = robotMovement.NotifyDetection(convertedDetections);
+        if (accepted) {
+            RememberRobotStopDetection(convertedDetections);
+        }
         if (!accepted || !autoCaptureOnRobotDetection) {
             return;
         }
@@ -1137,7 +1249,7 @@ public class SimulationManager : MonoBehaviour
             RobotViewLiquidDetection detection = analysisResult.detections[i];
             Rect normalizedRect = ToRect(detection.normalizedRect);
             float normalizedArea = normalizedRect.width * normalizedRect.height;
-            if (normalizedArea < groundTruthDetectionMinNormalizedArea) {
+            if (!IsGroundTruthDetectionReadyForRobotStop(detection, normalizedRect, normalizedArea)) {
                 continue;
             }
 
@@ -1146,17 +1258,150 @@ public class SimulationManager : MonoBehaviour
                 classIndex = i,
                 confidence = Mathf.Clamp01(Mathf.Lerp(0.72f, 0.98f, Mathf.InverseLerp(groundTruthDetectionMinNormalizedArea, 0.12f, normalizedArea))),
                 normalizedRect = normalizedRect,
-                pixelRect = ToRect(detection.pixelRect)
+                pixelRect = ToRect(detection.pixelRect),
+                hasWorldPosition = true,
+                worldPosition = detection.worldPosition
             });
         }
 
         return results;
     }
 
-    bool HasModelDetection()
+    void RememberRobotStopDetection(IReadOnlyList<YoloDetectionResult> detections)
     {
-        return (latestPredictionResults != null && latestPredictionResults.Count > 0)
-            || (latestSegmentationResult != null && latestSegmentationResult.HasLiquid);
+        if (detections == null || detections.Count == 0) {
+            return;
+        }
+
+        int bestIndex = 0;
+        float bestScore = DetectionDashboardScore(detections[0]);
+        for (int i = 1; i < detections.Count; i++) {
+            float score = DetectionDashboardScore(detections[i]);
+            if (score > bestScore) {
+                bestScore = score;
+                bestIndex = i;
+            }
+        }
+
+        LastRobotStopDetection = detections[bestIndex];
+        HasLastRobotStopDetection = true;
+    }
+
+    void RememberOnnxDetection(IReadOnlyList<YoloDetectionResult> detections)
+    {
+        if (detections == null || detections.Count == 0) {
+            return;
+        }
+
+        int bestIndex = 0;
+        float bestScore = DetectionDashboardScore(detections[0]);
+        for (int i = 1; i < detections.Count; i++) {
+            float score = DetectionDashboardScore(detections[i]);
+            if (score > bestScore) {
+                bestScore = score;
+                bestIndex = i;
+            }
+        }
+
+        LastOnnxDetection = detections[bestIndex];
+        HasLastOnnxDetection = true;
+        OnnxDetectionCount++;
+    }
+
+    float DetectionDashboardScore(YoloDetectionResult detection)
+    {
+        float area = Mathf.Max(0f, detection.normalizedRect.width * detection.normalizedRect.height);
+        float confidence = detection.confidence >= 0f ? detection.confidence : 0.75f;
+        return confidence * 0.65f + area * 4f;
+    }
+
+    IReadOnlyList<YoloDetectionResult> FilterDetectionsReadyForRobotStop(IReadOnlyList<YoloDetectionResult> detections)
+    {
+        robotStopDetectionScratch.Clear();
+        if (detections == null) {
+            return robotStopDetectionScratch;
+        }
+
+        for (int i = 0; i < detections.Count; i++) {
+            YoloDetectionResult detection = detections[i];
+            if (IsDetectionReadyForRobotStop(detection)) {
+                robotStopDetectionScratch.Add(detection);
+            }
+        }
+
+        return robotStopDetectionScratch;
+    }
+
+    bool IsDetectionReadyForRobotStop(YoloDetectionResult detection)
+    {
+        Rect rect = detection.normalizedRect;
+        float normalizedArea = Mathf.Max(0f, rect.width) * Mathf.Max(0f, rect.height);
+        if (normalizedArea < groundTruthDetectionMinNormalizedArea) {
+            return false;
+        }
+
+        float margin = Mathf.Clamp01(groundTruthDetectionViewMargin);
+        if (rect.xMin < margin || rect.xMax > 1f - margin || rect.yMin < margin || rect.yMax > 1f - margin) {
+            return false;
+        }
+
+        if (detection.hasWorldPosition && groundTruthDetectionMaxDistance > 0f) {
+            Camera robotCamera = ResolveRobotViewCamera();
+            if (robotCamera != null && Vector3.Distance(robotCamera.transform.position, detection.worldPosition) > groundTruthDetectionMaxDistance) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool IsGroundTruthDetectionReadyForRobotStop(RobotViewLiquidDetection detection, Rect normalizedRect, float normalizedArea)
+    {
+        if (detection == null) {
+            return false;
+        }
+
+        if (normalizedArea < groundTruthDetectionMinNormalizedArea) {
+            return false;
+        }
+
+        float margin = Mathf.Clamp01(groundTruthDetectionViewMargin);
+        if (normalizedRect.xMin < margin || normalizedRect.xMax > 1f - margin
+            || normalizedRect.yMin < margin || normalizedRect.yMax > 1f - margin) {
+            return false;
+        }
+
+        Camera robotCamera = ResolveRobotViewCamera();
+        if (robotCamera != null && groundTruthDetectionMaxDistance > 0f) {
+            float distance = Vector3.Distance(robotCamera.transform.position, detection.worldPosition);
+            if (distance > groundTruthDetectionMaxDistance) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool HasReadyModelDetection()
+    {
+        if (latestPredictionResults != null) {
+            for (int i = 0; i < latestPredictionResults.Count; i++) {
+                if (IsDetectionReadyForRobotStop(latestPredictionResults[i])) {
+                    return true;
+                }
+            }
+        }
+
+        if (latestSegmentationResult != null && latestSegmentationResult.HasLiquid) {
+            IReadOnlyList<YoloDetectionResult> segmentationDetections = ConvertSegmentationResultToDetections(latestSegmentationResult);
+            for (int i = 0; i < segmentationDetections.Count; i++) {
+                if (IsDetectionReadyForRobotStop(segmentationDetections[i])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     IReadOnlyList<YoloDetectionResult> ConvertSegmentationResultToDetections(RobotViewSegmentationResult result)
@@ -1168,7 +1413,7 @@ public class SimulationManager : MonoBehaviour
 
         Rect normalizedRect = result.normalizedBounds;
         segmentationDetectionScratch.Add(new YoloDetectionResult {
-            label = string.IsNullOrEmpty(result.modelType) ? "Liquid" : result.modelType,
+            label = "Liquid",
             classIndex = 0,
             confidence = result.confidence,
             normalizedRect = normalizedRect,
@@ -1206,9 +1451,13 @@ public class SimulationManager : MonoBehaviour
             outputName = segmentationConfig != null ? segmentationConfig.outputName : string.Empty,
             outputMode = outputMode,
             lightingProfileName = lightingManager != null && lightingManager.activeProfile != null ? lightingManager.activeProfile.displayName : string.Empty,
+            lightingTemperatureMode = lightingManager != null ? lightingManager.ActiveTemperatureLabel : string.Empty,
+            lightingColorTemperatureKelvin = lightingManager != null ? lightingManager.AppliedColorTemperature : 0f,
             activeLiquidCount = CountTaggedLiquids(),
             robotViewWidth = robotViewTexture != null ? robotViewTexture.width : 0,
             robotViewHeight = robotViewTexture != null ? robotViewTexture.height : 0,
+            datasetExportWidth = ResolveDatasetExportResolution().x,
+            datasetExportHeight = ResolveDatasetExportResolution().y,
             segmentationPrimary = robotViewSegmentationDetector != null && robotViewSegmentationDetector.HasValidModel,
             yoloFallbackAvailable = robotViewYoloDetector != null && robotViewYoloDetector.HasValidModel
         };
@@ -1233,6 +1482,13 @@ public class SimulationManager : MonoBehaviour
         return segmentationConfig != null
             ? $"{segmentationConfig.inputResolution.x}x{segmentationConfig.inputResolution.y}"
             : string.Empty;
+    }
+
+    Vector2Int ResolveDatasetExportResolution()
+    {
+        int width = Mathf.Max(1, datasetExportResolution.x);
+        int height = Mathf.Max(1, datasetExportResolution.y);
+        return new Vector2Int(width, height);
     }
 }
 

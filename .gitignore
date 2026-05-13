@@ -8,6 +8,8 @@ UserSettings/
 .vs/
 Assets/StreamingAssets/Logs/RobotViewCaptures/
 _ArchivedRobotViewCaptures/
+RobotViewOnnxTestCaptures/
+unity_onnx_package/
 
 *.csproj
 *.unityproj

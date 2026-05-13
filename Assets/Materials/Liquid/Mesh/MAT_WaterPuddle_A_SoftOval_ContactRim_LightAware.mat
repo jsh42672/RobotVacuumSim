@@ -31,6 +31,10 @@ Material:
     - _BoundaryNoiseStrength: 0.025
     - _HighlightAlpha: 0.04
     - _LightResponse: 1
+    - _DarkAlphaPower: 1
+    - _DarkColorPower: 1.15
+    - _DarkVisibilityBias: 0.34
+    - _DirectLightVisibilityScale: 1.35
     - _RimInner: 0.36
     - _RimOuter: 0.59
     - _RimPeak: 0.47

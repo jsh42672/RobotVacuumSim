@@ -11,6 +11,24 @@ public enum RobotState
     Action
 }
 
+public struct RobotLiquidDetectionInfo
+{
+    public int sequence;
+    public string liquidType;
+    public string liquidObjectName;
+    public string sourceLabel;
+    public float confidence;
+    public Vector3 worldPosition;
+    public bool hasObject;
+
+    public string ToLogString()
+    {
+        string type = string.IsNullOrEmpty(liquidType) ? "액체" : liquidType;
+        string confidenceText = confidence >= 0f ? $", 신뢰도: {confidence * 100f:F0}%" : "";
+        return $"탐지됨 (X: {worldPosition.x:F2}, Z: {worldPosition.z:F2}, 액체: {type}{confidenceText})";
+    }
+}
+
 [RequireComponent(typeof(NavMeshAgent))]
 public class BasicRobotNavMovement : MonoBehaviour
 {
@@ -43,9 +61,13 @@ public class BasicRobotNavMovement : MonoBehaviour
     public float detectionRadius = 0.4f;
     public LayerMask liquidLayer = ~0;
     public string liquidTag = "Liquid";
+    public bool enablePhysicalLiquidContactDetection = false;
+    public float predictionLiquidAssociationRadius = 4.0f;
+    public float worldDetectionAssociationRadius = 1.25f;
 
     [Header("Action Pause")]
     public float actionPauseDuration = 2.0f;
+    public bool autoResumeAfterLiquidDetection = true;
 
     [Header("State (Read Only)")]
     [SerializeField] private RobotState state = RobotState.Idle;
@@ -60,6 +82,8 @@ public class BasicRobotNavMovement : MonoBehaviour
     private Vector3 lastPosition;
     private bool liquidCurrentlyDetected;
     private GameObject[] _liquidObjects = new GameObject[0];
+    private readonly HashSet<GameObject> _handledLiquids = new HashSet<GameObject>();
+    private GameObject _currentDetectedLiquid;
     private bool _isBackingUp;
     private float _backupTimer;
     private Coroutine _resumeAfterLiquidDetectionRoutine;
@@ -89,19 +113,28 @@ public class BasicRobotNavMovement : MonoBehaviour
     public bool IsLiquidCurrentlyDetected => liquidCurrentlyDetected;
     public bool IsDebugSpeedBoostEnabled => false;
     public string CurrentStateLabel => state.ToString();
+    public bool IsWaitingForDetectionContinue => liquidCurrentlyDetected && (state == RobotState.Detection || state == RobotState.Action);
+    public RobotLiquidDetectionInfo LastLiquidDetectionInfo { get; private set; }
+    public string LastLiquidDetectionSummary { get; private set; }
+    public int DetectionEventCount { get; private set; }
+    public event System.Action<RobotLiquidDetectionInfo> LiquidDetected;
 
     public void InitializeRobot()
     {
         Debug.Log("[Robot] InitializeRobot() called.");
         DetectRoomBounds();
         InitializeBoustrophedonNavigation(resetPlan: true);
+        ResetLiquidDetectionHistory();
         StartExploring();
     }
 
     [ContextMenu("Start Moving")]
     public void StartMoving() => InitializeRobot();
 
-    public void NotifyDetection(GameObject liquid) => EnterDetection();
+    public void NotifyDetection(GameObject liquid)
+    {
+        EnterDetection(liquid, null, -1f, false, Vector3.zero);
+    }
 
     public bool NotifyDetection(IReadOnlyList<YoloDetectionResult> detections)
     {
@@ -109,8 +142,16 @@ public class BasicRobotNavMovement : MonoBehaviour
             return false;
         }
 
-        EnterDetection();
-        return true;
+        if (state == RobotState.Detection || state == RobotState.Action) {
+            return false;
+        }
+
+        YoloDetectionResult detection = SelectBestDetection(detections);
+        if (!TryResolveLiquidFromDetection(detection, out GameObject liquid)) {
+            return false;
+        }
+
+        return EnterDetection(liquid, detection.label, detection.confidence, detection.hasWorldPosition, detection.worldPosition);
     }
 
     void Awake()
@@ -131,7 +172,7 @@ public class BasicRobotNavMovement : MonoBehaviour
         InitializeBoustrophedonNavigation(resetPlan: true);
         state = RobotState.Idle;
         liquidCurrentlyDetected = false;
-        CacheLiquidObjects();
+        ResetLiquidDetectionHistory();
 
         if (agent != null) {
             agent.isStopped = true;
@@ -139,6 +180,16 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         Debug.Log("[Robot] Start() called. Waiting for InitializeRobot().");
         Invoke(nameof(AutoStart), 2.0f);
+    }
+
+    public void ResetLiquidDetectionHistory()
+    {
+        _handledLiquids.Clear();
+        _currentDetectedLiquid = null;
+        DetectionEventCount = 0;
+        LastLiquidDetectionInfo = default;
+        LastLiquidDetectionSummary = string.Empty;
+        CacheLiquidObjects();
     }
 
     void DetectRoomBounds()
@@ -347,9 +398,9 @@ public class BasicRobotNavMovement : MonoBehaviour
         if (detectionCooldown > 0f) {
             detectionCooldown -= Time.deltaTime;
         }
-        else if (FindLiquidInRange()) {
+        else if (enablePhysicalLiquidContactDetection && TryFindLiquidInRange(out GameObject detectedLiquid)) {
             detectionCooldown = DetectionCooldownDuration;
-            EnterDetection();
+            EnterDetection(detectedLiquid, null, -1f, false, Vector3.zero);
             return;
         }
 
@@ -671,23 +722,57 @@ public class BasicRobotNavMovement : MonoBehaviour
         return false;
     }
 
-    void EnterDetection()
+    public void ContinueAfterLiquidDetection()
     {
-        if (state == RobotState.Detection || state == RobotState.Action) {
+        if (!IsWaitingForDetectionContinue) {
             return;
         }
 
+        if (_resumeAfterLiquidDetectionRoutine != null) {
+            StopCoroutine(_resumeAfterLiquidDetectionRoutine);
+            _resumeAfterLiquidDetectionRoutine = null;
+        }
+
+        _isResumePending = false;
+        liquidCurrentlyDetected = false;
+        _currentDetectedLiquid = null;
+        detectionCooldown = DetectionCooldownDuration;
+        Debug.Log("[Robot] Continuing exploration after UI confirmation.");
+        StartExploring();
+    }
+
+    bool EnterDetection(GameObject liquid, string sourceLabel, float confidence, bool hasWorldPosition, Vector3 detectionWorldPosition)
+    {
+        if (state == RobotState.Detection || state == RobotState.Action) {
+            return false;
+        }
+
+        if (liquid == null) {
+            return false;
+        }
+
+        if (IsLiquidAlreadyHandled(liquid)) {
+            return false;
+        }
+
+        MarkLiquidHandled(liquid);
+        _currentDetectedLiquid = liquid;
         state = RobotState.Detection;
         liquidCurrentlyDetected = true;
         _stateTimer = 0.5f;
+        PublishLiquidDetection(liquid, sourceLabel, confidence, hasWorldPosition, detectionWorldPosition);
 
         if (agent != null && agent.enabled && agent.isOnNavMesh) {
             agent.isStopped = true;
             agent.ResetPath();
         }
 
-        Debug.Log("[Robot] Liquid detected! Stopping.");
-        StartResumeAfterLiquidDetectionTimer();
+        Debug.Log("[Robot] " + LastLiquidDetectionSummary + " Stopping.");
+        if (autoResumeAfterLiquidDetection) {
+            StartResumeAfterLiquidDetectionTimer();
+        }
+
+        return true;
     }
 
     void UpdateDetection()
@@ -722,6 +807,10 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         _stateTimer -= Time.deltaTime;
         if (_stateTimer <= 0f) {
+            if (!autoResumeAfterLiquidDetection) {
+                return;
+            }
+
             if (_isResumePending) {
                 return;
             }
@@ -871,8 +960,10 @@ public class BasicRobotNavMovement : MonoBehaviour
         }
     }
 
-    bool FindLiquidInRange()
+    bool TryFindLiquidInRange(out GameObject liquid)
     {
+        liquid = null;
+
         if (_liquidObjects == null || _liquidObjects.Length == 0) {
             CacheLiquidObjects();
         }
@@ -900,10 +991,16 @@ public class BasicRobotNavMovement : MonoBehaviour
                 continue;
             }
 
+            GameObject liquidRoot = ResolveLiquidRoot(hit.collider);
+            if (liquidRoot == null || IsLiquidAlreadyHandled(liquidRoot)) {
+                continue;
+            }
+
             if (!IsHitInsidePuddleVisualRadius(hit)) {
                 continue;
             }
 
+            liquid = liquidRoot;
             return true;
         }
 
@@ -919,20 +1016,195 @@ public class BasicRobotNavMovement : MonoBehaviour
 
     bool IsLiquidCollider(Collider col)
     {
+        return ResolveLiquidRoot(col) != null;
+    }
+
+    GameObject ResolveLiquidRoot(Collider col)
+    {
         if (col == null || string.IsNullOrEmpty(liquidTag)) {
-            return false;
+            return null;
         }
 
         Transform current = col.transform;
         while (current != null) {
             if (current.CompareTag(liquidTag)) {
-                return true;
+                return current.gameObject;
             }
 
             current = current.parent;
         }
 
-        return false;
+        return null;
+    }
+
+    bool TryResolveLiquidFromDetection(YoloDetectionResult detection, out GameObject liquid)
+    {
+        liquid = null;
+
+        if (detection.hasWorldPosition) {
+            return TryFindNearestUnhandledLiquid(detection.worldPosition, worldDetectionAssociationRadius, out liquid);
+        }
+
+        return TryFindNearestUnhandledLiquid(transform.position, predictionLiquidAssociationRadius, out liquid);
+    }
+
+    bool TryFindNearestUnhandledLiquid(Vector3 origin, float maxDistance, out GameObject liquid)
+    {
+        liquid = null;
+        if (_liquidObjects == null || _liquidObjects.Length == 0) {
+            CacheLiquidObjects();
+        }
+
+        float bestDistance = float.MaxValue;
+        bool foundNull = false;
+
+        for (int i = 0; i < _liquidObjects.Length; i++) {
+            GameObject candidate = _liquidObjects[i];
+            if (candidate == null) {
+                foundNull = true;
+                continue;
+            }
+
+            if (!candidate.activeInHierarchy || IsLiquidAlreadyHandled(candidate)) {
+                continue;
+            }
+
+            Vector3 candidatePosition = ResolveLiquidWorldPosition(candidate);
+            float distance = XZDistance(origin, candidatePosition);
+            if (distance >= bestDistance) {
+                continue;
+            }
+
+            bestDistance = distance;
+            liquid = candidate;
+        }
+
+        if (foundNull) {
+            CacheLiquidObjects();
+        }
+
+        return liquid != null && (maxDistance <= 0f || bestDistance <= maxDistance);
+    }
+
+    YoloDetectionResult SelectBestDetection(IReadOnlyList<YoloDetectionResult> detections)
+    {
+        YoloDetectionResult best = detections[0];
+        float bestScore = DetectionSortScore(best);
+
+        for (int i = 1; i < detections.Count; i++) {
+            YoloDetectionResult candidate = detections[i];
+            float score = DetectionSortScore(candidate);
+            if (score > bestScore) {
+                best = candidate;
+                bestScore = score;
+            }
+        }
+
+        return best;
+    }
+
+    float DetectionSortScore(YoloDetectionResult detection)
+    {
+        float area = Mathf.Max(0f, detection.normalizedRect.width) * Mathf.Max(0f, detection.normalizedRect.height);
+        return detection.confidence + area;
+    }
+
+    bool IsLiquidAlreadyHandled(GameObject liquid)
+    {
+        return liquid != null && _handledLiquids.Contains(liquid);
+    }
+
+    void MarkLiquidHandled(GameObject liquid)
+    {
+        if (liquid != null) {
+            _handledLiquids.Add(liquid);
+        }
+    }
+
+    void PublishLiquidDetection(GameObject liquid, string sourceLabel, float confidence, bool hasWorldPosition, Vector3 detectionWorldPosition)
+    {
+        DetectionEventCount++;
+        Vector3 worldPosition = hasWorldPosition ? detectionWorldPosition : ResolveLiquidWorldPosition(liquid);
+        RobotLiquidDetectionInfo info = new RobotLiquidDetectionInfo {
+            sequence = DetectionEventCount,
+            liquidType = ResolveLiquidType(liquid, sourceLabel),
+            liquidObjectName = liquid != null ? liquid.name : string.Empty,
+            sourceLabel = sourceLabel,
+            confidence = confidence,
+            worldPosition = worldPosition,
+            hasObject = liquid != null
+        };
+
+        LastLiquidDetectionInfo = info;
+        LastLiquidDetectionSummary = info.ToLogString();
+        LiquidDetected?.Invoke(info);
+    }
+
+    Vector3 ResolveLiquidWorldPosition(GameObject liquid)
+    {
+        if (liquid == null) {
+            return transform.position;
+        }
+
+        Renderer[] renderers = liquid.GetComponentsInChildren<Renderer>(false);
+        bool hasBounds = false;
+        Bounds bounds = default;
+        for (int i = 0; i < renderers.Length; i++) {
+            Renderer renderer = renderers[i];
+            if (renderer == null || !renderer.enabled) {
+                continue;
+            }
+
+            if (!hasBounds) {
+                bounds = renderer.bounds;
+                hasBounds = true;
+            }
+            else {
+                bounds.Encapsulate(renderer.bounds);
+            }
+        }
+
+        if (hasBounds) {
+            return bounds.center;
+        }
+
+        return liquid.transform.position;
+    }
+
+    string ResolveLiquidType(GameObject liquid, string sourceLabel)
+    {
+        string source = (liquid != null ? liquid.name : string.Empty) + " " + (sourceLabel ?? string.Empty);
+        if (liquid != null) {
+            Renderer[] renderers = liquid.GetComponentsInChildren<Renderer>(false);
+            for (int i = 0; i < renderers.Length; i++) {
+                Renderer renderer = renderers[i];
+                if (renderer == null || renderer.sharedMaterials == null) {
+                    continue;
+                }
+
+                for (int j = 0; j < renderer.sharedMaterials.Length; j++) {
+                    Material material = renderer.sharedMaterials[j];
+                    if (material != null) {
+                        source += " " + material.name;
+                    }
+                }
+            }
+        }
+
+        string lower = source.ToLowerInvariant();
+        if (lower.Contains("milk") || source.Contains("우유")) return "우유";
+        if (lower.Contains("honey") || source.Contains("꿀")) return "꿀";
+        if (lower.Contains("water") || source.Contains("물")) return "물";
+        if (lower.Contains("aloe")) return "알로에";
+        if (!string.IsNullOrEmpty(sourceLabel) && sourceLabel != liquidTag) return sourceLabel;
+        return "액체";
+    }
+
+    float XZDistance(Vector3 a, Vector3 b)
+    {
+        float dx = a.x - b.x;
+        float dz = a.z - b.z;
+        return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
     bool IsSelfCollider(Collider col)

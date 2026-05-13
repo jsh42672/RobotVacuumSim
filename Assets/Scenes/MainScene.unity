@@ -858,7 +858,7 @@ Light:
   serializedVersion: 13
   m_Type: 1
   m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_Intensity: 2.9535098
+  m_Intensity: 2
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
@@ -1123,6 +1123,7 @@ GameObject:
   - component: {fileID: 539199205}
   - component: {fileID: 539199204}
   - component: {fileID: 539199207}
+  - component: {fileID: 539199208}
   m_Layer: 0
   m_Name: RobotCamera
   m_TagString: Untagged
@@ -1138,13 +1139,13 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 539199202}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.2419219, y: 0, z: 0, w: 0.9702957}
-  m_LocalPosition: {x: 0, y: 0.11, z: 0.17}
+  m_LocalRotation: {x: 0.17364816, y: 0, z: 0, w: 0.9848078}
+  m_LocalPosition: {x: 0, y: 0.1, z: 0.2}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 1052541158}
-  m_LocalEulerAnglesHint: {x: 28, y: 180, z: 0}
+  m_LocalEulerAnglesHint: {x: 20, y: 0, z: 0}
 --- !u!114 &539199204
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1229,7 +1230,7 @@ Camera:
     width: 1
     height: 1
   near clip plane: 0.01
-  far clip plane: 3
+  far clip plane: 20
   field of view: 68
   orthographic: 0
   orthographic size: 0.5
@@ -1262,19 +1263,40 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::RobotDownCameraController
   targetTexture: {fileID: 8400000, guid: 150bf597c3367c547b85e5de1acc27bb, type: 2}
   alignEveryFrame: 1
+  driveTransformFromPoseFields: 0
   useCenteredDebugPose: 1
-  localOffset: {x: 0, y: 0.11, z: 0.17}
-  localEulerAngles: {x: 28, y: 0, z: 0}
+  localOffset: {x: 0, y: 0.1, z: 0.2}
+  localEulerAngles: {x: 20, y: 0, z: 0}
   useOrthographic: 0
   orthographicSize: 0.5
   fieldOfView: 68
   nearClipPlane: 0.01
-  farClipPlane: 3
+  farClipPlane: 20
   cullingMask:
     serializedVersion: 2
     m_Bits: 4294967295
   clearFlags: 2
   backgroundColor: {r: 0, g: 0, b: 0, a: 1}
+--- !u!114 &539199208
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 539199202}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4938259a733c4754ae44126095624d58, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RobotViewSegmentationSentisDetector
+  robotDownCamera: {fileID: 539199207}
+  config: {fileID: 11400000, guid: 353335de52d9a5043bc5fe42871b042b, type: 2}
+  runOnStart: 1
+  runContinuously: 1
+  inferenceEnabled: 0
+  inferenceInterval: 0.5
+  fallbackToCpuWhenGpuComputeFails: 1
+  verboseLogging: 0
 --- !u!1 &668877838
 GameObject:
   m_ObjectHideFlags: 0
@@ -1537,7 +1559,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: bf02678046bb48c685373831fcfe3382, type: 2}
+  - {fileID: 2100000, guid: 649e4abac3034d538a80dc67476d5cb6, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -2521,8 +2543,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1052541153}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0.99769545, z: 0, w: -0.067851394}
-  m_LocalPosition: {x: -1.0469913, y: 0.083333336, z: -1.5370834}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -2595,7 +2617,11 @@ MonoBehaviour:
     serializedVersion: 2
     m_Bits: 4294967295
   liquidTag: Liquid
+  enablePhysicalLiquidContactDetection: 0
+  predictionLiquidAssociationRadius: 4
+  worldDetectionAssociationRadius: 1.25
   actionPauseDuration: 2
+  autoResumeAfterLiquidDetection: 1
   state: 0
 --- !u!114 &1052541163
 MonoBehaviour:
@@ -2636,7 +2662,7 @@ MonoBehaviour:
   floorTag: Floor
   floorName: Plane
   roomSizeOverride: {x: 0, y: 0}
-  showGizmos: 1
+  showGizmos: 0
   exploredColor: {r: 0, g: 1, b: 0, a: 0.3}
   unexploredColor: {r: 1, g: 0, b: 0, a: 0.1}
   logIntervalSeconds: 5
@@ -3752,6 +3778,154 @@ Transform:
   - {fileID: 1347298560}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &2106100001
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2106100002}
+  - component: {fileID: 2106100003}
+  - component: {fileID: 2106100004}
+  - component: {fileID: 2106100005}
+  m_Layer: 0
+  m_Name: RobotView_EditModePreviewCamera
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &2106100002
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2106100001}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0.17364816, y: -0, z: -0, w: 0.9848078}
+  m_LocalPosition: {x: 0, y: 0.1, z: 0.2}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 28, y: 0, z: 0}
+--- !u!20 &2106100003
+Camera:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2106100001}
+  m_Enabled: 1
+  serializedVersion: 2
+  m_ClearFlags: 2
+  m_BackGroundColor: {r: 0, g: 0, b: 0, a: 1}
+  m_projectionMatrixMode: 1
+  m_GateFitMode: 2
+  m_FOVAxisMode: 0
+  m_Iso: 200
+  m_ShutterSpeed: 0.005
+  m_Aperture: 16
+  m_FocusDistance: 10
+  m_FocalLength: 50
+  m_BladeCount: 5
+  m_Curvature: {x: 2, y: 11}
+  m_BarrelClipping: 0.25
+  m_Anamorphism: 0
+  m_SensorSize: {x: 36, y: 24}
+  m_LensShift: {x: 0, y: 0}
+  m_NormalizedViewPortRect:
+    serializedVersion: 2
+    x: 0
+    y: 0
+    width: 1
+    height: 1
+  near clip plane: 0.01
+  far clip plane: 20
+  field of view: 68
+  orthographic: 0
+  orthographic size: 0.5
+  m_Depth: 50
+  m_CullingMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_RenderingPath: -1
+  m_TargetTexture: {fileID: 0}
+  m_TargetDisplay: 0
+  m_TargetEye: 3
+  m_HDR: 1
+  m_AllowMSAA: 1
+  m_AllowDynamicResolution: 0
+  m_ForceIntoRT: 0
+  m_OcclusionCulling: 1
+  m_StereoConvergence: 10
+  m_StereoSeparation: 0.022
+--- !u!114 &2106100004
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2106100001}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a79441f348de89743a2939f4d699eac1, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  m_RenderShadows: 1
+  m_RequiresDepthTextureOption: 2
+  m_RequiresOpaqueTextureOption: 2
+  m_CameraType: 0
+  m_Cameras: []
+  m_RendererIndex: -1
+  m_VolumeLayerMask:
+    serializedVersion: 2
+    m_Bits: 1
+  m_VolumeTrigger: {fileID: 0}
+  m_VolumeFrameworkUpdateModeOption: 2
+  m_RenderPostProcessing: 0
+  m_Antialiasing: 0
+  m_AntialiasingQuality: 2
+  m_StopNaN: 0
+  m_Dithering: 0
+  m_ClearDepth: 1
+  m_AllowXRRendering: 1
+  m_AllowHDROutput: 1
+  m_UseScreenCoordOverride: 0
+  m_ScreenSizeOverride: {x: 0, y: 0, z: 0, w: 0}
+  m_ScreenCoordScaleBias: {x: 0, y: 0, z: 0, w: 0}
+  m_RequiresDepthTexture: 0
+  m_RequiresColorTexture: 0
+  m_TaaSettings:
+    m_Quality: 3
+    m_FrameInfluence: 0.1
+    m_JitterScale: 1
+    m_MipBias: 0
+    m_VarianceClampScale: 0.9
+    m_ContrastAdaptiveSharpening: 0
+  m_Version: 2
+--- !u!114 &2106100005
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2106100001}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 43d7d314cab34bf4acdf6a412ac11e63, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RobotViewEditModePreviewCamera
+  previewInEditMode: 1
+  robotDownCamera: {fileID: 539199207}
+  previewDepth: 50
+  applyRobotCameraSettingsBeforeSync: 1
+  copyProjection: 1
+  copyClearAndCulling: 1
+  copyTargetTextureAspect: 1
 --- !u!1 &2147000000
 GameObject:
   m_ObjectHideFlags: 0
@@ -3819,6 +3993,10 @@ MonoBehaviour:
   colorTemperatureOffsetRange: {x: -500, y: 500}
   primaryLightPositionOffsetRange: {x: 0, y: 0, z: 0}
   primaryLightRotationOffsetRange: {x: 0, y: 0, z: 0}
+  temperatureMode: 0
+  warmTemperatureRange: {x: 2800, y: 3600}
+  neutralTemperatureRange: {x: 5000, y: 5700}
+  coolTemperatureRange: {x: 6500, y: 7600}
   synchronizeLiquidAppearance: 1
   randomLiquidBrightnessJitter: 0.5
   randomLiquidOpacityJitter: 0.5
@@ -3859,7 +4037,7 @@ MonoBehaviour:
   robotMovement: {fileID: 1052541162}
   robotDownCamera: {fileID: 539199207}
   robotViewYoloDetector: {fileID: 0}
-  robotViewSegmentationDetector: {fileID: 0}
+  robotViewSegmentationDetector: {fileID: 539199208}
   segmentationDetector: {fileID: 0}
   enableEnvironmentRandomization: 0
   enableRobotAutonomy: 1
@@ -3894,11 +4072,15 @@ MonoBehaviour:
   captureSingleRobotViewFrameKey: 289
   toggleContinuousDatasetCaptureKey: 290
   datasetCaptureFolderName: RobotViewCaptures
+  datasetExportResolution: {x: 512, y: 512}
   notifyRobotControllerFromPredictions: 1
-  notifyRobotControllerFromGroundTruth: 1
-  suppressGroundTruthDetectionWhenPredictionsExist: 1
+  notifyRobotControllerFromGroundTruth: 0
+  suppressGroundTruthDetectionWhenPredictionsExist: 0
   driveSegmentationInferenceFromRobotViewAnalysis: 1
-  groundTruthDetectionMinNormalizedArea: 0.008
+  allowRobotViewSegmentationInference: 0
+  groundTruthDetectionMinNormalizedArea: 0.018
+  groundTruthDetectionViewMargin: 0.025
+  groundTruthDetectionMaxDistance: 3
   autoCaptureOnRobotDetection: 0
   currentIteration: 100
   isRunning: 0
@@ -4004,11 +4186,17 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::FloorRandomizer
   floorRenderer: {fileID: 779837867}
   floorMaterials:
-  - {fileID: 2100000, guid: b4223b2ae22e4142be98598c906b2957, type: 2}
-  - {fileID: 2100000, guid: bf02678046bb48c685373831fcfe3382, type: 2}
-  - {fileID: 2100000, guid: ec0c50be225444f09f1f3687605f7f82, type: 2}
-  smoothnessMin: 0.1
-  smoothnessMax: 0.5
+  - {fileID: 2100000, guid: 649e4abac3034d538a80dc67476d5cb6, type: 2}
+  - {fileID: 2100000, guid: 17fdb291045742aba8aba10690dc1051, type: 2}
+  - {fileID: 2100000, guid: 5184699efd32436985773b8beb30c7ee, type: 2}
+  - {fileID: 2100000, guid: 31a18763cf6b71d4997947082f89d9eb, type: 2}
+  floorDisplayNames:
+  - "\uC2E4\uB0B4 \uD0C0\uC77C"
+  - "\uB77C\uBBF8\uB124\uC774\uD2B8"
+  - "\uBAA9\uC7AC \uD50C\uB7AD\uD06C"
+  - "\uAE30\uBCF8 \uBC14\uB2E5"
+  smoothnessMin: 0.22
+  smoothnessMax: 0.58
 --- !u!114 &2147000008
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -4047,12 +4235,19 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LiquidRandomizer
   liquidPrefabs:
-  - {fileID: 1546880740672111871, guid: f119f3acfd6cffb44aafd7802bdecc1b, type: 3}
-  liquidCountMin: 0
-  liquidCountMax: 0
+  - {fileID: 820100010000000001, guid: 9fd9f1dd2f104ef1a0f8f8206e7e10c4, type: 3}
+  - {fileID: 820100020000000001, guid: ac24332241e649da8301449dc2d674c4, type: 3}
+  - {fileID: 810100010000000001, guid: 91e56c2dc9f147bb9f1a7b04cf41d901, type: 3}
+  - {fileID: 810100020000000001, guid: a93b8032b7ff4a43ae0a98c759dfec29, type: 3}
+  - {fileID: 810100030000000001, guid: d40383dcd55b4c589e171d7067e1d123, type: 3}
+  - {fileID: 810100040000000001, guid: 62932c506e8c4b4d82c9738593f33ebe, type: 3}
+  - {fileID: 810100050000000001, guid: aa40e8fd96ea4c288976d61a2bbfe125, type: 3}
+  liquidCountMin: 2
+  liquidCountMax: 5
   liquidParent: {fileID: 0}
-  scaleMin: 0.4
-  scaleMax: 1.2
+  scaleMin: 1
+  scaleMax: 1.6
+  spawnHeightOffset: 0.004
   roomCenter: {x: 0, y: 0, z: 0}
   roomSize: {x: 7, y: 7}
   wallMargin: 0.5
@@ -4124,6 +4319,7 @@ SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
   - {fileID: 1236176434}
+  - {fileID: 2106100002}
   - {fileID: 1052541158}
   - {fileID: 384518193415458242}
   - {fileID: 759773260}

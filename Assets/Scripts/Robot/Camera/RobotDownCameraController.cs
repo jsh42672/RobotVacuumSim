@@ -6,7 +6,8 @@ public class RobotDownCameraController : MonoBehaviour
     public Camera CaptureCamera => captureCamera != null ? captureCamera : GetComponent<Camera>();
     public RenderTexture targetTexture;
     public bool alignEveryFrame = true;
-    public bool useCenteredDebugPose = true;
+    public bool driveTransformFromPoseFields = false;
+    public bool useCenteredDebugPose = false;
 
     [Header("Pose")]
     public Vector3 localOffset = new Vector3(0f, 0.11f, 0.17f);
@@ -17,7 +18,7 @@ public class RobotDownCameraController : MonoBehaviour
     public float orthographicSize = 0.45f;
     public float fieldOfView = 68f;
     public float nearClipPlane = 0.01f;
-    public float farClipPlane = 3f;
+    public float farClipPlane = 20f;
     public LayerMask cullingMask = ~0;
     public CameraClearFlags clearFlags = CameraClearFlags.SolidColor;
     public Color backgroundColor = Color.black;
@@ -36,13 +37,17 @@ public class RobotDownCameraController : MonoBehaviour
             return;
         }
 
-        transform.localPosition = localOffset;
-        transform.localEulerAngles = localEulerAngles;
+        if (driveTransformFromPoseFields) {
+            ApplyPoseFieldsToTransform();
+        }
+        else {
+            CaptureCurrentTransformPose();
+        }
     }
 
     void OnValidate()
     {
-        if (Application.isPlaying) {
+        if (Application.isPlaying || Application.isBatchMode) {
             return;
         }
 
@@ -60,9 +65,13 @@ public class RobotDownCameraController : MonoBehaviour
             audioListener = GetComponent<AudioListener>();
         }
 
-        NormalizePoseIfNeeded();
-        transform.localPosition = localOffset;
-        transform.localEulerAngles = localEulerAngles;
+        if (driveTransformFromPoseFields) {
+            NormalizePoseIfNeeded();
+            ApplyPoseFieldsToTransform();
+        }
+        else {
+            CaptureCurrentTransformPose();
+        }
 
         if (targetTexture == null && captureCamera != null) {
             targetTexture = captureCamera.targetTexture;
@@ -99,5 +108,19 @@ public class RobotDownCameraController : MonoBehaviour
 
         localOffset = new Vector3(0f, 0.11f, 0.17f);
         localEulerAngles = new Vector3(28f, 0f, 0f);
+    }
+
+    [ContextMenu("Capture Current Transform Pose")]
+    void CaptureCurrentTransformPose()
+    {
+        localOffset = transform.localPosition;
+        localEulerAngles = transform.localEulerAngles;
+    }
+
+    [ContextMenu("Apply Pose Fields To Transform")]
+    void ApplyPoseFieldsToTransform()
+    {
+        transform.localPosition = localOffset;
+        transform.localEulerAngles = localEulerAngles;
     }
 }

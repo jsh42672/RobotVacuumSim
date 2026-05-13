@@ -8,6 +8,7 @@ public class FurnitureRandomizer : MonoBehaviour
     public GameObject[] furniturePrefabs;
 
     [Header("Spawn Settings")]
+    [Range(0, 20)]
     public int furnitureCount = 8;
     public Transform furnitureParent;
 
@@ -33,6 +34,7 @@ public class FurnitureRandomizer : MonoBehaviour
     {
         DetectRoomBounds();
         ClearAll();
+        furnitureCount = Mathf.Clamp(furnitureCount, 0, 20);
 
         if (furniturePrefabs == null || furniturePrefabs.Length == 0) {
             Debug.LogWarning("[FurnitureRandomizer] No prefabs assigned.");
@@ -50,32 +52,35 @@ public class FurnitureRandomizer : MonoBehaviour
             Vector3 spawnPosition = Vector3.zero;
             bool found = false;
 
-            for (int attempt = 0; attempt < maxRetries; attempt++) {
-                float x = Random.Range(minX, maxX);
-                float z = Random.Range(minZ, maxZ);
-                Vector3 candidate = new Vector3(x, 0f, z);
+            for (int spacingPass = 0; spacingPass < 4 && !found; spacingPass++) {
+                float requiredDistance = minDistance * (spacingPass == 0 ? 1f : spacingPass == 1 ? 0.65f : spacingPass == 2 ? 0.35f : 0f);
+                for (int attempt = 0; attempt < maxRetries; attempt++) {
+                    float x = Random.Range(minX, maxX);
+                    float z = Random.Range(minZ, maxZ);
+                    Vector3 candidate = new Vector3(x, 0f, z);
 
-                if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas)) {
-                    continue;
-                }
-
-                Vector3 position = new Vector3(hit.position.x, 0f, hit.position.z);
-
-                bool tooClose = false;
-                foreach (Vector3 placedPosition in placedPositions) {
-                    if (Vector3.Distance(position, placedPosition) < minDistance) {
-                        tooClose = true;
-                        break;
+                    if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas)) {
+                        continue;
                     }
-                }
 
-                if (tooClose) {
-                    continue;
-                }
+                    Vector3 position = new Vector3(hit.position.x, 0f, hit.position.z);
 
-                spawnPosition = position;
-                found = true;
-                break;
+                    bool tooClose = false;
+                    foreach (Vector3 placedPosition in placedPositions) {
+                        if (Vector3.Distance(position, placedPosition) < requiredDistance) {
+                            tooClose = true;
+                            break;
+                        }
+                    }
+
+                    if (tooClose) {
+                        continue;
+                    }
+
+                    spawnPosition = position;
+                    found = true;
+                    break;
+                }
             }
 
             if (!found) {

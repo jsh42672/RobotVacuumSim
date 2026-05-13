@@ -20,7 +20,7 @@ public class ExplorationCoverageTracker : MonoBehaviour
     public Vector2 roomSizeOverride = Vector2.zero;
 
     [Header("Debug Visualization")]
-    public bool showGizmos = true;
+    public bool showGizmos = false;
     public Color exploredColor = new Color(0f, 1f, 0f, 0.3f);
     public Color unexploredColor = new Color(1f, 0f, 0f, 0.1f);
     public float logIntervalSeconds = 5f;

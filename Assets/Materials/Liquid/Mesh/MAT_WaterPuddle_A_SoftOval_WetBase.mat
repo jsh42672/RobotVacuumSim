@@ -31,7 +31,10 @@ Material:
     - _EdgeFadeEnd: 0.54
     - _EdgeFadeStart: 0.32
     - _TileLinePreserve: 0.35
-    - _WetAlpha: 0.25
+    - _DarkAlphaPower: 1.15
+    - _DarkColorPower: 1.35
+    - _DarkVisibilityBias: 0.22
+    - _WetAlpha: 0.1
     m_Colors:
     - _WetColor: {r: 0.25, g: 0.28, b: 0.3, a: 1}
   m_BuildTextureStacks: []

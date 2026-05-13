@@ -4,6 +4,8 @@ using UnityEngine.UI;
 
 public class PresentationWireframeUI : MonoBehaviour
 {
+    public static bool runtimeBootstrapEnabled = false;
+
     enum PresentationPage { Setup, Simulation, Result }
     enum SimulationViewMode { TopView, Scene3D, RobotCamera }
 
@@ -134,6 +136,10 @@ public class PresentationWireframeUI : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Bootstrap()
     {
+        if (!runtimeBootstrapEnabled) {
+            return;
+        }
+
         if (!Application.isPlaying) {
             return;
         }

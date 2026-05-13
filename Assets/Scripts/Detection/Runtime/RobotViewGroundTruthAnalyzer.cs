@@ -36,6 +36,8 @@ public struct SerializableVector2
 public sealed class RobotViewLiquidDetection
 {
     public string label;
+    public string objectName;
+    public Vector3 worldPosition;
     public Color debugColor;
     public SerializableRect pixelRect;
     public SerializableRect normalizedRect;
@@ -98,6 +100,8 @@ public sealed class RobotViewGroundTruthAnalyzer
 
             RobotViewLiquidDetection detection = new RobotViewLiquidDetection {
                 label = ResolveLabel(liquidObject),
+                objectName = liquidObject.name,
+                worldPosition = bounds.center,
                 debugColor = debugColor,
                 pixelRect = new SerializableRect(pixelRect),
                 normalizedRect = new SerializableRect(new Rect(
