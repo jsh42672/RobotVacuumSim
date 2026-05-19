@@ -97,6 +97,10 @@ public class RobotViewOnnxTestBench : MonoBehaviour
     public bool includePlainFloorMaterials = true;
     public Material[] wallMaterials;
     public string[] wallLabels = { "Wall", "Wall Alt", "Plain Blue" };
+    public string sceneTitle = "Robot View ONNX Test Scene";
+    public bool simpleUnitySceneMode;
+    public bool lockToConfiguredModel;
+    public bool showAdvancedOnnxControls = true;
     public bool usePlacedSceneLiquid = true;
     public GameObject placedLiquidRoot;
     public bool movePlacedLiquidWithDistance = true;
@@ -168,6 +172,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
     public bool runAfterInputVariantChange = true;
     public bool collectInputStatsOnInference = true;
     public bool logInputStatsOnInference = true;
+    [Range(0.01f, 0.25f)] public float probabilityThresholdStep = 0.05f;
 
     RenderTexture robotViewTexture;
     Camera robotCamera;
@@ -221,6 +226,12 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
     void Start()
     {
+        if (simpleUnitySceneMode) {
+            autoLoadTrainAssets = false;
+            useTrainImageMode = false;
+            trainImageFrameDirty = false;
+        }
+
         AutoPopulateMaterialDefaults();
         AutoLoadTrainAssets();
         liquidIndex = Mathf.Clamp(defaultLiquidIndex, 0, Mathf.Max(0, ResolveLiquidVariantCount() - 1));
@@ -254,7 +265,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             SaveRobotViewPng();
         }
 
-        if (Input.GetKeyDown(KeyCode.I)) {
+        if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.I)) {
             SaveOnnxInputPng();
         }
 
@@ -270,35 +281,35 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             ToggleExpectedLiquidBox();
         }
 
-        if (Input.GetKeyDown(KeyCode.T)) {
+        if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.T)) {
             ToggleRoiPreprocessing();
         }
 
-        if (Input.GetKeyDown(KeyCode.V)) {
+        if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.V)) {
             ToggleOutputFlipY();
         }
 
-        if (Input.GetKeyDown(KeyCode.N)) {
+        if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.N)) {
             StepInputPreprocessVariant();
         }
 
-        if (Input.GetKeyDown(KeyCode.Y)) {
+        if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.Y)) {
             ToggleTrainImageMode();
         }
 
-        if (Input.GetKeyDown(KeyCode.U)) {
+        if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.U)) {
             StepTrainImage();
         }
 
-        if (Input.GetKeyDown(KeyCode.B)) {
+        if (!simpleUnitySceneMode && !lockToConfiguredModel && Input.GetKeyDown(KeyCode.B)) {
             StepTrainModel();
         }
 
-        if (Input.GetKeyDown(KeyCode.P)) {
+        if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.P)) {
             RunInputPreprocessSweep();
         }
 
-        if (Input.GetKeyDown(KeyCode.O)) {
+        if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.O)) {
             RunOutputInterpretationSweep();
         }
 
@@ -309,6 +320,8 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.E)) StepDistance(1);
         if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) StepLiquidThickness(-1);
         if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) StepLiquidThickness(1);
+        if (Input.GetKeyDown(KeyCode.LeftBracket)) StepProbabilityThreshold(-1);
+        if (Input.GetKeyDown(KeyCode.RightBracket)) StepProbabilityThreshold(1);
         if (Input.GetKeyDown(KeyCode.F)) StepFloor();
         if (Input.GetKeyDown(KeyCode.W)) StepWall();
         if (Input.GetKeyDown(KeyCode.L)) StepLight();
@@ -495,7 +508,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         runtimeConfig = Instantiate(segmentationConfig);
         runtimeConfig.generateSourceResolutionMaskTexture = generateMaskOverlay;
         runtimeConfig.computeGroundTruthMetrics = false;
-        ModelAsset selectedModel = ResolveSelectedTrainModelAsset();
+        ModelAsset selectedModel = lockToConfiguredModel ? null : ResolveSelectedTrainModelAsset();
         if (selectedModel != null) {
             runtimeConfig.modelAsset = selectedModel;
         }
@@ -529,7 +542,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         Image bg = CreatePanel(root, "Background", new Color(0.965f, 0.962f, 0.945f, 1f));
         Stretch(bg.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-        Text title = CreateText(root, "Title", "Robot View ONNX Test Scene", 22, FontStyle.Bold, TextAnchor.MiddleLeft);
+        Text title = CreateText(root, "Title", string.IsNullOrWhiteSpace(sceneTitle) ? "Robot View ONNX Test Scene" : sceneTitle, 22, FontStyle.Bold, TextAnchor.MiddleLeft);
         Anchor(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(26f, -64f), new Vector2(-26f, -18f));
 
         RectTransform viewPanel = CreatePanel(root, "RobotViewPanel", Color.white).rectTransform;
@@ -576,12 +589,32 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
         sweepText = CreateText(side, "SweepSummary", string.Empty, 13, FontStyle.Normal, TextAnchor.UpperLeft);
         sweepText.color = new Color(0.08f, 0.08f, 0.08f, 1f);
-        Anchor(sweepText.rectTransform, new Vector2(0f, 0.32f), new Vector2(1f, 0.48f), new Vector2(18f, 8f), new Vector2(-18f, -8f));
+        if (simpleUnitySceneMode || !showAdvancedOnnxControls) {
+            sweepText.gameObject.SetActive(false);
+        } else {
+            Anchor(sweepText.rectTransform, new Vector2(0f, 0.32f), new Vector2(1f, 0.48f), new Vector2(18f, 8f), new Vector2(-18f, -8f));
+        }
 
         RectTransform controls = new GameObject("Controls").AddComponent<RectTransform>();
         controls.SetParent(side, false);
-        Anchor(controls, Vector2.zero, new Vector2(1f, 0.32f), new Vector2(18f, 18f), new Vector2(-18f, -8f));
+        Anchor(controls, Vector2.zero, simpleUnitySceneMode || !showAdvancedOnnxControls ? new Vector2(1f, 0.48f) : new Vector2(1f, 0.32f), new Vector2(18f, 18f), new Vector2(-18f, -8f));
 
+        if (simpleUnitySceneMode || !showAdvancedOnnxControls) {
+            BuildSimpleControls(controls);
+        } else {
+            BuildAdvancedControls(controls);
+        }
+
+        string hint = simpleUnitySceneMode || !showAdvancedOnnxControls
+            ? "Keys: R run, C continuous, D save debug bundle, M mask overlay, G expected box, 1/2/3 liquid, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG"
+            : "Keys: Y train image mode, U next train image, B model, R run once, C continuous, P input sweep, O output sweep, N next preprocess, D save debug bundle, M raw mask on/off, G expected box, T ROI on/off, V flip output Y, I save ONNX input 512 PNG, 1/2/3 liquid material, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG";
+        hintText = CreateText(root, "Hints", hint, 14, FontStyle.Normal, TextAnchor.MiddleLeft);
+        Anchor(hintText.rectTransform, Vector2.zero, new Vector2(1f, 0f), new Vector2(26f, 18f), new Vector2(-26f, 64f));
+        RefreshRoiOverlay();
+    }
+
+    void BuildAdvancedControls(RectTransform controls)
+    {
         CreateButton(controls, "Input Sweep (P)", new Vector2(0f, 185f), new Vector2(106f, 30f), RunInputPreprocessSweep);
         CreateButton(controls, "Output Sweep (O)", new Vector2(114f, 185f), new Vector2(118f, 30f), RunOutputInterpretationSweep);
         CreateButton(controls, "Prep (N)", new Vector2(240f, 185f), new Vector2(76f, 30f), StepInputPreprocessVariant);
@@ -600,10 +633,28 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         CreateButton(controls, "Light (L)", new Vector2(0f, 0f), new Vector2(106f, 30f), StepLight);
         CreateButton(controls, "Wall (W)", new Vector2(114f, 0f), new Vector2(106f, 30f), StepWall);
         CreateButton(controls, "ROI (T)", new Vector2(228f, 0f), new Vector2(106f, 30f), ToggleRoiPreprocessing);
+    }
 
-        hintText = CreateText(root, "Hints", "Keys: Y train image mode, U next train image, B model, R run once, C continuous, P input sweep, O output sweep, N next preprocess, D save debug bundle, M raw mask on/off, G expected box, T ROI on/off, V flip output Y, I save ONNX input 512 PNG, 1/2/3 liquid material, Q/E distance, -/= thickness, F floor, W wall, L light, S save robot view PNG", 14, FontStyle.Normal, TextAnchor.MiddleLeft);
-        Anchor(hintText.rectTransform, Vector2.zero, new Vector2(1f, 0f), new Vector2(26f, 18f), new Vector2(-26f, 64f));
-        RefreshRoiOverlay();
+    void BuildSimpleControls(RectTransform controls)
+    {
+        CreateButton(controls, "Run ONNX (R)", new Vector2(0f, 222f), new Vector2(106f, 30f), RunOnnxOnce);
+        CreateButton(controls, "Continuous (C)", new Vector2(114f, 222f), new Vector2(118f, 30f), ToggleContinuousOnnx);
+        CreateButton(controls, "Debug (D)", new Vector2(240f, 222f), new Vector2(92f, 30f), SaveOnnxDebugBundle);
+        CreateButton(controls, "Water (1)", new Vector2(0f, 178f), new Vector2(106f, 30f), () => SetLiquid(0));
+        CreateButton(controls, "Milk (2)", new Vector2(114f, 178f), new Vector2(106f, 30f), () => SetLiquid(1));
+        CreateButton(controls, "Honey (3)", new Vector2(228f, 178f), new Vector2(106f, 30f), () => SetLiquid(2));
+        CreateButton(controls, "Near (Q)", new Vector2(0f, 134f), new Vector2(106f, 30f), () => StepDistance(-1));
+        CreateButton(controls, "Far (E)", new Vector2(114f, 134f), new Vector2(106f, 30f), () => StepDistance(1));
+        CreateButton(controls, "Thin (-)", new Vector2(228f, 134f), new Vector2(106f, 30f), () => StepLiquidThickness(-1));
+        CreateButton(controls, "Thick (=)", new Vector2(0f, 90f), new Vector2(106f, 30f), () => StepLiquidThickness(1));
+        CreateButton(controls, "Floor (F)", new Vector2(114f, 90f), new Vector2(106f, 30f), StepFloor);
+        CreateButton(controls, "Wall (W)", new Vector2(228f, 90f), new Vector2(106f, 30f), StepWall);
+        CreateButton(controls, "Light (L)", new Vector2(0f, 46f), new Vector2(106f, 30f), StepLight);
+        CreateButton(controls, "Mask (M)", new Vector2(114f, 46f), new Vector2(106f, 30f), ToggleRawMaskOverlay);
+        CreateButton(controls, "Box (G)", new Vector2(228f, 46f), new Vector2(106f, 30f), ToggleExpectedLiquidBox);
+        CreateButton(controls, "Save PNG (S)", new Vector2(0f, 2f), new Vector2(106f, 30f), SaveRobotViewPng);
+        CreateButton(controls, "Thr - ([)", new Vector2(114f, 2f), new Vector2(106f, 30f), () => StepProbabilityThreshold(-1));
+        CreateButton(controls, "Thr + (])", new Vector2(228f, 2f), new Vector2(106f, 30f), () => StepProbabilityThreshold(1));
     }
 
     void BuildCameraOnlyUi()
@@ -681,6 +732,21 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             Mathf.Max(0.001f, max));
         ApplyCurrentLiquidTransform();
         RefreshUi(true);
+    }
+
+    void StepProbabilityThreshold(int direction)
+    {
+        RobotViewSegmentationSentisConfig targetConfig = runtimeConfig != null ? runtimeConfig : segmentationConfig;
+        if (targetConfig == null) {
+            return;
+        }
+
+        targetConfig.probabilityThreshold = Mathf.Clamp01(
+            targetConfig.probabilityThreshold + direction * Mathf.Max(0.001f, probabilityThresholdStep));
+        RefreshUi(true);
+        if (detector != null && detector.IsInferenceEnabled && !detector.IsExecutingInference) {
+            detector.RunInference();
+        }
     }
 
     void StepFloor()
@@ -1737,6 +1803,12 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
     string ResolveActiveModelLabel()
     {
+        if (lockToConfiguredModel) {
+            return runtimeConfig != null && runtimeConfig.modelAsset != null
+                ? runtimeConfig.modelAsset.name
+                : segmentationConfig != null && segmentationConfig.modelAsset != null ? segmentationConfig.modelAsset.name : "-";
+        }
+
         ModelAsset selected = ResolveSelectedTrainModelAsset();
         if (selected == null) {
             return runtimeConfig != null && runtimeConfig.modelAsset != null
@@ -2637,6 +2709,12 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
         var builder = new System.Text.StringBuilder(1024);
         builder.AppendLine("{");
+        AppendJsonString(builder, "source", useTrainImageMode ? "Train image" : "Unity scene", true);
+        AppendJsonString(builder, "model", ResolveActiveModelLabel(), true);
+        AppendJsonString(builder, "modelType", runtimeConfig != null ? runtimeConfig.modelType.ToString() : segmentationConfig != null ? segmentationConfig.modelType.ToString() : "-", true);
+        AppendJsonString(builder, "backend", detector != null ? detector.ActiveBackendLabel : "-", true);
+        AppendJsonString(builder, "runtimeStatus", detector != null ? detector.LastRuntimeStatus : "-", true);
+        AppendJsonString(builder, "runtimeError", detector != null ? detector.LastRuntimeError : string.Empty, true);
         AppendJsonString(builder, "liquid", ResolveLiquidLabel(), true);
         AppendJsonString(builder, "floor", ResolveFloorLabel(), true);
         AppendJsonString(builder, "wall", ResolveWallLabel(), true);
@@ -2645,6 +2723,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         AppendJsonString(builder, "outputY", ResolveOutputYStatus(), true);
         AppendJsonString(builder, "outputInterpretation", ResolveOutputInterpretationStatus(), true);
         AppendJsonString(builder, "inputPreprocess", ResolveInputPreprocessStatus(), true);
+        AppendJsonNumber(builder, "probabilityThreshold", ResolveProbabilityThreshold(), true);
         AppendJsonNumber(builder, "distanceMeters", testDistances != null && testDistances.Length > 0 ? testDistances[distanceIndex] : 0f, true);
         AppendJsonNumber(builder, "liquidThicknessScale", liquidThicknessMultiplier, true);
         AppendJsonNumber(builder, "expectedArea", expectedBounds.width * expectedBounds.height, true);
@@ -2692,35 +2771,59 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         float distance = testDistances != null && testDistances.Length > 0 ? testDistances[distanceIndex] : 0f;
         string detectorStatus = detector != null ? detector.LastRuntimeStatus : "No detector";
         string backend = detector != null ? detector.ActiveBackendLabel : "-";
+        string runtimeError = ResolveRuntimeErrorForUi();
         string roiStatus = ResolveRoiStatus();
         string source = useTrainImageMode ? "Train image" : "Unity scene";
         string model = ResolveActiveModelLabel();
         string sample = useTrainImageMode ? ResolveTrainSampleLabel() : "-";
+        float threshold = ResolveProbabilityThreshold();
         Rect expectedBounds;
         bool hasExpectedBounds = TryGetExpectedLiquidBounds(out expectedBounds);
         string expectedStatus = hasExpectedBounds
             ? $"{expectedBounds.width * expectedBounds.height:P2}, ROI {CalculateRoiOverlap(expectedBounds):P0}"
             : "-";
 
-        statusText.text =
-            $"Scene State\n" +
-            $"Source: {source}\n" +
-            $"Model: {model}\n" +
-            $"Sample: {sample}\n" +
-            $"Liquid: {liquid}\n" +
-            $"Distance: {distance:0.00} m\n" +
-            $"Thickness: {liquidThicknessMultiplier:0.000}\n" +
-            $"Floor: {floor}\n" +
-            $"Wall: {wall}\n" +
-            $"Light: {light}\n" +
-            $"ROI: {roiStatus}\n" +
-            $"Output Y: {ResolveOutputYStatus()}\n" +
-            $"Output: {ResolveOutputInterpretationStatus()}\n" +
-            $"Input: {ResolveInputPreprocessStatus()}\n" +
-            $"Expected: {expectedStatus}\n" +
-            $"ONNX: {detectorStatus}\n" +
-            $"Backend: {backend}";
-        sweepText.text = ResolveSweepSummaryForUi();
+        if (simpleUnitySceneMode || !showAdvancedOnnxControls) {
+            statusText.text =
+                $"Scene State\n" +
+                $"Source: {source}\n" +
+                $"Model: {model}\n" +
+                $"Liquid: {liquid}\n" +
+                $"Distance: {distance:0.00} m\n" +
+                $"Thickness: {liquidThicknessMultiplier:0.000}\n" +
+                $"Threshold: {threshold:0.00}\n" +
+                $"Floor: {floor}\n" +
+                $"Wall: {wall}\n" +
+                $"Light: {light}\n" +
+                $"Expected: {expectedStatus}\n" +
+                $"ONNX: {detectorStatus}\n" +
+                runtimeError +
+                $"Backend: {backend}";
+        } else {
+            statusText.text =
+                $"Scene State\n" +
+                $"Source: {source}\n" +
+                $"Model: {model}\n" +
+                $"Sample: {sample}\n" +
+                $"Liquid: {liquid}\n" +
+                $"Distance: {distance:0.00} m\n" +
+                $"Thickness: {liquidThicknessMultiplier:0.000}\n" +
+                $"Threshold: {threshold:0.00}\n" +
+                $"Floor: {floor}\n" +
+                $"Wall: {wall}\n" +
+                $"Light: {light}\n" +
+                $"ROI: {roiStatus}\n" +
+                $"Output Y: {ResolveOutputYStatus()}\n" +
+                $"Output: {ResolveOutputInterpretationStatus()}\n" +
+                $"Input: {ResolveInputPreprocessStatus()}\n" +
+                $"Expected: {expectedStatus}\n" +
+                $"ONNX: {detectorStatus}\n" +
+                runtimeError +
+                $"Backend: {backend}";
+        }
+        if (sweepText.gameObject.activeSelf) {
+            sweepText.text = ResolveSweepSummaryForUi();
+        }
 
         SetExpectedLiquidBox(hasExpectedBounds ? expectedBounds : null);
 
@@ -2731,6 +2834,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
                 "Press R to run one inference.\n" +
                 "Accepted: -\n" +
                 "Confidence: -\n" +
+                $"Error: {ResolveRuntimeErrorValueForUi()}\n" +
                 "Mask area: -\n" +
                 "BBox: -";
             SetAcceptedBox(null);
@@ -2764,6 +2868,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             $"Raw BBox: {rawBounds}\n" +
             $"Raw match: {rawMatchText}\n" +
             $"Reject: {ResolveRawRejectionReason(result)}\n" +
+            $"Error: {ResolveRuntimeErrorValueForUi()}\n" +
             $"Raw overlay: {(showRawMaskOverlay ? "ON" : "OFF")}, {rawNoiseNote}\n" +
             $"Runs: {detector.SuccessfulInferenceCount}/{detector.TotalInferenceCount}, FPS {detector.LastInferenceFps:0.0}";
 
@@ -2928,6 +3033,32 @@ public class RobotViewOnnxTestBench : MonoBehaviour
     string ResolveInputPreprocessStatus()
     {
         return runtimeConfig != null ? runtimeConfig.ResolveInputPreprocessLabel() : "-";
+    }
+
+    float ResolveProbabilityThreshold()
+    {
+        if (runtimeConfig != null) {
+            return runtimeConfig.probabilityThreshold;
+        }
+
+        return segmentationConfig != null ? segmentationConfig.probabilityThreshold : 0f;
+    }
+
+    string ResolveRuntimeErrorForUi()
+    {
+        string error = ResolveRuntimeErrorValueForUi();
+        return error == "-" ? string.Empty : $"Error: {error}\n";
+    }
+
+    string ResolveRuntimeErrorValueForUi()
+    {
+        if (detector == null || string.IsNullOrWhiteSpace(detector.LastRuntimeError)) {
+            return "-";
+        }
+
+        string error = detector.LastRuntimeError.Trim();
+        const int maxLength = 96;
+        return error.Length <= maxLength ? error : error.Substring(0, maxLength - 3) + "...";
     }
 
     static string ResolveRawRejectionReason(RobotViewSegmentationResult result)
