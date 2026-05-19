@@ -3,6 +3,36 @@ using System.Collections;
 using Unity.InferenceEngine;
 using UnityEngine;
 
+[Serializable]
+public sealed class RobotViewInputChannelStats
+{
+    public string label;
+    public int width;
+    public int height;
+    public int channels;
+    public float min;
+    public float max;
+    public float mean;
+    public float rMean;
+    public float gMean;
+    public float bMean;
+    public float channel0Mean;
+    public float channel1Mean;
+    public float channel2Mean;
+}
+
+[Serializable]
+public sealed class RobotViewInputDebugStats
+{
+    public string capturedAt;
+    public string inputPreprocess;
+    public string inputChannelOrder;
+    public string inputValueMode;
+    public RobotViewInputChannelStats sourceRenderTexture;
+    public RobotViewInputChannelStats preparedInputTexture;
+    public RobotViewInputChannelStats inputTensor;
+}
+
 [DisallowMultipleComponent]
 public class RobotViewSegmentationSentisDetector : MonoBehaviour
 {
@@ -14,6 +44,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public float inferenceInterval = 0.5f;
     public bool fallbackToCpuWhenGpuComputeFails = true;
     public bool verboseLogging;
+    public bool collectInputDebugStats;
+    public bool logInputDebugStats;
 
     public RobotViewSegmentationResult LatestResult => latestResult;
     public bool HasValidModel => config != null && config.modelAsset != null;
@@ -25,6 +57,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public string LastRuntimeError => lastRuntimeError;
     public string ActiveBackendLabel => activeBackendLabel;
     public RenderTexture DebugInputTexture => resizedInputTexture;
+    public RenderTexture DebugPreparedInputTexture => preparedInputTexture;
     public int TotalInferenceCount => totalInferenceCount;
     public int SuccessfulInferenceCount => successfulInferenceCount;
     public int FailedInferenceCount => failedInferenceCount;
@@ -35,13 +68,16 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public float LastInferenceFps => lastInferenceFps;
     public float LastCompletedRealtime => lastCompletedRealtime;
     public bool HasCompletedInference => successfulInferenceCount > 0;
+    public RobotViewInputDebugStats LastInputDebugStats => lastInputDebugStats;
 
     public event Action<RobotViewSegmentationResult> SegmentationUpdated;
 
     private Worker worker;
     private Tensor<float> inputTensor;
     private RenderTexture resizedInputTexture;
+    private RenderTexture preparedInputTexture;
     private TextureTransform textureTransform;
+    private Material preprocessMaterial;
     private IEnumerator scheduleIterator;
     private RobotViewAnalysisResult pendingGroundTruth;
     private RobotViewSegmentationResult latestResult;
@@ -54,6 +90,9 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     private string lastRuntimeStatus = "Not initialized";
     private string lastRuntimeError = string.Empty;
     private string activeBackendLabel = "-";
+    private Texture2D inputStatsReadTexture;
+    private Texture2D tensorInputReadTexture;
+    private RobotViewInputDebugStats lastInputDebugStats;
     private int totalInferenceCount;
     private int successfulInferenceCount;
     private int failedInferenceCount;
@@ -118,8 +157,16 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             int width = Mathf.Max(32, runtimeInputResolution.x);
             int height = Mathf.Max(32, runtimeInputResolution.y);
             inputTensor = new Tensor<float>(new TensorShape(1, 3, height, width));
-            resizedInputTexture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32);
+            preparedInputTexture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32);
+            preparedInputTexture.name = $"{name}_SegmentationPreparedInput";
+            preparedInputTexture.filterMode = FilterMode.Bilinear;
+            preparedInputTexture.wrapMode = TextureWrapMode.Clamp;
+            preparedInputTexture.Create();
+
+            resizedInputTexture = new RenderTexture(width, height, 0, ResolveModelInputTextureFormat());
             resizedInputTexture.name = $"{name}_SegmentationInput";
+            resizedInputTexture.filterMode = FilterMode.Bilinear;
+            resizedInputTexture.wrapMode = TextureWrapMode.Clamp;
             resizedInputTexture.Create();
 
             textureTransform = new TextureTransform()
@@ -175,7 +222,10 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         try {
             totalInferenceCount++;
             PrepareInputTexture(sourceTexture);
-            TextureConverter.ToTensor(resizedInputTexture, inputTensor, textureTransform);
+            if (!TryFillInputTensorFromPreparedTexture()) {
+                TextureConverter.ToTensor(resizedInputTexture, inputTensor, textureTransform);
+            }
+            CaptureInputDebugStats(sourceTexture);
             pendingGroundTruth = groundTruth;
             inferenceStartTime = Time.realtimeSinceStartup;
             SetRuntimeStatus("Running inference");
@@ -240,12 +290,356 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             return;
         }
 
+        RenderTexture stagingTexture = preparedInputTexture != null ? preparedInputTexture : resizedInputTexture;
         if (config != null && config.useRoiLetterboxPreprocessing) {
-            RenderRoiLetterboxedInput(sourceTexture, resizedInputTexture);
+            RenderRoiLetterboxedInput(sourceTexture, stagingTexture);
+        } else {
+            Graphics.Blit(sourceTexture, stagingTexture);
+        }
+
+        RenderPreprocessedInput(stagingTexture, resizedInputTexture);
+    }
+
+    bool TryFillInputTensorFromPreparedTexture()
+    {
+        if (preparedInputTexture == null || inputTensor == null) {
+            return false;
+        }
+
+        TensorShape shape = inputTensor.shape;
+        if (shape.rank < 4 || shape[0] < 1 || shape[1] < 3) {
+            return false;
+        }
+
+        int width = Mathf.Max(1, shape[3]);
+        int height = Mathf.Max(1, shape[2]);
+        if (preparedInputTexture.width != width || preparedInputTexture.height != height) {
+            return false;
+        }
+
+        if (tensorInputReadTexture == null || tensorInputReadTexture.width != width || tensorInputReadTexture.height != height) {
+            if (tensorInputReadTexture != null) {
+                Destroy(tensorInputReadTexture);
+            }
+
+            tensorInputReadTexture = new Texture2D(width, height, TextureFormat.RGB24, false, false) {
+                name = "RobotViewTensorInputReadback",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Point
+            };
+        }
+
+        RenderTexture previous = RenderTexture.active;
+        try {
+            RenderTexture.active = preparedInputTexture;
+            tensorInputReadTexture.ReadPixels(new Rect(0f, 0f, width, height), 0, 0);
+            tensorInputReadTexture.Apply(false, false);
+        }
+        finally {
+            RenderTexture.active = previous;
+        }
+
+        Color32[] pixels = tensorInputReadTexture.GetPixels32();
+        bool useBgr = config != null && config.inputChannelOrder == RobotViewSegmentationSentisConfig.InputChannelOrder.BGR;
+        for (int y = 0; y < height; y++) {
+            int sourceY = height - 1 - y;
+            int row = sourceY * width;
+            for (int x = 0; x < width; x++) {
+                Color32 pixel = pixels[row + x];
+                float r = PreprocessInputValue(pixel.r / 255f, 0);
+                float g = PreprocessInputValue(pixel.g / 255f, 1);
+                float b = PreprocessInputValue(pixel.b / 255f, 2);
+                inputTensor[0, 0, y, x] = useBgr ? b : r;
+                inputTensor[0, 1, y, x] = g;
+                inputTensor[0, 2, y, x] = useBgr ? r : b;
+            }
+        }
+
+        return true;
+    }
+
+    float PreprocessInputValue(float value, int rgbChannel)
+    {
+        float adjusted = Mathf.Pow(Mathf.Clamp01(value), Mathf.Max(0.0001f, config != null ? config.inputGamma : 1f));
+        adjusted = (adjusted - 0.5f) * Mathf.Max(0.0001f, config != null ? config.inputContrast : 1f) + 0.5f;
+        if (config == null) {
+            return adjusted;
+        }
+
+        switch (config.inputValueMode) {
+            case RobotViewSegmentationSentisConfig.InputValueMode.ZeroTo255:
+                return adjusted * 255f;
+            case RobotViewSegmentationSentisConfig.InputValueMode.ImageNet:
+                Vector3 mean = config.imageNetMean;
+                Vector3 std = config.imageNetStd;
+                float channelMean = rgbChannel == 0 ? mean.x : rgbChannel == 1 ? mean.y : mean.z;
+                float channelStd = rgbChannel == 0 ? std.x : rgbChannel == 1 ? std.y : std.z;
+                return (adjusted - channelMean) / Mathf.Max(0.0001f, channelStd);
+            case RobotViewSegmentationSentisConfig.InputValueMode.MinusOneToOne:
+                return adjusted * 2f - 1f;
+            default:
+                return adjusted;
+        }
+    }
+
+    void CaptureInputDebugStats(RenderTexture sourceTexture)
+    {
+        if (!collectInputDebugStats || sourceTexture == null || inputTensor == null) {
             return;
         }
 
-        Graphics.Blit(sourceTexture, resizedInputTexture);
+        RobotViewInputDebugStats stats = new RobotViewInputDebugStats {
+            capturedAt = DateTime.UtcNow.ToString("o"),
+            inputPreprocess = config != null ? config.ResolveInputPreprocessLabel() : "-",
+            inputChannelOrder = config != null ? config.inputChannelOrder.ToString() : "-",
+            inputValueMode = config != null ? config.inputValueMode.ToString() : "-",
+            sourceRenderTexture = CalculateRenderTextureStats(sourceTexture, ref inputStatsReadTexture, "sourceRenderTexture"),
+            preparedInputTexture = CalculateRenderTextureStats(this.preparedInputTexture, ref inputStatsReadTexture, "preparedInputTexture"),
+            inputTensor = CalculateTensorStats(inputTensor, config, "inputTensor")
+        };
+
+        lastInputDebugStats = stats;
+        if (logInputDebugStats) {
+            Debug.Log(FormatInputDebugStats(stats));
+        }
+    }
+
+    static RobotViewInputChannelStats CalculateRenderTextureStats(RenderTexture source, ref Texture2D readTexture, string label)
+    {
+        if (source == null) {
+            return null;
+        }
+
+        int width = Mathf.Max(1, source.width);
+        int height = Mathf.Max(1, source.height);
+        if (readTexture == null || readTexture.width != width || readTexture.height != height) {
+            if (readTexture != null) {
+                Destroy(readTexture);
+            }
+
+            readTexture = new Texture2D(width, height, TextureFormat.RGB24, false, false) {
+                name = "RobotViewInputStatsReadback",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Point
+            };
+        }
+
+        RenderTexture previous = RenderTexture.active;
+        try {
+            RenderTexture.active = source;
+            readTexture.ReadPixels(new Rect(0f, 0f, width, height), 0, 0);
+            readTexture.Apply(false, false);
+        }
+        finally {
+            RenderTexture.active = previous;
+        }
+
+        Color32[] pixels = readTexture.GetPixels32();
+        double rSum = 0.0;
+        double gSum = 0.0;
+        double bSum = 0.0;
+        float min = float.PositiveInfinity;
+        float max = float.NegativeInfinity;
+
+        for (int i = 0; i < pixels.Length; i++) {
+            Color32 pixel = pixels[i];
+            float r = pixel.r / 255f;
+            float g = pixel.g / 255f;
+            float b = pixel.b / 255f;
+            rSum += r;
+            gSum += g;
+            bSum += b;
+            min = Mathf.Min(min, r, g, b);
+            max = Mathf.Max(max, r, g, b);
+        }
+
+        double count = Math.Max(1, pixels.Length);
+        float rMean = (float)(rSum / count);
+        float gMean = (float)(gSum / count);
+        float bMean = (float)(bSum / count);
+        return new RobotViewInputChannelStats {
+            label = label,
+            width = width,
+            height = height,
+            channels = 3,
+            min = min,
+            max = max,
+            mean = (float)((rSum + gSum + bSum) / (count * 3.0)),
+            rMean = rMean,
+            gMean = gMean,
+            bMean = bMean,
+            channel0Mean = rMean,
+            channel1Mean = gMean,
+            channel2Mean = bMean
+        };
+    }
+
+    static RobotViewInputChannelStats CalculateTensorStats(Tensor<float> tensor, RobotViewSegmentationSentisConfig config, string label)
+    {
+        if (tensor == null) {
+            return null;
+        }
+
+        Tensor<float> readableTensor = tensor.ReadbackAndClone() as Tensor<float>;
+        if (readableTensor == null) {
+            return null;
+        }
+
+        try {
+            TensorShape shape = readableTensor.shape;
+            int width = shape.rank >= 4 ? Mathf.Max(1, shape[3]) : 1;
+            int height = shape.rank >= 4 ? Mathf.Max(1, shape[2]) : 1;
+            int channels = shape.rank >= 4 ? Mathf.Max(1, shape[1]) : Mathf.Max(1, Math.Min(3, readableTensor.count));
+            int sampledChannels = Mathf.Min(3, channels);
+            double[] channelSums = new double[3];
+            double totalSum = 0.0;
+            int valueCount = 0;
+            float min = float.PositiveInfinity;
+            float max = float.NegativeInfinity;
+
+            if (shape.rank >= 4) {
+                for (int c = 0; c < sampledChannels; c++) {
+                    for (int y = 0; y < height; y++) {
+                        for (int x = 0; x < width; x++) {
+                            float value = readableTensor[0, c, y, x];
+                            channelSums[c] += value;
+                            totalSum += value;
+                            valueCount++;
+                            min = Mathf.Min(min, value);
+                            max = Mathf.Max(max, value);
+                        }
+                    }
+                }
+            } else {
+                int count = Mathf.Min(readableTensor.count, 3);
+                width = count;
+                height = 1;
+                channels = count;
+                sampledChannels = count;
+                for (int i = 0; i < count; i++) {
+                    float value = readableTensor[i];
+                    channelSums[i] += value;
+                    totalSum += value;
+                    valueCount++;
+                    min = Mathf.Min(min, value);
+                    max = Mathf.Max(max, value);
+                }
+            }
+
+            double pixelsPerChannel = Math.Max(1, width * height);
+            float c0 = (float)(channelSums[0] / pixelsPerChannel);
+            float c1 = (float)(channelSums[1] / pixelsPerChannel);
+            float c2 = (float)(channelSums[2] / pixelsPerChannel);
+            bool isBgr = config != null && config.inputChannelOrder == RobotViewSegmentationSentisConfig.InputChannelOrder.BGR;
+
+            return new RobotViewInputChannelStats {
+                label = label,
+                width = width,
+                height = height,
+                channels = channels,
+                min = min,
+                max = max,
+                mean = valueCount > 0 ? (float)(totalSum / valueCount) : 0f,
+                rMean = isBgr ? c2 : c0,
+                gMean = c1,
+                bMean = isBgr ? c0 : c2,
+                channel0Mean = c0,
+                channel1Mean = c1,
+                channel2Mean = c2
+            };
+        }
+        finally {
+            readableTensor.Dispose();
+        }
+    }
+
+    static string FormatInputDebugStats(RobotViewInputDebugStats stats)
+    {
+        if (stats == null) {
+            return "[ONNX Input Stats] unavailable";
+        }
+
+        return
+            "[ONNX Input Stats]\n" +
+            FormatChannelStats("RenderTexture source", stats.sourceRenderTexture) + "\n" +
+            FormatChannelStats("Prepared input texture", stats.preparedInputTexture) + "\n" +
+            FormatChannelStats("Input tensor", stats.inputTensor);
+    }
+
+    static string FormatChannelStats(string title, RobotViewInputChannelStats stats)
+    {
+        if (stats == null) {
+            return $"{title}: unavailable";
+        }
+
+        return $"{title} {stats.width}x{stats.height} " +
+            $"min {stats.min:0.######}, max {stats.max:0.######}, mean {stats.mean:0.######}, " +
+            $"R {stats.rMean:0.######}, G {stats.gMean:0.######}, B {stats.bMean:0.######}";
+    }
+
+    void RenderPreprocessedInput(RenderTexture sourceTexture, RenderTexture destination)
+    {
+        if (sourceTexture == null || destination == null) {
+            return;
+        }
+
+        Material material = ResolvePreprocessMaterial();
+        if (material == null || config == null) {
+            if (sourceTexture != destination) {
+                Graphics.Blit(sourceTexture, destination);
+            }
+            return;
+        }
+
+        ApplyPreprocessMaterialProperties(material);
+        Graphics.Blit(sourceTexture, destination, material);
+    }
+
+    Material ResolvePreprocessMaterial()
+    {
+        if (preprocessMaterial != null) {
+            return preprocessMaterial;
+        }
+
+        Shader shader = Shader.Find("Hidden/RobotViewOnnxInputPreprocess");
+        if (shader == null) {
+            return null;
+        }
+
+        preprocessMaterial = new Material(shader) {
+            hideFlags = HideFlags.HideAndDontSave
+        };
+        return preprocessMaterial;
+    }
+
+    void ApplyPreprocessMaterialProperties(Material material)
+    {
+        Vector3 scale = Vector3.one;
+        Vector3 bias = Vector3.zero;
+        switch (config.inputValueMode) {
+            case RobotViewSegmentationSentisConfig.InputValueMode.ZeroTo255:
+                scale = Vector3.one * 255f;
+                break;
+            case RobotViewSegmentationSentisConfig.InputValueMode.ImageNet:
+                Vector3 mean = config.imageNetMean;
+                Vector3 std = new Vector3(
+                    Mathf.Max(0.0001f, config.imageNetStd.x),
+                    Mathf.Max(0.0001f, config.imageNetStd.y),
+                    Mathf.Max(0.0001f, config.imageNetStd.z));
+                scale = new Vector3(1f / std.x, 1f / std.y, 1f / std.z);
+                bias = new Vector3(-mean.x / std.x, -mean.y / std.y, -mean.z / std.z);
+                break;
+            case RobotViewSegmentationSentisConfig.InputValueMode.MinusOneToOne:
+                scale = Vector3.one * 2f;
+                bias = Vector3.one * -1f;
+                break;
+        }
+
+        material.SetVector("_InputScale", new Vector4(scale.x, scale.y, scale.z, 1f));
+        material.SetVector("_InputBias", new Vector4(bias.x, bias.y, bias.z, 0f));
+        material.SetFloat("_InputGamma", Mathf.Max(0.0001f, config.inputGamma));
+        material.SetFloat("_InputContrast", Mathf.Max(0.0001f, config.inputContrast));
+        material.SetFloat("_UseBgr", config.inputChannelOrder == RobotViewSegmentationSentisConfig.InputChannelOrder.BGR ? 1f : 0f);
     }
 
     void RenderRoiLetterboxedInput(RenderTexture sourceTexture, RenderTexture destination)
@@ -255,28 +649,11 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         float topRemoveRatio = Mathf.Clamp01(config != null ? config.roiTopRemoveRatio : 0f);
         float roiHeight01 = Mathf.Max(0.0001f, 1f - topRemoveRatio);
 
-        float roiWidth = Mathf.Max(1, sourceTexture.width);
-        float roiHeight = Mathf.Max(1f, sourceTexture.height * roiHeight01);
-        float scale = Mathf.Min(destinationWidth / roiWidth, destinationHeight / roiHeight);
-        float contentWidth = Mathf.Max(1f, Mathf.Round(roiWidth * scale));
-        float contentHeight = Mathf.Max(1f, Mathf.Round(roiHeight * scale));
-
-        Rect destinationRect = new Rect(
-            (destinationWidth - contentWidth) * 0.5f,
-            (destinationHeight - contentHeight) * 0.5f,
-            contentWidth,
-            contentHeight
-        );
-        Rect sourceRect = new Rect(0f, 0f, 1f, roiHeight01);
-
         RenderTexture previous = RenderTexture.active;
         RenderTexture.active = destination;
-        GL.Clear(true, true, config != null ? config.letterboxFillColor : Color.black);
-        GL.PushMatrix();
-        GL.LoadPixelMatrix(0f, destinationWidth, 0f, destinationHeight);
-        Graphics.DrawTexture(destinationRect, sourceTexture, sourceRect, 0, 0, 0, 0);
-        GL.PopMatrix();
+        GL.Clear(true, true, Color.clear);
         RenderTexture.active = previous;
+        Graphics.Blit(sourceTexture, destination, new Vector2(1f, roiHeight01), Vector2.zero);
     }
 
     void ContinueScheduledExecution()
@@ -467,5 +844,39 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             Destroy(resizedInputTexture);
             resizedInputTexture = null;
         }
+
+        if (preparedInputTexture != null) {
+            preparedInputTexture.Release();
+            Destroy(preparedInputTexture);
+            preparedInputTexture = null;
+        }
+
+        if (inputStatsReadTexture != null) {
+            Destroy(inputStatsReadTexture);
+            inputStatsReadTexture = null;
+        }
+
+        if (tensorInputReadTexture != null) {
+            Destroy(tensorInputReadTexture);
+            tensorInputReadTexture = null;
+        }
+
+        if (preprocessMaterial != null) {
+            Destroy(preprocessMaterial);
+            preprocessMaterial = null;
+        }
+    }
+
+    static RenderTextureFormat ResolveModelInputTextureFormat()
+    {
+        if (SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat)) {
+            return RenderTextureFormat.ARGBFloat;
+        }
+
+        if (SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf)) {
+            return RenderTextureFormat.ARGBHalf;
+        }
+
+        return RenderTextureFormat.ARGB32;
     }
 }

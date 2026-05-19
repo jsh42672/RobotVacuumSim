@@ -28,6 +28,11 @@ public sealed class RobotViewSegmentationResult
     public float confidence;
     public bool isDetected;
     public string detectionStatus;
+    public bool hasRawCandidate;
+    public Rect rawNormalizedBounds;
+    public float rawConfidence;
+    public float rawLiquidPixelRatio;
+    public string rawRejectionReason;
     public bool hasGroundTruthMetrics;
     public RobotViewSegmentationMetrics metrics = new RobotViewSegmentationMetrics();
 

@@ -27,12 +27,14 @@ public static class RobotViewSegmentationPostProcessor
 
     struct ComponentCandidate
     {
+        public bool hasCandidate;
         public bool isValid;
         public Rect normalizedBounds;
         public int pixelCount;
         public float confidence;
         public float sourcePixelRatio;
         public float score;
+        public string rejectionReason;
     }
 
     public static RobotViewSegmentationResult Parse(
@@ -119,9 +121,13 @@ public static class RobotViewSegmentationPostProcessor
             }
         }
 
-        ComponentCandidate bestComponent = config.filterSegmentationComponents
-            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, maskWidth, maskHeight, roiInfo, useRoiLetterbox, config)
+        ComponentCandidate rawComponent = config.filterSegmentationComponents
+            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, maskWidth, maskHeight, roiInfo, useRoiLetterbox, config, false)
             : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, maskWidth, maskHeight, roiInfo, useRoiLetterbox, config);
+        ComponentCandidate bestComponent = config.filterSegmentationComponents
+            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, maskWidth, maskHeight, roiInfo, useRoiLetterbox, config, true)
+            : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, maskWidth, maskHeight, roiInfo, useRoiLetterbox, config);
+        ApplyRawCandidate(result, rawComponent);
 
         if (bestComponent.isValid) {
             result.normalizedBounds = bestComponent.normalizedBounds;
@@ -150,7 +156,8 @@ public static class RobotViewSegmentationPostProcessor
         int height,
         RoiLetterboxInfo roiInfo,
         bool useRoiLetterbox,
-        RobotViewSegmentationSentisConfig config)
+        RobotViewSegmentationSentisConfig config,
+        bool requirePlausible)
     {
         bool[] visited = new bool[liquidPixels.Length];
         int[] stack = new int[liquidPixels.Length];
@@ -175,11 +182,11 @@ public static class RobotViewSegmentationPostProcessor
                 useRoiLetterbox,
                 config);
 
-            if (!candidate.isValid) {
+            if (requirePlausible && !candidate.isValid) {
                 continue;
             }
 
-            if (!best.isValid || candidate.score > best.score) {
+            if (!best.hasCandidate || candidate.score > best.score) {
                 best = candidate;
             }
         }
@@ -242,19 +249,18 @@ public static class RobotViewSegmentationPostProcessor
         );
         float sourceRatio = EstimateSourcePixelRatio(pixelCount, width, height, useRoiLetterbox, roiInfo, roiInfo.sourceWidth, roiInfo.sourceHeight);
         float confidence = Mathf.Clamp01((float)(confidenceSum / pixelCount));
-
-        if (!IsPlausibleDetectionBounds(normalizedBounds, sourceRatio, config)) {
-            return default;
-        }
-
         float sizeScore = Mathf.Clamp01(sourceRatio / Mathf.Max(0.0001f, config.minLiquidPixelRatio * 6f));
+        string rejectionReason = ResolveDetectionRejectionReason(normalizedBounds, sourceRatio, config);
+
         return new ComponentCandidate {
-            isValid = true,
+            hasCandidate = true,
+            isValid = string.IsNullOrEmpty(rejectionReason),
             normalizedBounds = normalizedBounds,
             pixelCount = pixelCount,
             confidence = confidence,
             sourcePixelRatio = sourceRatio,
-            score = confidence * 0.72f + sizeScore * 0.28f
+            score = confidence * 0.72f + sizeScore * 0.28f,
+            rejectionReason = rejectionReason
         };
     }
 
@@ -300,18 +306,18 @@ public static class RobotViewSegmentationPostProcessor
             (maxY + 1) / (float)Mathf.Max(1, roiInfo.sourceHeight)
         );
         float sourceRatio = EstimateSourcePixelRatio(pixelCount, width, height, useRoiLetterbox, roiInfo, roiInfo.sourceWidth, roiInfo.sourceHeight);
-
-        if (!IsPlausibleDetectionBounds(normalizedBounds, sourceRatio, config)) {
-            return default;
-        }
+        float confidence = Mathf.Clamp01((float)(confidenceSum / pixelCount));
+        string rejectionReason = ResolveDetectionRejectionReason(normalizedBounds, sourceRatio, config);
 
         return new ComponentCandidate {
-            isValid = true,
+            hasCandidate = true,
+            isValid = string.IsNullOrEmpty(rejectionReason),
             normalizedBounds = normalizedBounds,
             pixelCount = pixelCount,
-            confidence = Mathf.Clamp01((float)(confidenceSum / pixelCount)),
+            confidence = confidence,
             sourcePixelRatio = sourceRatio,
-            score = Mathf.Clamp01((float)(confidenceSum / pixelCount))
+            score = confidence,
+            rejectionReason = rejectionReason
         };
     }
 
@@ -340,36 +346,59 @@ public static class RobotViewSegmentationPostProcessor
 
     static bool IsPlausibleDetectionBounds(Rect bounds, float sourceRatio, RobotViewSegmentationSentisConfig config)
     {
+        return string.IsNullOrEmpty(ResolveDetectionRejectionReason(bounds, sourceRatio, config));
+    }
+
+    static string ResolveDetectionRejectionReason(Rect bounds, float sourceRatio, RobotViewSegmentationSentisConfig config)
+    {
         if (sourceRatio < config.minLiquidPixelRatio) {
-            return false;
+            return "area below minimum";
         }
 
         if (config.maxLiquidPixelRatio > 0f && sourceRatio > config.maxLiquidPixelRatio) {
-            return false;
+            return "area above maximum";
         }
 
         float boundsArea = Mathf.Max(0f, bounds.width) * Mathf.Max(0f, bounds.height);
         if (config.maxDetectionBoundsArea > 0f && boundsArea > config.maxDetectionBoundsArea) {
-            return false;
+            return "bbox too large";
         }
 
         float minSide = Mathf.Max(0.0001f, Mathf.Min(bounds.width, bounds.height));
         float maxSide = Mathf.Max(bounds.width, bounds.height);
         if (maxSide / minSide > config.maxDetectionAspectRatio) {
-            return false;
+            return "bbox aspect rejected";
         }
 
         float edgeMargin = Mathf.Clamp01(config.detectionEdgeRejectMargin);
         if (edgeMargin > 0f && (bounds.xMin < edgeMargin || bounds.xMax > 1f - edgeMargin || bounds.yMax > 1f - edgeMargin)) {
-            return false;
+            return "touches side/top edge";
         }
 
         float bottomMargin = Mathf.Clamp01(config.detectionBottomRejectMargin);
         if (bottomMargin > 0f && bounds.yMin < bottomMargin) {
-            return false;
+            return "touches bottom edge";
         }
 
-        return true;
+        return string.Empty;
+    }
+
+    static void ApplyRawCandidate(RobotViewSegmentationResult result, ComponentCandidate rawComponent)
+    {
+        if (!rawComponent.hasCandidate) {
+            result.hasRawCandidate = false;
+            result.rawNormalizedBounds = Rect.zero;
+            result.rawConfidence = 0f;
+            result.rawLiquidPixelRatio = 0f;
+            result.rawRejectionReason = "no pixels over threshold";
+            return;
+        }
+
+        result.hasRawCandidate = true;
+        result.rawNormalizedBounds = rawComponent.normalizedBounds;
+        result.rawConfidence = rawComponent.confidence;
+        result.rawLiquidPixelRatio = rawComponent.sourcePixelRatio;
+        result.rawRejectionReason = rawComponent.isValid ? "accepted" : rawComponent.rejectionReason;
     }
 
     static RobotViewSegmentationResult ParseSourceResolution(
@@ -437,9 +466,13 @@ public static class RobotViewSegmentationPostProcessor
             contentWidth = result.width,
             contentHeight = result.height
         };
-        ComponentCandidate bestComponent = config.filterSegmentationComponents
-            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config)
+        ComponentCandidate rawComponent = config.filterSegmentationComponents
+            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, false)
             : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config);
+        ComponentCandidate bestComponent = config.filterSegmentationComponents
+            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, true)
+            : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config);
+        ApplyRawCandidate(result, rawComponent);
 
         if (bestComponent.isValid) {
             result.normalizedBounds = bestComponent.normalizedBounds;
@@ -536,20 +569,16 @@ public static class RobotViewSegmentationPostProcessor
         int cropTop = Mathf.Clamp(Mathf.RoundToInt(sourceHeight * Mathf.Clamp01(topRemoveRatio)), 0, sourceHeight - 1);
         int roiWidth = sourceWidth;
         int roiHeight = Mathf.Max(1, sourceHeight - cropTop);
-        float scale = Mathf.Min(outputWidth / (float)roiWidth, outputHeight / (float)roiHeight);
-        int contentWidth = Mathf.Max(1, Mathf.RoundToInt(roiWidth * scale));
-        int contentHeight = Mathf.Max(1, Mathf.RoundToInt(roiHeight * scale));
-
         return new RoiLetterboxInfo {
             sourceWidth = sourceWidth,
             sourceHeight = sourceHeight,
             cropTop = cropTop,
             roiWidth = roiWidth,
             roiHeight = roiHeight,
-            contentLeft = (outputWidth - contentWidth) / 2,
-            contentTop = (outputHeight - contentHeight) / 2,
-            contentWidth = contentWidth,
-            contentHeight = contentHeight
+            contentLeft = 0,
+            contentTop = 0,
+            contentWidth = outputWidth,
+            contentHeight = outputHeight
         };
     }
 
