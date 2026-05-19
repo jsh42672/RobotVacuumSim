@@ -21,6 +21,12 @@ MonoBehaviour:
   fallbackInputResolution: {x: 512, y: 512}
   useManualScheduling: 1
   layersPerFrame: 8
+  inputChannelOrder: 0
+  inputValueMode: 2
+  imageNetMean: {x: 0.485, y: 0.456, z: 0.406}
+  imageNetStd: {x: 0.229, y: 0.224, z: 0.225}
+  inputGamma: 1
+  inputContrast: 1
   useRoiLetterboxPreprocessing: 1
   roiTopRemoveRatio: 0.4
   letterboxFillColor: {r: 0, g: 0, b: 0, a: 1}

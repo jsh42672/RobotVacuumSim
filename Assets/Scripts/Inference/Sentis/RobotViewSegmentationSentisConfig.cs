@@ -5,6 +5,20 @@ using UnityEngine;
 [CreateAssetMenu(fileName = "RobotViewSegmentationSentisConfig", menuName = "RobotVacuumSim/Inference/Robot View Segmentation Sentis Config")]
 public class RobotViewSegmentationSentisConfig : ScriptableObject
 {
+    public enum InputChannelOrder
+    {
+        RGB,
+        BGR
+    }
+
+    public enum InputValueMode
+    {
+        ZeroToOne,
+        ZeroTo255,
+        ImageNet,
+        MinusOneToOne
+    }
+
     public enum InferenceBackend
     {
         GPUCompute,
@@ -23,6 +37,14 @@ public class RobotViewSegmentationSentisConfig : ScriptableObject
     public Vector2Int fallbackInputResolution = new Vector2Int(512, 512);
     public bool useManualScheduling = true;
     public int layersPerFrame = 8;
+
+    [Header("Input Preprocessing")]
+    public InputChannelOrder inputChannelOrder = InputChannelOrder.RGB;
+    public InputValueMode inputValueMode = InputValueMode.ZeroToOne;
+    public Vector3 imageNetMean = new Vector3(0.485f, 0.456f, 0.406f);
+    public Vector3 imageNetStd = new Vector3(0.229f, 0.224f, 0.225f);
+    [Range(0.1f, 3f)] public float inputGamma = 1f;
+    [Range(0.1f, 3f)] public float inputContrast = 1f;
 
     [Header("Pre/Post Processing")]
     public bool useRoiLetterboxPreprocessing;
@@ -127,5 +149,20 @@ public class RobotViewSegmentationSentisConfig : ScriptableObject
         }
 
         return fallback;
+    }
+
+    public string ResolveInputPreprocessLabel()
+    {
+        string channelLabel = inputChannelOrder == InputChannelOrder.BGR ? "BGR" : "RGB";
+        string valueLabel = inputValueMode switch {
+            InputValueMode.ZeroTo255 => "0..255",
+            InputValueMode.ImageNet => "ImageNet",
+            InputValueMode.MinusOneToOne => "-1..1",
+            _ => "0..1"
+        };
+        string toneLabel = Mathf.Approximately(inputGamma, 1f) && Mathf.Approximately(inputContrast, 1f)
+            ? string.Empty
+            : $" / gamma {inputGamma:0.##}, contrast {inputContrast:0.##}";
+        return $"{channelLabel} / {valueLabel}{toneLabel}";
     }
 }
