@@ -92,6 +92,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     private string activeBackendLabel = "-";
     private Texture2D inputStatsReadTexture;
     private Texture2D tensorInputReadTexture;
+    private float[] inputTensorBuffer;
     private RobotViewInputDebugStats lastInputDebugStats;
     private int totalInferenceCount;
     private int successfulInferenceCount;
@@ -341,6 +342,12 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         Color32[] pixels = tensorInputReadTexture.GetPixels32();
         bool useBgr = config != null && config.inputChannelOrder == RobotViewSegmentationSentisConfig.InputChannelOrder.BGR;
+        int channelStride = width * height;
+        int expectedLength = 3 * channelStride;
+        if (inputTensorBuffer == null || inputTensorBuffer.Length != expectedLength) {
+            inputTensorBuffer = new float[expectedLength];
+        }
+
         for (int y = 0; y < height; y++) {
             int sourceY = height - 1 - y;
             int row = sourceY * width;
@@ -349,12 +356,14 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
                 float r = PreprocessInputValue(pixel.r / 255f, 0);
                 float g = PreprocessInputValue(pixel.g / 255f, 1);
                 float b = PreprocessInputValue(pixel.b / 255f, 2);
-                inputTensor[0, 0, y, x] = useBgr ? b : r;
-                inputTensor[0, 1, y, x] = g;
-                inputTensor[0, 2, y, x] = useBgr ? r : b;
+                int offset = y * width + x;
+                inputTensorBuffer[offset] = useBgr ? b : r;
+                inputTensorBuffer[channelStride + offset] = g;
+                inputTensorBuffer[channelStride * 2 + offset] = useBgr ? r : b;
             }
         }
 
+        inputTensor.Upload(inputTensorBuffer);
         return true;
     }
 
@@ -860,6 +869,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             Destroy(tensorInputReadTexture);
             tensorInputReadTexture = null;
         }
+
+        inputTensorBuffer = null;
 
         if (preprocessMaterial != null) {
             Destroy(preprocessMaterial);
