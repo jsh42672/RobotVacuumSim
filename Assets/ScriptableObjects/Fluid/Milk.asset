@@ -49,6 +49,6 @@ MonoBehaviour:
   useFrozenProxyRenderer: 1
   frozenProxyRadiusScale: 1.02
   frozenProxyHeightOffset: 0.013
-  frozenProxyOpacity: 0.11
+  frozenProxyOpacity: 0.52
   autoFreezeSimulation: 1
   freezeAfterSeconds: 1.8

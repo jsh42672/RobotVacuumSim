@@ -14,8 +14,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::LiquidPreset
   displayName: Aloe
   renderMaterial: {fileID: 2100000, guid: f65bdbe07da12e0488ca74a589677141, type: 2}
-  primaryColor: {r: 0.63, g: 0.9, b: 0.73, a: 0.58}
-  secondaryColor: {r: 0.2, g: 0.58, b: 0.34, a: 0.18}
+  primaryColor: {r: 0.63, g: 0.9, b: 0.73, a: 0.80}
+  secondaryColor: {r: 0.2, g: 0.58, b: 0.34, a: 0.55}
   particleCount: 100000
   puddleRadius: 0.17
   puddleDepth: 0.04
@@ -49,6 +49,6 @@ MonoBehaviour:
   useFrozenProxyRenderer: 1
   frozenProxyRadiusScale: 1.03
   frozenProxyHeightOffset: 0.012
-  frozenProxyOpacity: 0.085
+  frozenProxyOpacity: 0.40
   autoFreezeSimulation: 1
   freezeAfterSeconds: 1.5
