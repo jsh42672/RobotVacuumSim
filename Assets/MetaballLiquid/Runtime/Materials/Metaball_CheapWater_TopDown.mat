@@ -1,0 +1,65 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Metaball_CheapWater_TopDown
+  m_Shader: {fileID: 4800000, guid: 7dd8458fae9649f79c491bb155af5c43, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 3000
+  stringTagMap:
+    RenderType: Transparent
+  disabledShaderPasses: []
+  m_LockedProperties:
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Ints: []
+    m_Floats:
+    - _AlphaCompensation: 0.018
+    - _BackgroundContrast: 0.28
+    - _BrightSceneDarkening: 0.08
+    - _CenterFade: 0.22
+    - _DarkAlphaScale: 0.22
+    - _EdgeAlphaBoost: 0.10
+    - _FresnelMax: 0.48
+    - _FresnelMin: 0.24
+    - _FresnelPower: 1.8
+    - _GrazingHighlight: 1.4
+    - _LightVisibilitySoftness: 0.8
+    - _LightVisibilityThreshold: 0.08
+    - _MicroRippleScale: 24
+    - _MicroRippleStr: 0.012
+    - _NormalNoiseScale: 5.4
+    - _NormalNoiseStr: 0.018
+    - _NormalSmoothing: 0.68
+    - _ReflectionColorSaturation: 0.42
+    - _ReflectionStr: 1.8
+    - _RefractionStr: 0.030
+    - _RimDarkStrength: 0.28
+    - _SilhouetteStrength: 0.16
+    - _Smoothness: 0.985
+    - _SpecularStrength: 6.5
+    - _TintStrength: 0.055
+    - _TopDownBoost: 0.36
+    - _VisibilityBoost: 1.15
+    - _WaterDarkening: 0.58
+    - _LiquidLightingBrightness: 1
+    - _LiquidLightingOpacityMultiplier: 1
+    - _LiquidLightingSpecularBoost: 1
+    - _LiquidSceneExposure: 1
+    m_Colors:
+    - _WaterColor: {r: 0.08, g: 0.17, b: 0.20, a: 1}
+    - _LiquidLightingTint: {r: 1, g: 1, b: 1, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

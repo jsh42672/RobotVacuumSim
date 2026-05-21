@@ -31,6 +31,13 @@ Shader "MetaballLiquid/Cheap Water URP"
         _SilhouetteStrength       ("Silhouette Strength",        Range(0,0.8)) = 0.1
         _CenterFade               ("Center Fade",                Range(0,1)) = 0.62
         _RimDarkStrength          ("Rim Dark Strength",          Range(0,1)) = 0.22
+        _TopDownBoost             ("Top-Down Visibility Boost",  Range(0,0.6)) = 0.0
+
+        [HideInInspector] _LiquidLightingTint                ("Liquid Lighting Tint",               Color) = (1, 1, 1, 1)
+        [HideInInspector] _LiquidLightingBrightness          ("Liquid Lighting Brightness",          Float) = 1
+        [HideInInspector] _LiquidLightingOpacityMultiplier   ("Liquid Lighting Opacity Multiplier",  Float) = 1
+        [HideInInspector] _LiquidLightingSpecularBoost       ("Liquid Lighting Specular Boost",      Float) = 1
+        [HideInInspector] _LiquidSceneExposure               ("Liquid Scene Exposure",               Float) = 1
     }
 
     SubShader
@@ -93,6 +100,12 @@ Shader "MetaballLiquid/Cheap Water URP"
                 float _SilhouetteStrength;
                 float _CenterFade;
                 float _RimDarkStrength;
+                float _TopDownBoost;
+                float4 _LiquidLightingTint;
+                float _LiquidLightingBrightness;
+                float _LiquidLightingOpacityMultiplier;
+                float _LiquidLightingSpecularBoost;
+                float _LiquidSceneExposure;
             CBUFFER_END
 
             struct Attributes
@@ -152,6 +165,8 @@ Shader "MetaballLiquid/Cheap Water URP"
                 float fresnel = pow(1.0 - NdotV, _FresnelPower);
                 float alpha = lerp(_FresnelMin, _FresnelMax, fresnel);
                 alpha += (1.0 - horizontalness) * _EdgeAlphaBoost;
+                // Angle-independent boost so liquid stays visible from top-down camera
+                alpha += _TopDownBoost;
                 alpha = saturate(alpha);
 
                 // 3. Light gate: every visible water effect must depend on direct scene lights.
@@ -191,6 +206,8 @@ Shader "MetaballLiquid/Cheap Water URP"
                     _LightVisibilityThreshold,
                     _LightVisibilityThreshold + _LightVisibilitySoftness,
                     directLum);
+                // Prevent complete suppression in dim scenes when top-down boost is active
+                visibilityGate = max(visibilityGate, _TopDownBoost * 0.85);
                 float edgeSignal = saturate((1.0 - horizontalness) * 1.35 + fresnel * 0.55);
                 float centerFade = lerp(saturate(1.0 - _CenterFade), 1.0, edgeSignal);
                 float visibleAlpha = alpha * centerFade * lerp(_DarkAlphaScale, 1.0, visibilityGate);
@@ -215,8 +232,11 @@ Shader "MetaballLiquid/Cheap Water URP"
                     * visibilityGate;
                 visibleAlpha = saturate(visibleAlpha * _VisibilityBoost + adaptiveAlpha);
 
+                // LightingManager opacity multiplier
+                visibleAlpha = saturate(visibleAlpha * max(0.01, _LiquidLightingOpacityMultiplier));
+
                 // 5. Specular: gated by light, never emissive.
-                specularColor *= visibilityGate;
+                specularColor *= visibilityGate * max(0.0, _LiquidLightingSpecularBoost);
                 float grazingSpec = pow(saturate(fresnel), 1.35)
                     * saturate(0.35 + (1.0 - horizontalness) * 0.65)
                     * _GrazingHighlight
@@ -241,6 +261,8 @@ Shader "MetaballLiquid/Cheap Water URP"
                 float3 highlight = min(specularColor * 0.55 + envRefl * 0.45, float3(0.55, 0.55, 0.55));
                 float3 finalColor = lerp(baseSceneColor, darkenedScene + tint, wetMask) + highlight;
                 finalColor = lerp(finalColor, finalColor * (1.0 - _SilhouetteStrength * sceneBrightness * silhouette), wetMask);
+                // LightingManager tint and brightness
+                finalColor *= _LiquidLightingTint.rgb * max(0.0, _LiquidLightingBrightness);
 
                 return float4(finalColor, 1.0);
             }
