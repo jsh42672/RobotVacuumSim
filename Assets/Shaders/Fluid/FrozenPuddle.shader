@@ -6,12 +6,19 @@ Shader "Hidden/FrozenPuddle"
         _EdgeColor ("Edge Color", Color) = (0.78, 0.9, 1.0, 0.24)
         _Opacity ("Opacity", Range(0, 1)) = 0.42
         _SceneColorBlend ("Scene Color Blend", Range(0, 1)) = 0.55
-        _RefractionStrength ("Refraction Strength", Range(0, 0.08)) = 0.025
-        _NormalStrength ("Normal Strength", Range(0, 1)) = 0.7
+        _RefractionStrength ("Refraction Strength", Range(0, 0.12)) = 0.048
+        _NormalStrength ("Normal Strength", Range(0, 1)) = 0.82
         _Smoothness ("Smoothness", Range(0, 1)) = 0.92
         _ShapeParams ("Shape Params", Vector) = (1, 1, 0.14, 0.32)
         _NoiseParams ("Noise Params", Vector) = (0.1, 0.3, 0.3, 2.4)
         _DetailParams ("Detail Params", Vector) = (0, 6, 0.2, 11)
+        _TopDownBoost ("Top-Down Visibility Boost", Range(0, 1)) = 0.32
+
+        [HideInInspector] _LiquidLightingTint ("Liquid Lighting Tint", Color) = (1, 1, 1, 1)
+        [HideInInspector] _LiquidLightingBrightness ("Liquid Lighting Brightness", Float) = 1
+        [HideInInspector] _LiquidLightingOpacityMultiplier ("Liquid Lighting Opacity Multiplier", Float) = 1
+        [HideInInspector] _LiquidLightingSpecularBoost ("Liquid Lighting Specular Boost", Float) = 1
+        [HideInInspector] _LiquidSceneExposure ("Liquid Scene Exposure", Float) = 1
     }
 
     SubShader
@@ -59,6 +66,13 @@ Shader "Hidden/FrozenPuddle"
             float4 _ShapeParams;
             float4 _NoiseParams;
             float4 _DetailParams;
+            float _TopDownBoost;
+
+            float4 _LiquidLightingTint;
+            float _LiquidLightingBrightness;
+            float _LiquidLightingOpacityMultiplier;
+            float _LiquidLightingSpecularBoost;
+            float _LiquidSceneExposure;
 
             float hash21(float2 p)
             {
@@ -156,8 +170,14 @@ Shader "Hidden/FrozenPuddle"
 
                 float ndl = saturate(dot(normalWS, mainLight.direction));
                 float3 halfDir = SafeNormalize(mainLight.direction + viewDirWS);
-                float specular = pow(saturate(dot(normalWS, halfDir)), lerp(32.0, 256.0, _Smoothness)) * _Smoothness;
-                float fresnel = pow(1.0 - saturate(dot(normalWS, viewDirWS)), 2.0);
+                float ndh = saturate(dot(normalWS, halfDir));
+
+                // 하방 카메라 대응: exponent 낮춰 highlight 면적 확대, 강도 대폭 상향
+                float specularPower = lerp(18.0, 80.0, _Smoothness);
+                float specular = pow(ndh, specularPower) * _Smoothness * _LiquidLightingSpecularBoost;
+
+                float ndv = saturate(dot(normalWS, viewDirWS));
+                float fresnel = pow(1.0 - ndv, 2.0);
 
                 float2 screenUv = input.positionHCS.xy / _ScaledScreenParams.xy;
                 screenUv += normalOffset * _RefractionStrength * edgeMask;
@@ -165,13 +185,22 @@ Shader "Hidden/FrozenPuddle"
 
                 float3 liquidColor = lerp(_EdgeColor.rgb, _FillColor.rgb, edgeMask);
                 liquidColor = lerp(liquidColor, _EdgeColor.rgb, edgeBand * 0.35);
-                liquidColor += mainLight.color.rgb * specular * 0.28;
-                liquidColor += fresnel * 0.2;
+                liquidColor += mainLight.color.rgb * specular * 1.8;
+                liquidColor += fresnel * 0.15;
+
+                // LightingManager 연동
+                liquidColor *= _LiquidLightingTint.rgb * max(0.0, _LiquidLightingBrightness);
 
                 half4 col;
-                col.rgb = lerp(liquidColor, sceneColor, _SceneColorBlend);
+                col.rgb = lerp(liquidColor, sceneColor, _SceneColorBlend * (1.0 - edgeBand * 0.4));
                 col.rgb *= 0.82 + ndl * 0.18;
-                col.a = saturate(edgeMask * _Opacity + fresnel * 0.2 * edgeMask);
+
+                // 하방 카메라에서도 보이는 angle-independent 기본 불투명도
+                float baseAlpha = edgeMask * _Opacity;
+                float topDownAlpha = edgeMask * _TopDownBoost;
+                float fresnelAlpha = fresnel * 0.1 * edgeMask;
+                col.a = saturate((baseAlpha + topDownAlpha + fresnelAlpha) * max(0.01, _LiquidLightingOpacityMultiplier));
+
                 return col;
             }
             ENDHLSL
