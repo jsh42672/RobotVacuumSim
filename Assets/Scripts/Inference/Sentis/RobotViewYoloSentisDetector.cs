@@ -156,9 +156,13 @@ public class RobotViewYoloSentisDetector : MonoBehaviour
             return;
         }
 
-        latestDetections.Clear();
-        latestDetections.AddRange(YoloDetectionPostProcessor.Parse(readableTensor, config, runtimeInputResolution, sourceWidth, sourceHeight));
-        readableTensor.Dispose();
+        try {
+            latestDetections.Clear();
+            latestDetections.AddRange(YoloDetectionPostProcessor.Parse(readableTensor, config, runtimeInputResolution, sourceWidth, sourceHeight));
+        }
+        finally {
+            readableTensor.Dispose();
+        }
 
         if (verboseLogging) {
             Debug.Log($"{name}: YOLO detections updated ({latestDetections.Count}).");

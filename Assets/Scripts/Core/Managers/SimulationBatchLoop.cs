@@ -6,6 +6,7 @@ public class SimulationBatchLoop : MonoBehaviour
 {
     [Header("Bindings")]
     [SerializeField] private ExperimentScenarioRunner scenarioRunner;
+    [SerializeField] private SimulationManager simulationManager;
 
     [Header("Execution")]
     [SerializeField] private bool runOnStart = false;
@@ -38,7 +39,18 @@ public class SimulationBatchLoop : MonoBehaviour
             ToggleLoop();
         }
 
+        if (simulationManager != null) {
+            completedIterations = simulationManager.CompletedIterations;
+            if (isRunning && !simulationManager.IsSimulationRunning && completedIterations > 0) {
+                isRunning = false;
+            }
+        }
+
         if (!isRunning) {
+            return;
+        }
+
+        if (simulationManager != null) {
             return;
         }
 
@@ -54,6 +66,16 @@ public class SimulationBatchLoop : MonoBehaviour
 
         completedIterations = 0;
         isRunning = true;
+
+        if (simulationManager != null) {
+            if (maxIterations > 0) {
+                simulationManager.totalIterations = maxIterations;
+            }
+
+            simulationManager.StartSimulation();
+            return;
+        }
+
         nextRunTime = runImmediatelyWhenStarted ? Time.time : Time.time + Mathf.Max(0.1f, intervalSeconds);
     }
 
@@ -61,6 +83,9 @@ public class SimulationBatchLoop : MonoBehaviour
     public void StopLoop()
     {
         isRunning = false;
+        if (simulationManager != null && simulationManager.IsSimulationRunning) {
+            simulationManager.StopSimulation();
+        }
     }
 
     [ContextMenu("Toggle Batch Loop")]
@@ -107,6 +132,14 @@ public class SimulationBatchLoop : MonoBehaviour
 
     private void AutoBind()
     {
+        if (simulationManager == null) {
+            simulationManager = GetComponent<SimulationManager>();
+        }
+
+        if (simulationManager == null) {
+            simulationManager = FindAnyObjectByType<SimulationManager>();
+        }
+
         if (scenarioRunner == null) {
             scenarioRunner = GetComponent<ExperimentScenarioRunner>();
         }

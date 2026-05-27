@@ -33,11 +33,23 @@ public sealed class RobotViewInputDebugStats
     public RobotViewInputChannelStats inputTensor;
 }
 
+[Serializable]
+public struct RobotViewSegmentationModelSlot
+{
+    public string label;
+    public RobotViewSegmentationSentisConfig config;
+}
+
 [DisallowMultipleComponent]
 public class RobotViewSegmentationSentisDetector : MonoBehaviour
 {
     public RobotDownCameraController robotDownCamera;
     public RobotViewSegmentationSentisConfig config;
+
+    [Header("Model Slots")]
+    public RobotViewSegmentationModelSlot[] modelSlots = new RobotViewSegmentationModelSlot[0];
+    public int activeSlotIndex = -1;
+
     public bool runOnStart = true;
     public bool runContinuously = true;
     public bool inferenceEnabled;
@@ -69,6 +81,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public float LastCompletedRealtime => lastCompletedRealtime;
     public bool HasCompletedInference => successfulInferenceCount > 0;
     public RobotViewInputDebugStats LastInputDebugStats => lastInputDebugStats;
+    public RobotViewAnalysisResult LatestGroundTruthForLatestResult => latestGroundTruthForLatestResult;
+    public Texture2D LatestResultMaskSnapshot => latestResultMaskSnapshot;
 
     public event Action<RobotViewSegmentationResult> SegmentationUpdated;
 
@@ -80,7 +94,9 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     private Material preprocessMaterial;
     private IEnumerator scheduleIterator;
     private RobotViewAnalysisResult pendingGroundTruth;
+    private RobotViewAnalysisResult latestGroundTruthForLatestResult;
     private RobotViewSegmentationResult latestResult;
+    private Texture2D latestResultMaskSnapshot;
     private bool isExecuting;
     private bool warnedMissingModel;
     private bool warnedMissingOutputName;
@@ -222,6 +238,10 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         try {
             totalInferenceCount++;
+            Camera sourceCamera = robotDownCamera != null ? robotDownCamera.CaptureCamera : null;
+            if (sourceCamera != null && sourceCamera.targetTexture == sourceTexture) {
+                sourceCamera.Render();
+            }
             PrepareInputTexture(sourceTexture);
             if (!TryFillInputTensorFromPreparedTexture()) {
                 TextureConverter.ToTensor(resizedInputTexture, inputTensor, textureTransform);
@@ -268,6 +288,41 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         pendingGroundTruth = null;
         nextInferenceTime = float.PositiveInfinity;
         SetRuntimeStatus("Paused");
+    }
+
+    public bool SwitchModelSlot(int index)
+    {
+        if (modelSlots == null || index < 0 || index >= modelSlots.Length) {
+            return false;
+        }
+
+        RobotViewSegmentationSentisConfig slotConfig = modelSlots[index].config;
+        if (slotConfig == null) {
+            Debug.LogWarning($"{name}: model slot [{index}] '{modelSlots[index].label}' has no config assigned.");
+            return false;
+        }
+
+        activeSlotIndex = index;
+        config = slotConfig;
+        DisposeRuntimeObjects();
+        Initialize();
+        return true;
+    }
+
+    public string[] GetModelSlotLabels()
+    {
+        if (modelSlots == null || modelSlots.Length == 0) {
+            return new string[0];
+        }
+
+        string[] labels = new string[modelSlots.Length];
+        for (int i = 0; i < modelSlots.Length; i++) {
+            labels[i] = string.IsNullOrWhiteSpace(modelSlots[i].label)
+                ? (modelSlots[i].config != null ? modelSlots[i].config.name : $"Slot {i}")
+                : modelSlots[i].label;
+        }
+
+        return labels;
     }
 
     public void ResetRuntimeStats()
@@ -320,7 +375,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         if (tensorInputReadTexture == null || tensorInputReadTexture.width != width || tensorInputReadTexture.height != height) {
             if (tensorInputReadTexture != null) {
-                Destroy(tensorInputReadTexture);
+                SafeDestroyObject(tensorInputReadTexture);
             }
 
             tensorInputReadTexture = new Texture2D(width, height, TextureFormat.RGB24, false, false) {
@@ -348,14 +403,33 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             inputTensorBuffer = new float[expectedLength];
         }
 
+        // The team ONNX model expects a clean RGB crop. Keep simulated lens artifacts opt-in only.
+        float barrelK1 = config != null && config.applyLensDistortion ? config.lensBarrelK1 : 0f;
+        float caAmount = config != null && config.applyLensDistortion ? config.chromaticAberration : 0f;
+
         for (int y = 0; y < height; y++) {
-            int sourceY = height - 1 - y;
-            int row = sourceY * width;
             for (int x = 0; x < width; x++) {
-                Color32 pixel = pixels[row + x];
-                float r = PreprocessInputValue(pixel.r / 255f, 0);
-                float g = PreprocessInputValue(pixel.g / 255f, 1);
-                float b = PreprocessInputValue(pixel.b / 255f, 2);
+                // 정규화 좌표 (-1..1)
+                float nx = (x / (float)(width - 1)) * 2f - 1f;
+                float ny = (y / (float)(height - 1)) * 2f - 1f;
+                float r2 = nx * nx + ny * ny;
+                float distort = 1f + barrelK1 * r2;
+
+                // 배럴 왜곡 소스 좌표 (R 바깥, G 중심, B 안쪽)
+                float rSrcX = (nx * distort + caAmount * nx) * 0.5f + 0.5f;
+                float rSrcY = ny * distort * 0.5f + 0.5f;
+                float gSrcX = nx * distort * 0.5f + 0.5f;
+                float gSrcY = ny * distort * 0.5f + 0.5f;
+                float bSrcX = (nx * distort - caAmount * nx) * 0.5f + 0.5f;
+                float bSrcY = ny * distort * 0.5f + 0.5f;
+
+                byte rVal = SampleChannel(pixels, rSrcX, rSrcY, width, height, 0);
+                byte gVal = SampleChannel(pixels, gSrcX, gSrcY, width, height, 1);
+                byte bVal = SampleChannel(pixels, bSrcX, bSrcY, width, height, 2);
+
+                float r = PreprocessInputValue(rVal / 255f, 0);
+                float g = PreprocessInputValue(gVal / 255f, 1);
+                float b = PreprocessInputValue(bVal / 255f, 2);
                 int offset = y * width + x;
                 inputTensorBuffer[offset] = useBgr ? b : r;
                 inputTensorBuffer[channelStride + offset] = g;
@@ -366,6 +440,17 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         inputTensor.Upload(inputTensorBuffer);
         return true;
     }
+
+    static byte SampleChannel(Color32[] pixels, float u, float v, int width, int height, int channel)
+    {
+        // UV를 Unity 텍스처 좌표로 변환 (Y축 반전 포함)
+        int px = Mathf.Clamp(Mathf.RoundToInt(u * (width - 1)), 0, width - 1);
+        int py = Mathf.Clamp(Mathf.RoundToInt(v * (height - 1)), 0, height - 1);
+        int texY = height - 1 - py; // Unity 텍스처 Y 반전
+        Color32 c = pixels[texY * width + px];
+        return channel == 0 ? c.r : channel == 1 ? c.g : c.b;
+    }
+
 
     float PreprocessInputValue(float value, int rgbChannel)
     {
@@ -423,7 +508,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         int height = Mathf.Max(1, source.height);
         if (readTexture == null || readTexture.width != width || readTexture.height != height) {
             if (readTexture != null) {
-                Destroy(readTexture);
+                SafeDestroyObject(readTexture);
             }
 
             readTexture = new Texture2D(width, height, TextureFormat.RGB24, false, false) {
@@ -715,14 +800,21 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             return;
         }
 
-        RobotViewSegmentationResult parsed = RobotViewSegmentationPostProcessor.Parse(
-            readableTensor,
-            config,
-            sourceWidth,
-            sourceHeight,
-            pendingGroundTruth
-        );
-        readableTensor.Dispose();
+        RobotViewSegmentationResult parsed;
+        try {
+            parsed = RobotViewSegmentationPostProcessor.Parse(
+                readableTensor,
+                config,
+                sourceWidth,
+                sourceHeight,
+                pendingGroundTruth
+            );
+        }
+        finally {
+            readableTensor.Dispose();
+        }
+
+        latestGroundTruthForLatestResult = pendingGroundTruth;
 
         if (parsed.metrics != null) {
             float elapsed = Mathf.Max(0.0001f, Time.realtimeSinceStartup - inferenceStartTime);
@@ -731,6 +823,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             lastInferenceFps = parsed.metrics.fps;
         }
 
+        UpdateLatestMaskSnapshot(parsed.maskTexture);
         ReplaceLatestResult(parsed);
         pendingGroundTruth = null;
         successfulInferenceCount++;
@@ -787,10 +880,29 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     void ReplaceLatestResult(RobotViewSegmentationResult result)
     {
         if (latestResult != null && latestResult.maskTexture != null) {
-            Destroy(latestResult.maskTexture);
+            SafeDestroyObject(latestResult.maskTexture);
         }
 
         latestResult = result;
+    }
+
+    void UpdateLatestMaskSnapshot(Texture2D source)
+    {
+        if (latestResultMaskSnapshot != null) {
+            SafeDestroyObject(latestResultMaskSnapshot);
+            latestResultMaskSnapshot = null;
+        }
+
+        if (source == null) {
+            return;
+        }
+
+        latestResultMaskSnapshot = new Texture2D(source.width, source.height, TextureFormat.RGBA32, false, false);
+        latestResultMaskSnapshot.name = "RobotViewSegmentationMaskSnapshot";
+        latestResultMaskSnapshot.wrapMode = TextureWrapMode.Clamp;
+        latestResultMaskSnapshot.filterMode = FilterMode.Point;
+        latestResultMaskSnapshot.SetPixels32(source.GetPixels32());
+        latestResultMaskSnapshot.Apply(false, false);
     }
 
     void WarnMissingModelOnce()
@@ -850,31 +962,53 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         if (resizedInputTexture != null) {
             resizedInputTexture.Release();
-            Destroy(resizedInputTexture);
+            SafeDestroyObject(resizedInputTexture);
             resizedInputTexture = null;
         }
 
         if (preparedInputTexture != null) {
             preparedInputTexture.Release();
-            Destroy(preparedInputTexture);
+            SafeDestroyObject(preparedInputTexture);
             preparedInputTexture = null;
         }
 
         if (inputStatsReadTexture != null) {
-            Destroy(inputStatsReadTexture);
+            SafeDestroyObject(inputStatsReadTexture);
             inputStatsReadTexture = null;
         }
 
         if (tensorInputReadTexture != null) {
-            Destroy(tensorInputReadTexture);
+            SafeDestroyObject(tensorInputReadTexture);
             tensorInputReadTexture = null;
         }
 
         inputTensorBuffer = null;
 
         if (preprocessMaterial != null) {
-            Destroy(preprocessMaterial);
+            SafeDestroyObject(preprocessMaterial);
             preprocessMaterial = null;
+        }
+
+        latestGroundTruthForLatestResult = null;
+        if (latestResultMaskSnapshot != null) {
+            SafeDestroyObject(latestResultMaskSnapshot);
+            latestResultMaskSnapshot = null;
+        }
+
+        ReplaceLatestResult(null);
+    }
+
+    static void SafeDestroyObject(UnityEngine.Object target)
+    {
+        if (target == null) {
+            return;
+        }
+
+        if (Application.isPlaying) {
+            UnityEngine.Object.Destroy(target);
+        }
+        else {
+            UnityEngine.Object.DestroyImmediate(target);
         }
     }
 

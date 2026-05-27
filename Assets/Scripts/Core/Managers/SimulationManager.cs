@@ -13,6 +13,16 @@ public class SimulationManager : MonoBehaviour
     public int totalIterations = 100;
     public float waitBetweenIterations = 0.5f;
 
+    [Header("Batch Completion")]
+    [Range(1f, 100f)] public float targetCoveragePercent = 95f;
+    [Min(1f)] public float maxIterationDurationSeconds = 90f;
+    [Min(0f)] public float postIterationCooldownSeconds = 0.5f;
+
+    [Header("Batch Randomization")]
+    public bool useBatchLightIntensityOverride = false;
+    [Min(0f)] public float batchLightPrimaryIntensityMin = 0f;
+    [Min(0f)] public float batchLightPrimaryIntensityMax = 3.2f;
+
     [Header("Scene Mode")]
     public bool useFixedIndoorTestbed = true;
     public bool rebuildEnvironmentOnStart = true;
@@ -93,6 +103,13 @@ public class SimulationManager : MonoBehaviour
     public KeyCode toggleContinuousDatasetCaptureKey = KeyCode.F9;
     public string datasetCaptureFolderName = "RobotViewCaptures";
     public Vector2Int datasetExportResolution = new Vector2Int(512, 512);
+    public bool autoCaptureDebugDetectFrames = true;
+    public bool debugDetectCaptureRequireGroundTruth = false;
+    public string debugDetectCaptureFolderName = "RobotViewDebugDetectCaptures";
+    [Min(0f)] public float debugDetectCaptureCooldown = 1.0f;
+    public bool autoCaptureGtAlignedFrames = false;
+    public string gtAlignedCaptureFolderName = "RobotViewGtAlignedCaptures";
+    [Min(0f)] public float gtAlignedCaptureCooldown = 2.0f;
 
     [Header("Robot Detection Loop")]
     public bool notifyRobotControllerFromPredictions = true;
@@ -100,14 +117,29 @@ public class SimulationManager : MonoBehaviour
     public bool suppressGroundTruthDetectionWhenPredictionsExist = false;
     public bool driveSegmentationInferenceFromRobotViewAnalysis = true;
     public bool allowRobotViewSegmentationInference = false;
+    public bool debugLogSegmentationDetectionsWithoutStoppingRobot = false;
     [Range(0.0005f, 0.25f)] public float groundTruthDetectionMinNormalizedArea = 0.018f;
     [Range(0f, 0.2f)] public float groundTruthDetectionViewMargin = 0.025f;
     public float groundTruthDetectionMaxDistance = 3.0f;
+    public bool enableSegmentationTemporalConsensus = true;
+    [Min(1)] public int segmentationConsensusRequiredHits = 2;
+    [Min(0.05f)] public float segmentationConsensusTimeout = 0.6f;
+    [Range(0f, 1f)] public float segmentationConsensusMinBoxIou = 0.2f;
+    [Range(0f, 1f)] public float segmentationConsensusMaxCenterDistance = 0.18f;
+    public bool enableSegmentationAcceptanceRegion = false;
+    public Rect segmentationAcceptanceRegionNormalized = new Rect(0f, 0.34f, 1f, 0.66f);
+    public bool enableSegmentationExclusionRegion = false;
+    public Rect segmentationExclusionRegionNormalized = new Rect(0.58f, 0.20f, 0.24f, 0.22f);
+    public bool enableSegmentationSecondaryExclusionRegion = false;
+    public Rect segmentationSecondaryExclusionRegionNormalized = new Rect(0.8f, 0.48f, 0.2f, 0.16f);
+    public bool enableSegmentationTertiaryExclusionRegion = false;
+    public Rect segmentationTertiaryExclusionRegionNormalized = new Rect(0f, 0.34f, 0.22f, 0.12f);
     public bool autoCaptureOnRobotDetection = false;
 
     [Header("State (Read Only)")]
-    [SerializeField] private int currentIteration;
+    public int currentIteration;
     [SerializeField] private bool isRunning;
+    [SerializeField] private int completedIterations;
 
     private readonly List<GameObject> groundTruthBoundingBoxPool = new List<GameObject>();
     private readonly List<GameObject> modelPredictionBoundingBoxPool = new List<GameObject>();
@@ -127,6 +159,8 @@ public class SimulationManager : MonoBehaviour
 
     private RobotViewGroundTruthAnalyzer robotViewAnalyzer;
     private RobotViewDatasetCaptureService datasetCaptureService;
+    private RobotViewDatasetCaptureService debugDetectCaptureService;
+    private RobotViewDatasetCaptureService gtAlignedCaptureService;
     private RobotViewAnalysisResult latestRobotViewAnalysis;
     private IReadOnlyList<YoloDetectionResult> latestPredictionResults;
     private RobotViewSegmentationResult latestSegmentationResult;
@@ -135,6 +169,27 @@ public class SimulationManager : MonoBehaviour
 
     private float nextRobotViewAnalysisTime;
     private float nextRobotViewCaptureTime;
+    private float lastSegmentationDebugLogTime = float.NegativeInfinity;
+    private Vector3 lastSegmentationDebugLogPosition;
+    private bool hasLastSegmentationDebugLogPosition;
+    private float lastRawSegmentationDebugLogTime = float.NegativeInfinity;
+    private float lastSegmentationHandlerDebugLogTime = float.NegativeInfinity;
+    private float lastSegmentationFilterDebugLogTime = float.NegativeInfinity;
+    private float lastSegmentationQualityDebugLogTime = float.NegativeInfinity;
+    private float lastSegmentationGateDebugLogTime = float.NegativeInfinity;
+    private float lastSegmentationLoopDebugLogTime = float.NegativeInfinity;
+    private float lastSegmentationUpdateHeartbeatLogTime = float.NegativeInfinity;
+    private float lastDebugDetectCaptureTime = float.NegativeInfinity;
+    private int debugDetectAutoCaptureCount;
+    private float lastGtAlignedCaptureTime = float.NegativeInfinity;
+    private int gtAlignedAutoCaptureCount;
+    private Rect lastSegmentationConsensusRect;
+    private float lastSegmentationConsensusObservationTime = float.NegativeInfinity;
+    private int segmentationConsensusHitCount;
+    private bool hasSegmentationConsensusRect;
+    private bool iterationCompletionRequested;
+    private float lastIterationCoveragePercent;
+    private BasicRobotNavMovement subscribedRobotMovement;
 
     public RobotViewAnalysisResult LatestRobotViewAnalysis => latestRobotViewAnalysis;
     public IReadOnlyList<YoloDetectionResult> LatestPredictionResults => latestPredictionResults;
@@ -144,10 +199,16 @@ public class SimulationManager : MonoBehaviour
     public int OnnxDetectionCount { get; private set; }
     public bool HasLastOnnxDetection { get; private set; }
     public YoloDetectionResult LastOnnxDetection { get; private set; }
+    public bool IsSimulationRunning => isRunning;
+    public int CompletedIterations => completedIterations;
+    public float LastIterationCoveragePercent => lastIterationCoveragePercent;
 
     public void SetRobotViewSegmentationInferenceEnabled(bool enabled)
     {
         allowRobotViewSegmentationInference = enabled;
+        if (!enabled) {
+            ResetSegmentationPromotionGate();
+        }
         BindInferenceReferences();
         if (robotViewSegmentationDetector != null) {
             robotViewSegmentationDetector.SetInferenceEnabled(enabled);
@@ -179,8 +240,45 @@ public class SimulationManager : MonoBehaviour
         return true;
     }
 
+    void BindRobotMovementLifecycle()
+    {
+        BasicRobotNavMovement candidate = robotMovement != null ? robotMovement : FindAnyObjectByType<BasicRobotNavMovement>();
+        if (candidate == subscribedRobotMovement) {
+            return;
+        }
+
+        if (subscribedRobotMovement != null) {
+            subscribedRobotMovement.ExplorationCompleted -= HandleRobotExplorationCompleted;
+        }
+
+        subscribedRobotMovement = candidate;
+        robotMovement = candidate;
+
+        if (subscribedRobotMovement != null) {
+            subscribedRobotMovement.ExplorationCompleted += HandleRobotExplorationCompleted;
+        }
+    }
+
+    void UnbindRobotMovementLifecycle()
+    {
+        if (subscribedRobotMovement == null) {
+            return;
+        }
+
+        subscribedRobotMovement.ExplorationCompleted -= HandleRobotExplorationCompleted;
+        subscribedRobotMovement = null;
+    }
+
+    void HandleRobotExplorationCompleted(float coveragePercent)
+    {
+        iterationCompletionRequested = true;
+        lastIterationCoveragePercent = coveragePercent;
+        Debug.Log($"[SIM] Iteration completion signaled by robot. coverage={coveragePercent:F1}%");
+    }
+
     void Awake()
     {
+        BindRobotMovementLifecycle();
         if (buildNavMeshOnStart) {
             BuildRuntimeNavMesh("[SIM] NavMesh built in Awake.");
         }
@@ -188,6 +286,7 @@ public class SimulationManager : MonoBehaviour
 
     void Start()
     {
+        BindRobotMovementLifecycle();
         if (buildNavMeshOnStart) {
             BuildRuntimeNavMesh("[SIM] NavMesh built on Start.");
         }
@@ -197,17 +296,39 @@ public class SimulationManager : MonoBehaviour
 
     void OnEnable()
     {
+        BindRobotMovementLifecycle();
         BindRobotDetectionEvents();
+        if (debugLogSegmentationDetectionsWithoutStoppingRobot) {
+            Debug.Log(
+                $"[SegFormer][Lifecycle] OnEnable active={gameObject.activeInHierarchy} enabled={enabled} " +
+                $"time={Time.time:F2} unscaled={Time.unscaledTime:F2}");
+        }
     }
 
     void OnDisable()
     {
+        if (debugLogSegmentationDetectionsWithoutStoppingRobot) {
+            Debug.Log(
+                $"[SegFormer][Lifecycle] OnDisable active={gameObject.activeInHierarchy} enabled={enabled} " +
+                $"time={Time.time:F2} unscaled={Time.unscaledTime:F2}");
+        }
+        UnbindRobotMovementLifecycle();
         UnbindRobotDetectionEvents();
         ReleaseThirdPersonPreviewResources();
     }
 
     void Update()
     {
+        if (debugLogSegmentationDetectionsWithoutStoppingRobot
+            && Time.unscaledTime - lastSegmentationUpdateHeartbeatLogTime >= 1.0f) {
+            lastSegmentationUpdateHeartbeatLogTime = Time.unscaledTime;
+            Debug.Log(
+                $"[SegFormer][Update] shouldAnalyze={ShouldAnalyzeRobotView()} time={Time.time:F2} " +
+                $"unscaled={Time.unscaledTime:F2} next={nextRobotViewAnalysisTime:F2} " +
+                $"overlay={enableRobotViewDebugOverlay} capture={enableRobotViewDatasetCapture} " +
+                $"timeScale={Time.timeScale:F2} frame={Time.frameCount} active={gameObject.activeInHierarchy} enabled={enabled}");
+        }
+
         if (enableRobotViewDebugOverlay && Input.GetKeyDown(toggleRobotViewDebugOverlayKey)) {
             ToggleRobotViewDebugOverlay();
         }
@@ -260,6 +381,11 @@ public class SimulationManager : MonoBehaviour
     {
         totalIterations = Mathf.Max(1, totalIterations);
         waitBetweenIterations = Mathf.Max(0.1f, waitBetweenIterations);
+        targetCoveragePercent = Mathf.Clamp(targetCoveragePercent, 1f, 100f);
+        maxIterationDurationSeconds = Mathf.Max(1f, maxIterationDurationSeconds);
+        postIterationCooldownSeconds = Mathf.Max(0f, postIterationCooldownSeconds);
+        batchLightPrimaryIntensityMin = Mathf.Max(0f, batchLightPrimaryIntensityMin);
+        batchLightPrimaryIntensityMax = Mathf.Max(batchLightPrimaryIntensityMin, batchLightPrimaryIntensityMax);
     }
 
     public void StartSimulation()
@@ -268,6 +394,7 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
+        BindRobotMovementLifecycle();
         StartCoroutine(SimulationLoop());
     }
 
@@ -276,20 +403,29 @@ public class SimulationManager : MonoBehaviour
     {
         isRunning = false;
         StopAllCoroutines();
+        iterationCompletionRequested = false;
         Debug.Log("[SIM] Simulation stopped by user.");
     }
 
     private IEnumerator SimulationLoop()
     {
         isRunning = true;
+        completedIterations = 0;
         currentIteration = 0;
 
-        while (currentIteration < totalIterations && isRunning) {
-            yield return StartCoroutine(RunIteration(currentIteration));
-            currentIteration++;
+        for (int iterationIndex = 0; iterationIndex < totalIterations && isRunning; iterationIndex++) {
+            currentIteration = iterationIndex + 1;
+            yield return StartCoroutine(RunIteration(iterationIndex));
+            if (!isRunning) {
+                yield break;
+            }
 
-            Debug.Log($"[SIM] iter={currentIteration:D4}/{totalIterations:D4}");
-            yield return new WaitForSeconds(Mathf.Max(0.1f, waitBetweenIterations));
+            completedIterations = iterationIndex + 1;
+            Debug.Log($"[SIM] iter={completedIterations:D4}/{totalIterations:D4} complete (coverage={lastIterationCoveragePercent:F1}%)");
+
+            if (completedIterations < totalIterations) {
+                yield return new WaitForSeconds(Mathf.Max(0.1f, waitBetweenIterations));
+            }
         }
 
         isRunning = false;
@@ -298,6 +434,9 @@ public class SimulationManager : MonoBehaviour
 
     private IEnumerator RunIteration(int index)
     {
+        iterationCompletionRequested = false;
+        lastIterationCoveragePercent = 0f;
+
         RandomizeLighting();
         RandomizeFloor();
         RandomizeFurniture();
@@ -315,11 +454,48 @@ public class SimulationManager : MonoBehaviour
             ? robotMovement
             : FindAnyObjectByType<BasicRobotNavMovement>();
         if (robot != null) {
+            BindRobotMovementLifecycle();
+            if (robot.coverageTracker != null) {
+                robot.coverageTracker.ResetCoverage();
+            }
+
             robot.InitializeRobot();
-            Debug.Log("[SIM] Robot initialized.");
+            Debug.Log($"[SIM] Robot initialized for iteration {index + 1}/{totalIterations}.");
         }
         else {
             Debug.LogWarning("[SIM] BasicRobotNavMovement not found!");
+            isRunning = false;
+            yield break;
+        }
+
+        float iterationStartTime = Time.time;
+        while (isRunning) {
+            float coveragePercent = robot.coverageTracker != null ? robot.coverageTracker.GetCoveragePercent() : 0f;
+            if (coveragePercent > lastIterationCoveragePercent) {
+                lastIterationCoveragePercent = coveragePercent;
+            }
+
+            if (iterationCompletionRequested || coveragePercent >= targetCoveragePercent) {
+                iterationCompletionRequested = false;
+                break;
+            }
+
+            if (Time.time - iterationStartTime >= maxIterationDurationSeconds) {
+                Debug.LogWarning(
+                    $"[SIM] Iteration {index + 1}/{totalIterations} timed out after {maxIterationDurationSeconds:F1}s " +
+                    $"at coverage {coveragePercent:F1}%.");
+                break;
+            }
+
+            yield return null;
+        }
+
+        if (!isRunning) {
+            yield break;
+        }
+
+        if (postIterationCooldownSeconds > 0f) {
+            yield return new WaitForSeconds(postIterationCooldownSeconds);
         }
     }
 
@@ -348,10 +524,23 @@ public class SimulationManager : MonoBehaviour
         if (lightingProfiles != null && lightingProfiles.Length > 0) {
             LightingProfile selectedProfile = lightingProfiles[Random.Range(0, lightingProfiles.Length)];
             lightingManager.ApplyProfile(selectedProfile);
+            ApplyBatchLightIntensityOverride();
             return;
         }
 
         lightingManager.RandomizeLighting();
+        ApplyBatchLightIntensityOverride();
+    }
+
+    void ApplyBatchLightIntensityOverride()
+    {
+        if (!useBatchLightIntensityOverride || lightingManager == null) {
+            return;
+        }
+
+        float minIntensity = Mathf.Max(0f, batchLightPrimaryIntensityMin);
+        float maxIntensity = Mathf.Max(minIntensity, batchLightPrimaryIntensityMax);
+        lightingManager.ApplyManualPrimaryIntensity(Random.Range(minIntensity, maxIntensity), true);
     }
 
 
@@ -385,6 +574,11 @@ public class SimulationManager : MonoBehaviour
 
     public void RunSegmentation()
     {
+        if (robotViewSegmentationDetector != null) {
+            robotViewSegmentationDetector.RunInference(latestRobotViewAnalysis);
+            return;
+        }
+
         if (segmentationDetector != null) {
             segmentationDetector.RunInference();
         }
@@ -531,6 +725,23 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
+        CaptureRobotViewFrameInternal(
+            ref datasetCaptureService,
+            datasetCaptureFolderName,
+            "[RobotViewCapture] Dataset session started:",
+            latestRobotViewAnalysis,
+            latestPredictionResults,
+            latestSegmentationResult);
+    }
+
+    void CaptureRobotViewFrameInternal(
+        ref RobotViewDatasetCaptureService captureService,
+        string folderName,
+        string sessionLogPrefix,
+        RobotViewAnalysisResult analysisResult,
+        IReadOnlyList<YoloDetectionResult> predictionResults,
+        RobotViewSegmentationResult segmentationResult)
+    {
         Camera captureCamera = ResolveRobotViewCamera();
         RenderTexture debugTexture = ResolveRobotViewTexture();
 
@@ -538,23 +749,144 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
-        if (latestRobotViewAnalysis == null || latestRobotViewAnalysis.width != debugTexture.width || latestRobotViewAnalysis.height != debugTexture.height) {
+        if (analysisResult == null || analysisResult.width != debugTexture.width || analysisResult.height != debugTexture.height) {
             RefreshRobotViewAnalysis(force: true);
+            analysisResult = latestRobotViewAnalysis;
+            predictionResults = latestPredictionResults;
+            segmentationResult = latestSegmentationResult;
         }
 
-        if (latestRobotViewAnalysis == null) {
+        if (analysisResult == null) {
             return;
         }
 
-        if (datasetCaptureService == null) {
-            string rootDirectory = Path.Combine(Application.dataPath, "StreamingAssets", "Logs", datasetCaptureFolderName);
-            datasetCaptureService = new RobotViewDatasetCaptureService(rootDirectory, true, ResolveDatasetExportResolution());
-            datasetCaptureService.WriteSessionConfig(BuildExperimentConditionRecord(debugTexture));
-            Debug.Log($"Robot View dataset session started: {datasetCaptureService.SessionDirectory}");
+        segmentationResult = ResolveSegmentationResultForCapture(segmentationResult);
+
+        if (captureService == null) {
+            string rootDirectory = Path.Combine(Application.dataPath, "StreamingAssets", "Logs", folderName);
+            captureService = new RobotViewDatasetCaptureService(rootDirectory, true, ResolveDatasetExportResolution());
+            captureService.WriteSessionConfig(BuildExperimentConditionRecord(debugTexture));
+            Debug.Log($"{sessionLogPrefix} {captureService.SessionDirectory}");
         }
 
-        datasetCaptureService.Capture(captureCamera, debugTexture, latestRobotViewAnalysis, latestPredictionResults, latestSegmentationResult);
+        captureService.Capture(captureCamera, debugTexture, analysisResult, predictionResults, segmentationResult);
         UpdateRobotViewHeader();
+    }
+
+    void CaptureDebugDetectFrame(RobotViewSegmentationResult segmentationResult, IReadOnlyList<YoloDetectionResult> detections)
+    {
+        if (!autoCaptureDebugDetectFrames) {
+            return;
+        }
+
+        if (Time.unscaledTime - lastDebugDetectCaptureTime < Mathf.Max(0f, debugDetectCaptureCooldown)) {
+            return;
+        }
+
+        RobotViewAnalysisResult analysisResult = robotViewSegmentationDetector != null
+            ? robotViewSegmentationDetector.LatestGroundTruthForLatestResult
+            : latestRobotViewAnalysis;
+
+        if (debugDetectCaptureRequireGroundTruth) {
+            int gtCount = analysisResult != null && analysisResult.detections != null ? analysisResult.detections.Count : 0;
+            if (gtCount == 0) {
+                return;
+            }
+        }
+        IReadOnlyList<YoloDetectionResult> predictionResults = detections ?? latestPredictionResults;
+        CaptureRobotViewFrameInternal(
+            ref debugDetectCaptureService,
+            debugDetectCaptureFolderName,
+            "[SegFormer][Capture] Debug-detect session started:",
+            analysisResult,
+            predictionResults,
+            segmentationResult);
+        if (debugDetectCaptureService == null) {
+            return;
+        }
+
+        lastDebugDetectCaptureTime = Time.unscaledTime;
+        debugDetectAutoCaptureCount++;
+        bool hasSegmentationMask = segmentationResult != null && segmentationResult.maskTexture != null;
+        int groundTruthCount = analysisResult != null && analysisResult.detections != null ? analysisResult.detections.Count : 0;
+        Debug.Log(
+            $"[SegFormer][Capture] Saved debug-detect bundle #{debugDetectAutoCaptureCount} to {debugDetectCaptureService.SessionDirectory} " +
+            $"(gtCount={groundTruthCount}, segmentationMask={hasSegmentationMask})");
+    }
+
+    void TryCaptureGtAlignedFrame()
+    {
+        if (latestRobotViewAnalysis == null || latestRobotViewAnalysis.detections == null) {
+            return;
+        }
+
+        int gtCount = 0;
+        foreach (RobotViewLiquidDetection det in latestRobotViewAnalysis.detections) {
+            float area = det.normalizedRect.width * det.normalizedRect.height;
+            if (area >= groundTruthDetectionMinNormalizedArea) {
+                gtCount++;
+            }
+        }
+
+        if (gtCount == 0) {
+            return;
+        }
+
+        if (Time.unscaledTime - lastGtAlignedCaptureTime < Mathf.Max(0f, gtAlignedCaptureCooldown)) {
+            return;
+        }
+
+        RobotViewSegmentationResult segResult = latestSegmentationResult;
+        CaptureRobotViewFrameInternal(
+            ref gtAlignedCaptureService,
+            gtAlignedCaptureFolderName,
+            "[GTCapture] GT-aligned session started:",
+            latestRobotViewAnalysis,
+            latestPredictionResults,
+            segResult);
+        if (gtAlignedCaptureService == null) {
+            return;
+        }
+
+        lastGtAlignedCaptureTime = Time.unscaledTime;
+        gtAlignedAutoCaptureCount++;
+        bool hasMask = segResult != null && segResult.maskTexture != null;
+        Debug.Log(
+            $"[GTCapture] Saved GT-aligned frame #{gtAlignedAutoCaptureCount} to {gtAlignedCaptureService.SessionDirectory} " +
+            $"(gtCount={gtCount}, hasMask={hasMask})");
+    }
+
+    RobotViewSegmentationResult ResolveSegmentationResultForCapture(RobotViewSegmentationResult segmentationResult)
+    {
+        if (segmentationResult == null || segmentationResult.maskTexture != null) {
+            return segmentationResult;
+        }
+
+        Texture2D snapshot = robotViewSegmentationDetector != null
+            ? robotViewSegmentationDetector.LatestResultMaskSnapshot
+            : null;
+        if (snapshot == null) {
+            return segmentationResult;
+        }
+
+        return new RobotViewSegmentationResult {
+            width = segmentationResult.width,
+            height = segmentationResult.height,
+            modelType = segmentationResult.modelType,
+            modelFileName = segmentationResult.modelFileName,
+            maskTexture = snapshot,
+            normalizedBounds = segmentationResult.normalizedBounds,
+            confidence = segmentationResult.confidence,
+            isDetected = segmentationResult.isDetected,
+            detectionStatus = segmentationResult.detectionStatus,
+            hasRawCandidate = segmentationResult.hasRawCandidate,
+            rawNormalizedBounds = segmentationResult.rawNormalizedBounds,
+            rawConfidence = segmentationResult.rawConfidence,
+            rawLiquidPixelRatio = segmentationResult.rawLiquidPixelRatio,
+            rawRejectionReason = segmentationResult.rawRejectionReason,
+            hasGroundTruthMetrics = segmentationResult.hasGroundTruthMetrics,
+            metrics = segmentationResult.metrics
+        };
     }
 
     void CreateRobotViewDebugOverlay()
@@ -668,10 +1000,21 @@ public class SimulationManager : MonoBehaviour
         latestRobotViewAnalysis = robotViewAnalyzer.Analyze(captureCamera, debugTexture);
         latestPredictionResults = ResolveLatestPredictionResults();
         latestSegmentationResult = ResolveLatestSegmentationResult();
+
+        if (autoCaptureGtAlignedFrames) {
+            TryCaptureGtAlignedFrame();
+        }
+        bool canRunSegmentation = CanRunRobotViewSegmentationInference();
+        bool hasSegmentationDetector = robotViewSegmentationDetector != null;
+        bool hasValidSegmentationModel = hasSegmentationDetector && robotViewSegmentationDetector.HasValidModel;
+        if (debugLogSegmentationDetectionsWithoutStoppingRobot) {
+            LogSegmentationLoopDebug(canRunSegmentation, hasSegmentationDetector, hasValidSegmentationModel);
+        }
+
         if (driveSegmentationInferenceFromRobotViewAnalysis
-            && CanRunRobotViewSegmentationInference()
-            && robotViewSegmentationDetector != null
-            && robotViewSegmentationDetector.HasValidModel) {
+            && canRunSegmentation
+            && hasSegmentationDetector
+            && hasValidSegmentationModel) {
             robotViewSegmentationDetector.RunInference(latestRobotViewAnalysis);
         }
 
@@ -1144,9 +1487,8 @@ public class SimulationManager : MonoBehaviour
             robotViewSegmentationDetector = FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
         }
 
-        if (segmentationDetector == null) {
-            segmentationDetector = FindAnyObjectByType<RobotViewSegmentationDetector>();
-        }
+        // Keep the legacy detector opt-in only so an old scene component with no model
+        // does not get auto-bound and produce misleading runtime warnings.
     }
 
     void UnbindRobotDetectionEvents()
@@ -1187,14 +1529,45 @@ public class SimulationManager : MonoBehaviour
 
     void HandleRobotSegmentationUpdated(RobotViewSegmentationResult result)
     {
+        DecaySegmentationPromotionGate();
+        BindInferenceReferences();
         latestSegmentationResult = result;
+        if (debugLogSegmentationDetectionsWithoutStoppingRobot && result != null) {
+            LogSegmentationResultDebug(result);
+            LogSegmentationHandlerState(result);
+            LogSegmentationQualityDebug(result);
+        }
+
+        if (debugLogSegmentationDetectionsWithoutStoppingRobot && notifyRobotControllerFromPredictions && robotMovement == null && result != null && result.HasLiquid) {
+            Debug.LogWarning("[SegFormer][Filter] robotMovement reference is null during segmentation handling.");
+        }
+
         if (!notifyRobotControllerFromPredictions || robotMovement == null || result == null || !result.HasLiquid) {
             return;
         }
 
         IReadOnlyList<YoloDetectionResult> detections = ConvertSegmentationResultToDetections(result);
         IReadOnlyList<YoloDetectionResult> readyDetections = FilterDetectionsReadyForRobotStop(detections);
+        if (debugLogSegmentationDetectionsWithoutStoppingRobot) {
+            LogSegmentationFilterDebug(detections, readyDetections);
+        }
+
         if (readyDetections.Count == 0) {
+            return;
+        }
+
+        if (!TryPassSegmentationPromotionGate(readyDetections, out string gateReason)) {
+            if (debugLogSegmentationDetectionsWithoutStoppingRobot) {
+                LogSegmentationGateDebug(readyDetections, gateReason);
+            }
+            return;
+        }
+
+        if (debugLogSegmentationDetectionsWithoutStoppingRobot) {
+            RememberOnnxDetection(readyDetections);
+            if (LogSegmentationDetectionDebug(readyDetections)) {
+                CaptureDebugDetectFrame(result, readyDetections);
+            }
             return;
         }
 
@@ -1210,6 +1583,305 @@ public class SimulationManager : MonoBehaviour
 
         RefreshRobotViewAnalysis(force: true);
         CaptureRobotViewFrame();
+    }
+
+    bool LogSegmentationDetectionDebug(IReadOnlyList<YoloDetectionResult> detections)
+    {
+        if (detections == null || detections.Count == 0) {
+            return false;
+        }
+
+        YoloDetectionResult bestDetection = detections[0];
+        float bestScore = DetectionDashboardScore(bestDetection);
+        for (int i = 1; i < detections.Count; i++) {
+            float score = DetectionDashboardScore(detections[i]);
+            if (score > bestScore) {
+                bestDetection = detections[i];
+                bestScore = score;
+            }
+        }
+
+        bool shouldLog = Time.unscaledTime - lastSegmentationDebugLogTime >= 0.75f;
+        if (!shouldLog && bestDetection.hasWorldPosition && hasLastSegmentationDebugLogPosition) {
+            shouldLog = Vector3.Distance(bestDetection.worldPosition, lastSegmentationDebugLogPosition) >= 0.6f;
+        }
+
+        if (!shouldLog) {
+            return false;
+        }
+
+        string worldPositionLabel = bestDetection.hasWorldPosition
+            ? $"world=({bestDetection.worldPosition.x:F2}, {bestDetection.worldPosition.y:F2}, {bestDetection.worldPosition.z:F2})"
+            : "world=(unavailable)";
+        Debug.Log(
+            $"[SegFormer][DebugDetect] hasLiquid={latestSegmentationResult != null && latestSegmentationResult.HasLiquid} " +
+            $"confidence={bestDetection.confidence:F2} area={bestDetection.normalizedRect.width * bestDetection.normalizedRect.height:F4} " +
+            $"center=({bestDetection.NormalizedCenter.x:F2}, {bestDetection.NormalizedCenter.y:F2}) {worldPositionLabel}");
+
+        lastSegmentationDebugLogTime = Time.unscaledTime;
+        if (bestDetection.hasWorldPosition) {
+            lastSegmentationDebugLogPosition = bestDetection.worldPosition;
+            hasLastSegmentationDebugLogPosition = true;
+        }
+
+        return true;
+    }
+
+    void LogSegmentationResultDebug(RobotViewSegmentationResult result)
+    {
+        if (result == null) {
+            return;
+        }
+
+        if (Time.unscaledTime - lastRawSegmentationDebugLogTime < 0.5f) {
+            return;
+        }
+
+        if (!result.HasLiquid) {
+            Debug.Log("[SegFormer][NoLiquid] inference completed with no liquid mask.");
+            lastRawSegmentationDebugLogTime = Time.unscaledTime;
+            return;
+        }
+
+        Rect bounds = result.normalizedBounds;
+        float area = bounds.width * bounds.height;
+        Debug.Log(
+            $"[SegFormer][RawHit] confidence={result.confidence:F2} area={area:F4} " +
+            $"bounds=({bounds.xMin:F2}, {bounds.yMin:F2}, {bounds.width:F2}, {bounds.height:F2})");
+        lastRawSegmentationDebugLogTime = Time.unscaledTime;
+    }
+
+    void LogSegmentationFilterDebug(IReadOnlyList<YoloDetectionResult> detections, IReadOnlyList<YoloDetectionResult> readyDetections)
+    {
+        if (Time.unscaledTime - lastSegmentationFilterDebugLogTime < 0.5f) {
+            return;
+        }
+
+        lastSegmentationFilterDebugLogTime = Time.unscaledTime;
+        int totalCount = detections != null ? detections.Count : 0;
+        int readyCount = readyDetections != null ? readyDetections.Count : 0;
+        if (totalCount == 0) {
+            Debug.Log("[SegFormer][Filter] no converted detections.");
+            return;
+        }
+
+        YoloDetectionResult sample = detections[0];
+        Debug.Log($"[SegFormer][Filter] total={totalCount} ready={readyCount} sample={DescribeDetectionReadiness(sample)}");
+    }
+
+    void LogSegmentationGateDebug(IReadOnlyList<YoloDetectionResult> detections, string gateReason)
+    {
+        if (string.IsNullOrEmpty(gateReason) || detections == null || detections.Count == 0) {
+            return;
+        }
+
+        if (Time.unscaledTime - lastSegmentationGateDebugLogTime < 0.35f) {
+            return;
+        }
+
+        lastSegmentationGateDebugLogTime = Time.unscaledTime;
+        YoloDetectionResult sample = detections[0];
+        Rect rect = sample.normalizedRect;
+        Vector2 center = rect.center;
+        Debug.Log(
+            $"[SegFormer][Gate] {gateReason} rect=({rect.xMin:F2},{rect.yMin:F2},{rect.width:F2},{rect.height:F2}) " +
+            $"center=({center.x:F2},{center.y:F2})");
+    }
+
+    void LogSegmentationLoopDebug(bool canRunSegmentation, bool hasSegmentationDetector, bool hasValidSegmentationModel)
+    {
+        if (Time.unscaledTime - lastSegmentationLoopDebugLogTime < 1.0f) {
+            return;
+        }
+
+        lastSegmentationLoopDebugLogTime = Time.unscaledTime;
+        bool robotLiquidDetected = robotMovement != null && robotMovement.IsLiquidCurrentlyDetected;
+        bool detectorEnabled = hasSegmentationDetector && robotViewSegmentationDetector.IsInferenceEnabled;
+        Debug.Log(
+            $"[SegFormer][Loop] drive={driveSegmentationInferenceFromRobotViewAnalysis} allow={allowRobotViewSegmentationInference} " +
+            $"canRun={canRunSegmentation} detector={hasSegmentationDetector} validModel={hasValidSegmentationModel} " +
+            $"enabled={detectorEnabled} robotLiquidDetected={robotLiquidDetected} timeScale={Time.timeScale:F2}");
+    }
+
+    void LogSegmentationHandlerState(RobotViewSegmentationResult result)
+    {
+        if (Time.unscaledTime - lastSegmentationHandlerDebugLogTime < 0.5f) {
+            return;
+        }
+
+        lastSegmentationHandlerDebugLogTime = Time.unscaledTime;
+        Debug.Log(
+            $"[SegFormer][Handle] notify={notifyRobotControllerFromPredictions} " +
+            $"robotMovementNull={robotMovement == null} hasLiquid={result != null && result.HasLiquid}");
+    }
+
+    string DescribeDetectionReadiness(YoloDetectionResult detection)
+    {
+        Rect rect = detection.normalizedRect;
+        float normalizedArea = Mathf.Max(0f, rect.width) * Mathf.Max(0f, rect.height);
+        float margin = Mathf.Clamp01(groundTruthDetectionViewMargin);
+        bool areaPass = normalizedArea >= groundTruthDetectionMinNormalizedArea;
+        bool marginPass = !(rect.xMin < margin || rect.xMax > 1f - margin || rect.yMin < margin || rect.yMax > 1f - margin);
+
+        string distancePart = "distance=n/a";
+        bool distancePass = true;
+        if (detection.hasWorldPosition && groundTruthDetectionMaxDistance > 0f) {
+            Camera robotCamera = ResolveRobotViewCamera();
+            if (robotCamera != null) {
+                float distance = Vector3.Distance(robotCamera.transform.position, detection.worldPosition);
+                distancePass = distance <= groundTruthDetectionMaxDistance;
+                distancePart = $"distance={distance:F2}/{groundTruthDetectionMaxDistance:F2}";
+            }
+        }
+
+        return
+            $"area={normalizedArea:F4}>={groundTruthDetectionMinNormalizedArea:F4}:{areaPass} " +
+            $"margin={margin:F3}:{marginPass} rect=({rect.xMin:F2},{rect.yMin:F2},{rect.width:F2},{rect.height:F2}) " +
+            $"{distancePart}:{distancePass}";
+    }
+
+    void LogSegmentationQualityDebug(RobotViewSegmentationResult result)
+    {
+        if (result == null || Time.unscaledTime - lastSegmentationQualityDebugLogTime < 0.5f) {
+            return;
+        }
+
+        lastSegmentationQualityDebugLogTime = Time.unscaledTime;
+        int groundTruthCount = latestRobotViewAnalysis != null && latestRobotViewAnalysis.detections != null
+            ? latestRobotViewAnalysis.detections.Count
+            : 0;
+        float bestBoxIou = ComputeBestSegmentationGroundTruthIou(result);
+        RobotViewSegmentationMetrics metrics = result.metrics ?? new RobotViewSegmentationMetrics();
+
+        Debug.Log(
+            $"[SegFormer][Quality] status={result.detectionStatus} gtCount={groundTruthCount} " +
+            $"maskIoU={metrics.meanIou:F3} precision={metrics.precision:F3} recall={metrics.recall:F3} " +
+            $"predRatio={metrics.predictedLiquidPixelRatio:F4} gtRatio={metrics.groundTruthLiquidPixelRatio:F4} " +
+            $"boxIoU={bestBoxIou:F3}");
+    }
+
+    void DecaySegmentationPromotionGate()
+    {
+        float timeout = Mathf.Max(0.05f, segmentationConsensusTimeout);
+        if (Time.unscaledTime - lastSegmentationConsensusObservationTime > timeout) {
+            ResetSegmentationPromotionGate();
+        }
+    }
+
+    void ResetSegmentationPromotionGate()
+    {
+        hasSegmentationConsensusRect = false;
+        lastSegmentationConsensusRect = Rect.zero;
+        lastSegmentationConsensusObservationTime = float.NegativeInfinity;
+        segmentationConsensusHitCount = 0;
+    }
+
+    bool TryPassSegmentationPromotionGate(IReadOnlyList<YoloDetectionResult> detections, out string gateReason)
+    {
+        gateReason = string.Empty;
+        if (detections == null || detections.Count == 0) {
+            ResetSegmentationPromotionGate();
+            gateReason = "no ready detections";
+            return false;
+        }
+
+        YoloDetectionResult candidate = detections[0];
+        Rect rect = candidate.normalizedRect;
+        Vector2 center = rect.center;
+
+        if (enableSegmentationAcceptanceRegion && !segmentationAcceptanceRegionNormalized.Contains(center)) {
+            ResetSegmentationPromotionGate();
+            gateReason = $"outside acceptance region ({segmentationAcceptanceRegionNormalized.xMin:F2},{segmentationAcceptanceRegionNormalized.yMin:F2},{segmentationAcceptanceRegionNormalized.width:F2},{segmentationAcceptanceRegionNormalized.height:F2})";
+            return false;
+        }
+
+        if (enableSegmentationExclusionRegion && DoesRectOverlap(rect, segmentationExclusionRegionNormalized)) {
+            ResetSegmentationPromotionGate();
+            gateReason = $"overlaps exclusion region ({segmentationExclusionRegionNormalized.xMin:F2},{segmentationExclusionRegionNormalized.yMin:F2},{segmentationExclusionRegionNormalized.width:F2},{segmentationExclusionRegionNormalized.height:F2})";
+            return false;
+        }
+
+        if (enableSegmentationSecondaryExclusionRegion && DoesRectOverlap(rect, segmentationSecondaryExclusionRegionNormalized)) {
+            ResetSegmentationPromotionGate();
+            gateReason = $"overlaps secondary exclusion region ({segmentationSecondaryExclusionRegionNormalized.xMin:F2},{segmentationSecondaryExclusionRegionNormalized.yMin:F2},{segmentationSecondaryExclusionRegionNormalized.width:F2},{segmentationSecondaryExclusionRegionNormalized.height:F2})";
+            return false;
+        }
+
+        if (enableSegmentationTertiaryExclusionRegion && DoesRectOverlap(rect, segmentationTertiaryExclusionRegionNormalized)) {
+            ResetSegmentationPromotionGate();
+            gateReason = $"overlaps tertiary exclusion region ({segmentationTertiaryExclusionRegionNormalized.xMin:F2},{segmentationTertiaryExclusionRegionNormalized.yMin:F2},{segmentationTertiaryExclusionRegionNormalized.width:F2},{segmentationTertiaryExclusionRegionNormalized.height:F2})";
+            return false;
+        }
+
+        if (!enableSegmentationTemporalConsensus || segmentationConsensusRequiredHits <= 1) {
+            lastSegmentationConsensusRect = rect;
+            lastSegmentationConsensusObservationTime = Time.unscaledTime;
+            segmentationConsensusHitCount = 1;
+            hasSegmentationConsensusRect = true;
+            return true;
+        }
+
+        float iou = hasSegmentationConsensusRect ? ComputeRectIoU(lastSegmentationConsensusRect, rect) : 0f;
+        float centerDistance = hasSegmentationConsensusRect
+            ? Vector2.Distance(lastSegmentationConsensusRect.center, center)
+            : float.PositiveInfinity;
+        bool consistentWithPrevious = hasSegmentationConsensusRect
+            && (iou >= segmentationConsensusMinBoxIou || centerDistance <= segmentationConsensusMaxCenterDistance);
+
+        segmentationConsensusHitCount = consistentWithPrevious ? segmentationConsensusHitCount + 1 : 1;
+        lastSegmentationConsensusRect = rect;
+        lastSegmentationConsensusObservationTime = Time.unscaledTime;
+        hasSegmentationConsensusRect = true;
+
+        if (segmentationConsensusHitCount < Mathf.Max(1, segmentationConsensusRequiredHits)) {
+            gateReason =
+                $"temporal pending {segmentationConsensusHitCount}/{Mathf.Max(1, segmentationConsensusRequiredHits)} " +
+                $"(iou={iou:F2}, centerDist={centerDistance:F2})";
+            return false;
+        }
+
+        return true;
+    }
+
+    float ComputeRectIoU(Rect a, Rect b)
+    {
+        float xMin = Mathf.Max(a.xMin, b.xMin);
+        float yMin = Mathf.Max(a.yMin, b.yMin);
+        float xMax = Mathf.Min(a.xMax, b.xMax);
+        float yMax = Mathf.Min(a.yMax, b.yMax);
+        float intersectionArea = xMax > xMin && yMax > yMin ? (xMax - xMin) * (yMax - yMin) : 0f;
+        float aArea = Mathf.Max(0f, a.width) * Mathf.Max(0f, a.height);
+        float bArea = Mathf.Max(0f, b.width) * Mathf.Max(0f, b.height);
+        float unionArea = aArea + bArea - intersectionArea;
+        return unionArea > 0f ? intersectionArea / unionArea : 0f;
+    }
+
+    bool DoesRectOverlap(Rect a, Rect b)
+    {
+        return a.xMin < b.xMax && a.xMax > b.xMin && a.yMin < b.yMax && a.yMax > b.yMin;
+    }
+
+    float ComputeBestSegmentationGroundTruthIou(RobotViewSegmentationResult result)
+    {
+        if (result == null || latestRobotViewAnalysis == null || latestRobotViewAnalysis.detections == null) {
+            return 0f;
+        }
+
+        Rect predictedRect = result.normalizedBounds;
+        if (predictedRect.width <= 0f || predictedRect.height <= 0f) {
+            return 0f;
+        }
+
+        float bestIou = 0f;
+        for (int i = 0; i < latestRobotViewAnalysis.detections.Count; i++) {
+            Rect gtRect = ToRect(latestRobotViewAnalysis.detections[i].normalizedRect);
+            float iou = YoloDetectionPostProcessor.ComputeIou(predictedRect, gtRect);
+            if (iou > bestIou) {
+                bestIou = iou;
+            }
+        }
+
+        return bestIou;
     }
 
     void TryNotifyRobotControllerFromGroundTruth()
@@ -1491,10 +2163,3 @@ public class SimulationManager : MonoBehaviour
         return new Vector2Int(width, height);
     }
 }
-
-
-
-
-
-
-

@@ -143,6 +143,35 @@ public class LightingManager : MonoBehaviour
         ApplyCurrentTemperatureMode(true);
     }
 
+    public void ApplyFixedColorTemperature(float kelvin)
+    {
+        EnsureDirectionalLightBinding();
+        Light targetLight = directionalLight != null ? directionalLight : primaryLight;
+        LightingProfile currentProfile = activeProfile != null ? activeProfile : profile;
+
+        appliedColorTemperature = Mathf.Clamp(kelvin, 1000f, 20000f);
+        appliedTemperatureMode = appliedColorTemperature < 4200f
+            ? LightingTemperatureMode.Warm
+            : appliedColorTemperature > 5500f ? LightingTemperatureMode.Cool : LightingTemperatureMode.Neutral;
+
+        Color baseColor = currentProfile != null ? currentProfile.lightColor : Color.white;
+        Color temperatureTint = TemperatureModeTint(LightingTemperatureMode.Neutral, appliedColorTemperature);
+
+        if (targetLight != null) {
+            targetLight.enabled = true;
+            targetLight.useColorTemperature = true;
+            targetLight.colorTemperature = appliedColorTemperature;
+            targetLight.color = MultiplyColors(baseColor, temperatureTint);
+        }
+
+        ApplyTemperatureToGeneratedLights(appliedColorTemperature, temperatureTint);
+
+        if (currentProfile != null) {
+            ApplyLiquidLightingFromRandomizedValues(currentProfile);
+            ApplyCurrentLiquidLighting();
+        }
+    }
+
     public void ApplyManualPrimaryIntensity(float intensity, bool refreshLiquidAppearance = false)
     {
         EnsureDirectionalLightBinding();
@@ -566,7 +595,7 @@ public class LightingManager : MonoBehaviour
             }
         }
 
-        Light[] sceneLights = FindObjectsByType<Light>(FindObjectsInactive.Exclude);
+        Light[] sceneLights = FindObjectsByType<Light>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
         for (int i = 0; i < sceneLights.Length; i++) {
             Light lightComponent = sceneLights[i];
             if (lightComponent != null && lightComponent.type == LightType.Directional && !IsGeneratedScenarioLight(lightComponent)) {

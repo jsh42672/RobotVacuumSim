@@ -444,7 +444,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         robotCamera.farClipPlane = farClipPlane;
         robotCamera.clearFlags = CameraClearFlags.SolidColor;
         robotCamera.backgroundColor = robotCameraBackgroundColor;
-        robotCamera.allowHDR = true;
+        robotCamera.allowHDR = false;
         robotCamera.allowMSAA = robotViewTexture.antiAliasing > 1;
         robotCamera.forceIntoRenderTexture = true;
 
@@ -494,10 +494,10 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
     static RenderTextureFormat ResolveRobotViewRenderTextureFormat()
     {
-        return SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.DefaultHDR)
-            ? RenderTextureFormat.DefaultHDR
-            : RenderTextureFormat.ARGB32;
+        // Keep detector input in SDR RGB so saved PNGs and model input stay visually aligned.
+        return RenderTextureFormat.ARGB32;
     }
+
 
     void InitializeDetector()
     {
@@ -606,8 +606,8 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         }
 
         string hint = simpleUnitySceneMode || !showAdvancedOnnxControls
-            ? "Keys: R run, C continuous, D save debug bundle, M mask overlay, G expected box, 1/2/3 liquid, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG"
-            : "Keys: Y train image mode, U next train image, B model, R run once, C continuous, P input sweep, O output sweep, N next preprocess, D save debug bundle, M raw mask on/off, G expected box, T ROI on/off, V flip output Y, I save ONNX input 512 PNG, 1/2/3 liquid material, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG";
+            ? "Keys: R run, C continuous, D save debug bundle, M mask overlay, G expected box, 1/2/3 locked, arrows move liquid, </> size, / reset, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG"
+            : "Keys: Y train image mode, U next train image, B model, R run once, C continuous, P input sweep, O output sweep, N next preprocess, D save debug bundle, M raw mask on/off, G expected box, T ROI on/off, V flip output Y, I save ONNX input 512 PNG, 1/2/3 locked, arrows move liquid, </> size, / reset, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG";
         hintText = CreateText(root, "Hints", hint, 14, FontStyle.Normal, TextAnchor.MiddleLeft);
         Anchor(hintText.rectTransform, Vector2.zero, new Vector2(1f, 0f), new Vector2(26f, 18f), new Vector2(-26f, 64f));
         RefreshRoiOverlay();
@@ -693,6 +693,11 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
     void SetLiquid(int index)
     {
+        if (usePlacedSceneLiquid && placedLiquidRoot != null) {
+            RefreshUi(true);
+            return;
+        }
+
         int variantCount = ResolveLiquidVariantCount();
         if (variantCount == 0) {
             return;
@@ -810,7 +815,9 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             ApplyCurrentLiquidTransform();
             currentLiquid.tag = "Liquid";
             PreparePlacedLiquid(currentLiquid);
-            ApplySelectedLiquidMaterial(currentLiquid);
+            if (currentLiquid != placedLiquidRoot) {
+                ApplySelectedLiquidMaterial(currentLiquid);
+            }
             ApplyLiquidLightingProperties();
             return;
         }
@@ -862,7 +869,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             currentLiquid.transform.position = ResolveLiquidPosition();
         }
 
-        if (currentLiquid == placedLiquidRoot || useRuntimeMetaballLiquid) {
+        if (currentLiquid != placedLiquidRoot || useRuntimeMetaballLiquid || movePlacedLiquidWithDistance) {
             currentLiquid.transform.localScale = ResolvePlacedLiquidScale();
         }
     }

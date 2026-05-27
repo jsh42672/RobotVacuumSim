@@ -135,12 +135,6 @@ public class MCBlob : MonoBehaviour
     [SerializeField, Range(0, 2)] private int surfaceSubdivisionIterations = 2;
     [SerializeField, Range(0, 4)] private int surfaceProjectionSteps = 3;
 
-    [Header("Scene View Preview")]
-    [SerializeField] private bool drawSceneViewPreview = false;
-    [SerializeField] private Color sceneViewPreviewColor = new Color(0.3f, 0.85f, 1f, 0.16f);
-    [SerializeField] private Color sceneViewPreviewOutlineColor = new Color(0.3f, 0.95f, 1f, 0.85f);
-    [SerializeField, Min(0.001f)] private float sceneViewPreviewHeight = 0.01f;
-
     private MeshFilter meshFilter;
     private Mesh dynamicMesh;
     private Vector3[] lastSourcePositions;
@@ -200,107 +194,6 @@ public class MCBlob : MonoBehaviour
         _dimZ = Mathf.Max(2, _dimZ);
         domainHalfExtent = Mathf.Clamp(domainHalfExtent, 0.5f, 0.8f);
         isoLevel = Mathf.Max(0.001f, isoLevel);
-        sceneViewPreviewHeight = Mathf.Max(0.001f, sceneViewPreviewHeight);
-    }
-
-    private void OnDrawGizmos()
-    {
-        DrawSceneViewPreview();
-    }
-
-    private void DrawSceneViewPreview()
-    {
-        if (!drawSceneViewPreview)
-        {
-            return;
-        }
-
-        if (BlobObjectsLocations == null || BlobObjectsLocations.Length == 0)
-        {
-            CollectBlobSources();
-        }
-
-        if (BlobObjectsLocations == null || BlobObjectsLocations.Length == 0)
-        {
-            return;
-        }
-
-        if (!TryGetSourceBounds(out Bounds localBounds))
-        {
-            return;
-        }
-
-        Matrix4x4 previousMatrix = Gizmos.matrix;
-        Color previousColor = Gizmos.color;
-        Gizmos.matrix = transform.localToWorldMatrix;
-
-        Vector3 center = localBounds.center;
-        center.y = Mathf.Max(localBounds.min.y, 0f) + sceneViewPreviewHeight * 0.5f;
-        Vector3 size = new Vector3(
-            Mathf.Max(0.01f, localBounds.size.x),
-            sceneViewPreviewHeight,
-            Mathf.Max(0.01f, localBounds.size.z));
-
-        Gizmos.color = sceneViewPreviewColor;
-        Gizmos.DrawCube(center, size);
-
-        Gizmos.color = sceneViewPreviewOutlineColor;
-        DrawPreviewEllipse(center, size);
-
-        Gizmos.matrix = previousMatrix;
-        Gizmos.color = previousColor;
-    }
-
-    private bool TryGetSourceBounds(out Bounds localBounds)
-    {
-        localBounds = default;
-        bool hasBounds = false;
-
-        for (int i = 0; i < BlobObjectsLocations.Length; i++)
-        {
-            SphereCollider source = BlobObjectsLocations[i];
-            if (source == null)
-            {
-                continue;
-            }
-
-            float radius = source.radius * Mathf.Max(
-                source.transform.localScale.x,
-                Mathf.Max(source.transform.localScale.y, source.transform.localScale.z));
-            Vector3 center = source.transform.localPosition + source.center;
-            Bounds sourceBounds = new Bounds(center, Vector3.one * radius * 2f);
-
-            if (!hasBounds)
-            {
-                localBounds = sourceBounds;
-                hasBounds = true;
-            }
-            else
-            {
-                localBounds.Encapsulate(sourceBounds);
-            }
-        }
-
-        return hasBounds;
-    }
-
-    private static void DrawPreviewEllipse(Vector3 center, Vector3 size)
-    {
-        const int segments = 64;
-        float radiusX = size.x * 0.5f;
-        float radiusZ = size.z * 0.5f;
-        Vector3 previous = center + new Vector3(radiusX, 0f, 0f);
-
-        for (int i = 1; i <= segments; i++)
-        {
-            float angle = i / (float)segments * Mathf.PI * 2f;
-            Vector3 next = center + new Vector3(
-                Mathf.Cos(angle) * radiusX,
-                0f,
-                Mathf.Sin(angle) * radiusZ);
-            Gizmos.DrawLine(previous, next);
-            previous = next;
-        }
     }
 
     private void CollectBlobSources()
@@ -602,14 +495,9 @@ public class MCBlob : MonoBehaviour
                 for (int jc = 0; jc < this.mcblob.blobs.Length; jc++)
                 {
                     float[] pb = this.mcblob.blobs[jc];
-                    float dx = pb[0] - this.x;
-                    float dy = pb[1] - this.y;
-                    float dz = pb[2] - this.z;
-                    float sqrDistance = (dx * dx) + (dy * dy) + (dz * dz);
-                    float distance = Mathf.Sqrt(Mathf.Max(0.000001f, sqrDistance));
-                    pwr += pb[3] / distance;
+                    pwr += (1.0f / Mathf.Sqrt(((pb[0] - this.x) * (pb[0] - this.x)) + ((pb[1] - this.y) * (pb[1] - this.y)) + ((pb[2] - this.z) * (pb[2] - this.z)))) * pb[3];
                 }
-                this._i = MCBlob.IsFinite(pwr) ? pwr : 0f;
+                this._i = pwr;
             }
             return this._i;
         }
@@ -650,7 +538,7 @@ public class MCBlob : MonoBehaviour
             float pwr = .5f * (1f / (mag * mag * mag)) * pb[3];
             result = result + (current * pwr);
         }
-        return SafeNormalized(result, Vector3.up);
+        return result.normalized;
     }
 
 
@@ -672,17 +560,10 @@ public class MCBlob : MonoBehaviour
     private Vector3 mPos(mcPoint a, mcPoint b, int axisI)
     {
         axisI = Mathf.Clamp(axisI, 0, 2);
-        float ai = a.i();
-        float bi = b.i();
-        float denominator = bi - ai;
-        float mu = IsFinite(denominator) && Mathf.Abs(denominator) > 0.00001f
-            ? (isoLevel - ai) / denominator
+        float denominator = b.i() - a.i();
+        float mu = Mathf.Abs(denominator) > 0.00001f
+            ? (isoLevel - a.i()) / denominator
             : 0.5f;
-        if (!IsFinite(mu))
-        {
-            mu = 0.5f;
-        }
-
         mu = Mathf.Clamp01(mu);
 
         Vector3 tmp = TakeTada();
@@ -788,50 +669,29 @@ public class MCBlob : MonoBehaviour
     /*Recurse all the neighboring cubes where thy contain part of the surface*/
     /*Counter to see how many cubes where processed*/
     int cubec;
-    private readonly Stack<mcCube> cubeTraversalStack = new Stack<mcCube>(1024);
-
     private void recurseCube(mcCube cube)
     {
-        if (cube == null)
-        {
-            return;
-        }
+        mcCube nCube;
+        int jx, jy, jz;
+        jx = cube.px; jy = cube.py; jz = cube.pz;
+        cubec++;
+        /* Test 6 axis cases. This seems to work well, no need to test all 26 cases */
+        nCube = getCube(jx + 1, jy, jz);
+        if (nCube != null && nCube.cntr < pctr) { nCube.cntr = pctr; if (doCube(nCube)) { recurseCube(nCube); } }
+        nCube = getCube(jx - 1, jy, jz);
+        if (nCube != null && nCube.cntr < pctr) { nCube.cntr = pctr; if (doCube(nCube)) { recurseCube(nCube); } }
+        nCube = getCube(jx, jy + 1, jz);
+        if (nCube != null && nCube.cntr < pctr) { nCube.cntr = pctr; if (doCube(nCube)) { recurseCube(nCube); } }
+        nCube = getCube(jx, jy - 1, jz);
+        if (nCube != null && nCube.cntr < pctr) { nCube.cntr = pctr; if (doCube(nCube)) { recurseCube(nCube); } }
+        nCube = getCube(jx, jy, jz + 1);
+        if (nCube != null && nCube.cntr < pctr) { nCube.cntr = pctr; if (doCube(nCube)) { recurseCube(nCube); } }
+        nCube = getCube(jx, jy, jz - 1);
+        if (nCube != null && nCube.cntr < pctr) { nCube.cntr = pctr; if (doCube(nCube)) { recurseCube(nCube); } }
 
-        cube.cntr = pctr;
-        cubeTraversalStack.Clear();
-        cubeTraversalStack.Push(cube);
 
-        while (cubeTraversalStack.Count > 0)
-        {
-            cube = cubeTraversalStack.Pop();
-            int jx = cube.px;
-            int jy = cube.py;
-            int jz = cube.pz;
-            cubec++;
 
-            /* Test 6 axis cases. This seems to work well, no need to test all 26 cases */
-            QueueSurfaceCube(jx + 1, jy, jz);
-            QueueSurfaceCube(jx - 1, jy, jz);
-            QueueSurfaceCube(jx, jy + 1, jz);
-            QueueSurfaceCube(jx, jy - 1, jz);
-            QueueSurfaceCube(jx, jy, jz + 1);
-            QueueSurfaceCube(jx, jy, jz - 1);
-        }
-    }
 
-    private void QueueSurfaceCube(int x, int y, int z)
-    {
-        mcCube nCube = getCube(x, y, z);
-        if (nCube == null || nCube.cntr >= pctr)
-        {
-            return;
-        }
-
-        nCube.cntr = pctr;
-        if (doCube(nCube))
-        {
-            cubeTraversalStack.Push(nCube);
-        }
     }
 
     /*Go through all the Blobs, and travel from the center outwards in a negative Z direction
@@ -892,11 +752,9 @@ public class MCBlob : MonoBehaviour
         /*Clear the Vertices that don't have any real information assigned to them */
         for (i = 0; i < vertP; i++)
         {
-            fv[i] = IsFinite(newVertex[i]) ? newVertex[i] : Vector3.zero;
-            fn[i] = newNormal[i];
+            fv[i] = newVertex[i]; fn[i] = newNormal[i];
             fuv[i] = TakeTada2();
-            fn[i] = SafeNormalized(fn[i], Vector3.up);
-            Vector3 fuvt = SafeNormalized(transform.TransformDirection(fn[i]), Vector3.up);
+            Vector3 fuvt = transform.TransformDirection(fn[i]).normalized;
             fuv[i].x = (fuvt.x + 1f) * .5f; fuv[i].y = (fuvt.y + 1f) * .5f;
         }
         //							  fuv[i].x=fn[i].x;fuv[i].y=fn[i].y;}
@@ -909,27 +767,16 @@ public class MCBlob : MonoBehaviour
         }
 
 
-        for (i = 0; i < triP; i++)
-        {
-            int vertexIndex = newTri[i];
-            ft[i] = vertexIndex >= 0 && vertexIndex < vertP ? vertexIndex : 0;
-        }
+        for (i = 0; i < triP; i++) { ft[i] = newTri[i]; }
         for (i = triP; i < ft.Length; i++) { ft[i] = 0; }
 
         SubdivideSurfaceIfNeeded();
         SmoothGeneratedMeshIfNeeded();
         RecalculateRenderNormalsAndUvs();
-        SanitizeRenderNormalsAndUvs();
 
         Mesh mesh = EnsureMesh();
 
         mesh.Clear(false);
-        if (vertP <= 0 || triP <= 0)
-        {
-            mesh.RecalculateBounds();
-            return;
-        }
-
         mesh.indexFormat = vertP > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
         mesh.SetVertices(fv, 0, vertP);
         mesh.SetUVs(0, fuv, 0, vertP);
@@ -1089,7 +936,7 @@ public class MCBlob : MonoBehaviour
             }
 
             float signedDistance = Mathf.Clamp((field - isoLevel) / gradientMagnitude, -maxStep, maxStep);
-            point += SafeNormalized(outward, Vector3.zero) * signedDistance;
+            point += outward.normalized * signedDistance;
         }
 
         return point;
@@ -1149,53 +996,11 @@ public class MCBlob : MonoBehaviour
     {
         for (int i = 0; i < vertP; i++)
         {
-            fn[i] = SafeNormalized(calcNormal(fv[i]), Vector3.up);
-            Vector3 fuvt = SafeNormalized(transform.TransformDirection(fn[i]), Vector3.up);
+            fn[i] = calcNormal(fv[i]);
+            Vector3 fuvt = transform.TransformDirection(fn[i]).normalized;
             fuv[i].x = (fuvt.x + 1f) * 0.5f;
             fuv[i].y = (fuvt.y + 1f) * 0.5f;
         }
-    }
-
-    private void SanitizeRenderNormalsAndUvs()
-    {
-        for (int i = 0; i < vertP; i++)
-        {
-            fn[i] = SafeNormalized(fn[i], Vector3.up);
-            Vector3 fuvt = SafeNormalized(transform.TransformDirection(fn[i]), Vector3.up);
-            fuv[i].x = (fuvt.x + 1f) * 0.5f;
-            fuv[i].y = (fuvt.y + 1f) * 0.5f;
-        }
-    }
-
-    private static Vector3 SafeNormalized(Vector3 value, Vector3 fallback)
-    {
-        if (!IsFinite(value))
-        {
-            return fallback;
-        }
-
-        float sqrMagnitude = value.sqrMagnitude;
-        if (sqrMagnitude < 0.0000000001f)
-        {
-            return fallback;
-        }
-
-        return value / Mathf.Sqrt(sqrMagnitude);
-    }
-
-    private static bool IsFinite(Vector3 value)
-    {
-        return !float.IsNaN(value.x)
-            && !float.IsNaN(value.y)
-            && !float.IsNaN(value.z)
-            && !float.IsInfinity(value.x)
-            && !float.IsInfinity(value.y)
-            && !float.IsInfinity(value.z);
-    }
-
-    private static bool IsFinite(float value)
-    {
-        return !float.IsNaN(value) && !float.IsInfinity(value);
     }
 
     private bool IsValidVertexIndex(int index)

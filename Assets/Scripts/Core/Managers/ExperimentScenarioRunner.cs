@@ -229,8 +229,15 @@ public class ExperimentScenarioRunner : MonoBehaviour
         if (!environmentRandomizer.excludedRootNames.Contains("Plane")) environmentRandomizer.excludedRootNames.Add("Plane");
         if (!environmentRandomizer.excludedRootNames.Contains("Plane (1)")) environmentRandomizer.excludedRootNames.Add("Plane (1)");
         if (!environmentRandomizer.excludedRootNames.Contains("SimulationSystems")) environmentRandomizer.excludedRootNames.Add("SimulationSystems");
+        if (!environmentRandomizer.excludedRootNames.Contains("SimulationDashboard")) environmentRandomizer.excludedRootNames.Add("SimulationDashboard");
+        if (!environmentRandomizer.excludedRootNames.Contains("SimulationDashboardCanvas")) environmentRandomizer.excludedRootNames.Add("SimulationDashboardCanvas");
+        if (!environmentRandomizer.excludedRootNames.Contains("RobotView_EditModePreviewCamera")) environmentRandomizer.excludedRootNames.Add("RobotView_EditModePreviewCamera");
         if (!environmentRandomizer.excludedRootNames.Contains("FluidSystem")) environmentRandomizer.excludedRootNames.Add("FluidSystem");
         if (!environmentRandomizer.excludedRootNames.Contains("__GeneratedScenarioLights")) environmentRandomizer.excludedRootNames.Add("__GeneratedScenarioLights");
+        if (!environmentRandomizer.excludedRootNames.Contains("__Systems")) environmentRandomizer.excludedRootNames.Add("__Systems");
+        if (!environmentRandomizer.excludedRootNames.Contains("__Environment")) environmentRandomizer.excludedRootNames.Add("__Environment");
+        if (!environmentRandomizer.excludedRootNames.Contains("__UI")) environmentRandomizer.excludedRootNames.Add("__UI");
+        if (!environmentRandomizer.excludedRootNames.Contains("__Reference")) environmentRandomizer.excludedRootNames.Add("__Reference");
     }
 
     bool TryRandomizeRobotStartIfNeeded()

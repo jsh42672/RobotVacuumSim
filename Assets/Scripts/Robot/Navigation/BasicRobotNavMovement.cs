@@ -112,12 +112,14 @@ public class BasicRobotNavMovement : MonoBehaviour
     public bool IsManualControlEnabled => false;
     public bool IsLiquidCurrentlyDetected => liquidCurrentlyDetected;
     public bool IsDebugSpeedBoostEnabled => false;
+    public bool HasCompletedExploration => _boustrophedonCompleteReported && state == RobotState.Idle && !liquidCurrentlyDetected;
     public string CurrentStateLabel => state.ToString();
     public bool IsWaitingForDetectionContinue => liquidCurrentlyDetected && (state == RobotState.Detection || state == RobotState.Action);
     public RobotLiquidDetectionInfo LastLiquidDetectionInfo { get; private set; }
     public string LastLiquidDetectionSummary { get; private set; }
     public int DetectionEventCount { get; private set; }
     public event System.Action<RobotLiquidDetectionInfo> LiquidDetected;
+    public event System.Action<float> ExplorationCompleted;
 
     public void InitializeRobot()
     {
@@ -569,10 +571,8 @@ public class BasicRobotNavMovement : MonoBehaviour
         }
 
         state = RobotState.Idle;
-        SimulationManager simulationManager = FindAnyObjectByType<SimulationManager>();
-        if (simulationManager != null) {
-            simulationManager.StopSimulation();
-        }
+        float coveragePercent = coverageTracker != null ? coverageTracker.GetCoveragePercent() : 100f;
+        ExplorationCompleted?.Invoke(coveragePercent);
     }
 
     bool TrySetRandomFarDestination()

@@ -152,6 +152,19 @@ public class EnvironmentRandomizer : MonoBehaviour
             return true;
         }
 
+        if (!root.gameObject.activeSelf) {
+            return true;
+        }
+
+        if (root.name.StartsWith("__")) {
+            return true;
+        }
+
+        if (root.GetComponentInChildren<Canvas>(true) != null
+            || root.GetComponentInChildren<UnityEngine.EventSystems.EventSystem>(true) != null) {
+            return true;
+        }
+
         if (reservedTransform != null && (root == reservedTransform || root.IsChildOf(reservedTransform))) {
             return true;
         }
@@ -189,7 +202,8 @@ public class EnvironmentRandomizer : MonoBehaviour
 
         for (int i = 0; i < autoCollectNameKeywords.Length; i++) {
             string keyword = autoCollectNameKeywords[i];
-            if (!string.IsNullOrWhiteSpace(keyword) && root.name.Contains(keyword)) {
+            if (!string.IsNullOrWhiteSpace(keyword)
+                && root.name.IndexOf(keyword, System.StringComparison.OrdinalIgnoreCase) >= 0) {
                 return true;
             }
         }

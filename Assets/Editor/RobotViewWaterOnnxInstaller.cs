@@ -143,7 +143,9 @@ public static class RobotViewWaterOnnxInstaller
         }
 
         changed |= SetObject(ref detector.robotDownCamera, robotCamera);
-        changed |= SetObject(ref detector.config, config);
+        if (detector.config == null) {
+            changed |= SetObject(ref detector.config, config);
+        }
         changed |= SetValue(ref detector.runOnStart, true);
         changed |= SetValue(ref detector.runContinuously, true);
         changed |= SetValue(ref detector.inferenceInterval, 0.5f);
@@ -203,6 +205,12 @@ public static class RobotViewWaterOnnxInstaller
 
         Scene activeScene = SceneManager.GetActiveScene();
         if (activeScene.IsValid() && activeScene.path == MainScenePath) {
+            return;
+        }
+
+        // Don't switch away from an intentionally-opened scene (e.g. the SegFormer test bench).
+        // Only auto-open MainScene when no valid scene is loaded yet.
+        if (activeScene.IsValid() && !string.IsNullOrEmpty(activeScene.path)) {
             return;
         }
 
