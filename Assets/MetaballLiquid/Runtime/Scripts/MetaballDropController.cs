@@ -20,6 +20,9 @@ public class MetaballDropController : MonoBehaviour
     [SerializeField] private bool playOnEnable = true;
     [SerializeField] private bool freezeMetaballOnSettled = true;
 
+    [Header("Editor Preview")]
+    [SerializeField] private bool showSettledInEditMode = false;
+
     private float elapsed;
     private bool isPlaying;
 
@@ -31,7 +34,7 @@ public class MetaballDropController : MonoBehaviour
             return;
         }
 
-        ApplyInitialState();
+        ApplyConfiguredPreviewState();
     }
 
     private void OnValidate()
@@ -42,7 +45,7 @@ public class MetaballDropController : MonoBehaviour
 
         if (!Application.isPlaying)
         {
-            ApplyInitialState();
+            ApplyConfiguredPreviewState();
         }
     }
 
@@ -85,7 +88,7 @@ public class MetaballDropController : MonoBehaviour
         settledScale = newSettledScale;
         if (resetTransform)
         {
-            ApplyInitialState();
+            ApplyConfiguredPreviewState();
         }
     }
 
@@ -97,6 +100,15 @@ public class MetaballDropController : MonoBehaviour
         FreezeMetaballIfNeeded();
     }
 
+    public void SetShowSettledInEditMode(bool enabled)
+    {
+        showSettledInEditMode = enabled;
+        if (!Application.isPlaying)
+        {
+            ApplyConfiguredPreviewState();
+        }
+    }
+
     private void ApplyInitialState()
     {
         if (!Application.isPlaying)
@@ -106,6 +118,18 @@ public class MetaballDropController : MonoBehaviour
 
         transform.localPosition = startPosition;
         transform.localScale = fallingStartScale;
+    }
+
+    private void ApplyConfiguredPreviewState()
+    {
+        if (!Application.isPlaying && showSettledInEditMode)
+        {
+            RecenterPathToCurrentHorizontalPosition();
+            ApplySettledState();
+            return;
+        }
+
+        ApplyInitialState();
     }
 
     private void RecenterPathToCurrentHorizontalPosition()

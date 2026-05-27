@@ -10,6 +10,10 @@ public class FurnitureRandomizer : MonoBehaviour
     [Header("Spawn Settings")]
     [Range(0, 20)]
     public int furnitureCount = 8;
+    [Range(0, 20)]
+    public int furnitureCountMin = 8;
+    [Range(0, 20)]
+    public int furnitureCountMax = 8;
     public Transform furnitureParent;
 
     [Header("Room Bounds")]
@@ -35,6 +39,9 @@ public class FurnitureRandomizer : MonoBehaviour
         DetectRoomBounds();
         ClearAll();
         furnitureCount = Mathf.Clamp(furnitureCount, 0, 20);
+        furnitureCountMin = Mathf.Clamp(furnitureCountMin, 0, 20);
+        furnitureCountMax = Mathf.Clamp(furnitureCountMax, furnitureCountMin, 20);
+        int targetFurnitureCount = Random.Range(furnitureCountMin, furnitureCountMax + 1);
 
         if (furniturePrefabs == null || furniturePrefabs.Length == 0) {
             Debug.LogWarning("[FurnitureRandomizer] No prefabs assigned.");
@@ -48,7 +55,7 @@ public class FurnitureRandomizer : MonoBehaviour
 
         List<Vector3> placedPositions = new List<Vector3>();
 
-        for (int i = 0; i < furnitureCount; i++) {
+        for (int i = 0; i < targetFurnitureCount; i++) {
             Vector3 spawnPosition = Vector3.zero;
             bool found = false;
 
@@ -101,7 +108,8 @@ public class FurnitureRandomizer : MonoBehaviour
             placedPositions.Add(spawnPosition);
         }
 
-        Debug.Log($"[FurnitureRandomizer] Spawned {_spawnedFurniture.Count}/{furnitureCount} furniture.");
+        furnitureCount = targetFurnitureCount;
+        Debug.Log($"[FurnitureRandomizer] Spawned {_spawnedFurniture.Count}/{targetFurnitureCount} furniture.");
     }
 
     private void DetectRoomBounds()

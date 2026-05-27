@@ -46,6 +46,12 @@ public class RobotViewSegmentationSentisConfig : ScriptableObject
     [Range(0.1f, 3f)] public float inputGamma = 1f;
     [Range(0.1f, 3f)] public float inputContrast = 1f;
 
+    [Header("Optional Camera Simulation")]
+    [Tooltip("Keep off for the team ONNX model unless the training pipeline explicitly used lens distortion.")]
+    public bool applyLensDistortion;
+    [Range(-0.5f, 0.5f)] public float lensBarrelK1 = -0.18f;
+    [Range(0f, 0.05f)] public float chromaticAberration = 0.012f;
+
     [Header("Pre/Post Processing")]
     public bool useRoiLetterboxPreprocessing;
     [Range(0f, 0.9f)] public float roiTopRemoveRatio;

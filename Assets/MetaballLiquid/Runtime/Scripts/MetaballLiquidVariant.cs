@@ -17,6 +17,7 @@ public class MetaballLiquidVariant : MonoBehaviour
         SplitDrops,
         DensePuddle,
         RandomOvalPuddle,
+        SurfaceTensionPuddle,
         RandomImpactSplat,
         SixSmallImpactSplats
     }
@@ -27,7 +28,8 @@ public class MetaballLiquidVariant : MonoBehaviour
         PaleBlueWater,
         MilkyWater,
         OilyWater,
-        DarkWater
+        DarkWater,
+        Cola
     }
 
     [Header("Shape")]
@@ -41,7 +43,7 @@ public class MetaballLiquidVariant : MonoBehaviour
     [Header("Drop Size")]
     [SerializeField] private bool configureDropController = true;
     [SerializeField] private Vector2 settledWorldSize = new(4.8f, 3.8f);
-    [SerializeField, Range(0.45f, 1.2f)] private float settledThickness = 0.86f;
+    [SerializeField, Range(0.03f, 0.45f)] private float settledThickness = 0.075f;
     [SerializeField, Min(0.5f)] private float startHeight = 2.1f;
 
     [Header("Material")]
@@ -96,7 +98,7 @@ public class MetaballLiquidVariant : MonoBehaviour
         localFootprint.y = Mathf.Clamp(localFootprint.y, 0.12f, 0.92f);
         settledWorldSize.x = Mathf.Max(0.5f, settledWorldSize.x);
         settledWorldSize.y = Mathf.Max(0.5f, settledWorldSize.y);
-        settledThickness = Mathf.Clamp(settledThickness, 0.45f, 1.2f);
+        settledThickness = Mathf.Clamp(settledThickness, 0.03f, 0.45f);
         startHeight = Mathf.Max(0.5f, startHeight);
 
         if (!Application.isPlaying && applyMaterialOnEnable)
@@ -182,6 +184,7 @@ public class MetaballLiquidVariant : MonoBehaviour
                 ShapePreset.SplitDrops => SplitDropsPosition(i, sources.Length, random),
                 ShapePreset.DensePuddle => DensePuddlePosition(i, sources.Length, random),
                 ShapePreset.RandomOvalPuddle => RandomOvalPuddlePosition(i, sources.Length, random),
+                ShapePreset.SurfaceTensionPuddle => SurfaceTensionPuddlePosition(i, sources.Length, random),
                 ShapePreset.RandomImpactSplat => RandomImpactSplatPosition(i, sources.Length, random),
                 ShapePreset.SixSmallImpactSplats => SixSmallImpactSplatsPosition(i, sources.Length, random),
                 _ => CompactPuddlePosition(i, sources.Length, random)
@@ -190,6 +193,7 @@ public class MetaballLiquidVariant : MonoBehaviour
             float jitter = shapePreset switch
             {
                 ShapePreset.RandomOvalPuddle => RandomOvalRadiusMultiplier(i, sources.Length, random),
+                ShapePreset.SurfaceTensionPuddle => SurfaceTensionPuddleRadiusMultiplier(i, sources.Length, random),
                 ShapePreset.RandomImpactSplat => RandomImpactSplatRadiusMultiplier(i, sources.Length, random),
                 ShapePreset.SixSmallImpactSplats => SixSmallImpactSplatsRadiusMultiplier(i, sources.Length, random),
                 _ => Mathf.Lerp(1f - radiusJitter, 1f + radiusJitter, Next01(random))
@@ -401,6 +405,81 @@ public class MetaballLiquidVariant : MonoBehaviour
         }
 
         return Mathf.Clamp(rimMultiplier, 0.62f, 1.68f);
+    }
+
+    private Vector3 SurfaceTensionPuddlePosition(int index, int count, Random random)
+    {
+        if (index == 0)
+        {
+            return new Vector3(0f, -0.026f, 0f);
+        }
+
+        int coreCount = Mathf.Clamp(Mathf.RoundToInt(count * 0.38f), 3, count);
+        float goldenAngle = 2.3999631f;
+        if (index < coreCount)
+        {
+            float t = (index + 0.35f) / Mathf.Max(1f, coreCount);
+            float angle = index * goldenAngle + seed * 0.017f + NextSigned(random) * 0.45f;
+            float radius = Mathf.Sqrt(t) * Mathf.Lerp(0.18f, 0.58f, Next01(random));
+            Vector3 position = EllipsePoint(angle, radius);
+            position.y = Mathf.Lerp(-0.026f, -0.010f, t) + NextSigned(random) * 0.006f;
+            return ClampToMetaballDomain(position);
+        }
+
+        int rimIndex = index - coreCount;
+        int rimCount = Mathf.Max(1, count - coreCount);
+        float rimT = rimIndex / Mathf.Max(1f, rimCount);
+        float rimAngle = rimT * Mathf.PI * 2f
+            + seed * 0.021f
+            + Mathf.Sin(rimT * Mathf.PI * 6f + seed * 0.03f) * 0.12f
+            + NextSigned(random) * 0.28f;
+        float lobe = 1f
+            + Mathf.Sin(rimAngle * 2.0f + seed * 0.051f) * 0.18f
+            + Mathf.Sin(rimAngle * 4.0f + seed * 0.019f) * 0.26f
+            + Mathf.Sin(rimAngle * 7.0f + seed * 0.007f) * 0.08f
+            + NextSigned(random) * 0.16f;
+
+        if (((index + seed) % 6) == 0)
+        {
+            lobe += 0.22f;
+        }
+        else if (((index + seed) % 5) == 0)
+        {
+            lobe -= 0.18f;
+        }
+
+        float rimRadius = Mathf.Clamp(0.92f * lobe, 0.60f, 1.18f);
+        Vector3 rimPosition = EllipsePoint(rimAngle, rimRadius);
+        float tangentJitter = NextSigned(random) * 0.075f;
+        rimPosition.x += Mathf.Cos(rimAngle + Mathf.PI * 0.5f) * localFootprint.x * tangentJitter;
+        rimPosition.z += Mathf.Sin(rimAngle + Mathf.PI * 0.5f) * localFootprint.y * tangentJitter;
+
+        // Raise the rim sources while the center stays low. After the object is flattened,
+        // this creates the rounded meniscus bead that reads as surface tension.
+        float beadPulse = ((index + seed) % 4) == 0 ? 1f : 0f;
+        rimPosition.y = Mathf.Lerp(0.012f, 0.046f, Next01(random)) + beadPulse * 0.010f;
+        return ClampToMetaballDomain(rimPosition);
+    }
+
+    private float SurfaceTensionPuddleRadiusMultiplier(int index, int count, Random random)
+    {
+        if (index == 0)
+        {
+            return 1.18f;
+        }
+
+        int coreCount = Mathf.Clamp(Mathf.RoundToInt(count * 0.38f), 3, count);
+        if (index < coreCount)
+        {
+            return Mathf.Lerp(0.82f, 1.12f, Next01(random));
+        }
+
+        float rimT = (index - coreCount) / Mathf.Max(1f, count - coreCount - 1f);
+        float baseSize = Mathf.Lerp(1.26f, 0.76f, rimT);
+        float bead = ((index + seed) % 4) == 0 ? 0.22f : 0f;
+        float notch = ((index + seed) % 7) == 0 ? -0.18f : 0f;
+        float scatter = Mathf.Lerp(-0.18f, 0.24f, Next01(random));
+        return Mathf.Clamp(baseSize + bead + notch + scatter, 0.58f, 1.52f);
     }
 
     private Vector3 RandomImpactSplatPosition(int index, int count, Random random)
@@ -621,6 +700,10 @@ public class MetaballLiquidVariant : MonoBehaviour
         {
             radiusWithJitter = Mathf.Max(radiusWithJitter, sourceRadius * 1.52f);
         }
+        else if (shapePreset == ShapePreset.SurfaceTensionPuddle)
+        {
+            radiusWithJitter = Mathf.Max(radiusWithJitter, sourceRadius * 1.56f);
+        }
         else if (shapePreset == ShapePreset.RandomImpactSplat)
         {
             radiusWithJitter = Mathf.Max(radiusWithJitter, sourceRadius * 1.36f);
@@ -648,9 +731,11 @@ public class MetaballLiquidVariant : MonoBehaviour
         float laneX = transform.localPosition.x;
         float laneZ = transform.localPosition.z;
         float fallDiameter = Mathf.Max(1.25f, Mathf.Min(settledWorldSize.x, settledWorldSize.y) * 0.43f);
+        float settledHeight = Mathf.Max(0.018f, settledThickness * 0.48f);
+        float impactHeight = Mathf.Max(0.12f, settledHeight + 0.08f);
         Vector3 startPosition = new(laneX, startHeight, laneZ);
-        Vector3 impactPosition = new(laneX, 0.32f, laneZ);
-        Vector3 settledPosition = new(laneX, 0.12f, laneZ);
+        Vector3 impactPosition = new(laneX, impactHeight, laneZ);
+        Vector3 settledPosition = new(laneX, settledHeight, laneZ);
         Vector3 fallingStartScale = Vector3.one * fallDiameter;
         Vector3 fallingEndScale = new(fallDiameter * 0.78f, Mathf.Max(2.1f, fallDiameter * 1.85f), fallDiameter * 0.78f);
         Vector3 settledScale = new(settledWorldSize.x, settledThickness, settledWorldSize.y);
@@ -692,6 +777,9 @@ public class MetaballLiquidVariant : MonoBehaviour
                 break;
             case LiquidMaterialPreset.DarkWater:
                 SetWaterProperties(new Color(0.18f, 0.34f, 0.38f, 1f), new Color(0.02f, 0.05f, 0.06f, 1f), 0.62f, 0.70f, 0.92f, 3.2f, 3.2f, 1.1f, 0.012f, 0.055f, 0.018f);
+                break;
+            case LiquidMaterialPreset.Cola:
+                SetWaterProperties(new Color(0.38f, 0.16f, 0.045f, 1f), new Color(0.035f, 0.012f, 0.004f, 1f), 0.72f, 0.88f, 0.94f, 4.8f, 2.4f, 1.8f, 0.018f, 0.060f, 0.030f);
                 break;
         }
 
