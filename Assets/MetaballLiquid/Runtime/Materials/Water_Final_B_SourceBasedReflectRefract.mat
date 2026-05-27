@@ -33,11 +33,11 @@ Material:
     - _AbsorptionStrength: 0
     - _AlphaCompensation: 0.001
     - _BackgroundContrast: 0.22
-    - _BodyAlpha: 0.026
+    - _BodyAlpha: 0.7
     - _BodyColorOverlay: 0
-    - _BodyTintStrength: 0
+    - _BodyTintStrength: 0.85
     - _BrightSceneDarkening: 0
-    - _ContactAlpha: 0.16
+    - _ContactAlpha: 0.55
     - _ContactDarkening: 0.45
     - _DarkAlphaScale: 0.015
     - _DepthFadeDistance: 0.095
@@ -83,11 +83,11 @@ Material:
     - _SilhouetteStrength: 0.12
     - _Smoothness: 0.995
     - _SpecularStrength: 9
-    - _TintStrength: 0
+    - _TintStrength: 0.5
     - _VisibilityBoost: 1.16
     - _WaterDarkening: 0.56
     m_Colors:
-    - _ShallowBodyTint: {r: 1, g: 1, b: 1, a: 1}
-    - _WaterColor: {r: 1, g: 1, b: 1, a: 1}
+    - _ShallowBodyTint: {r: 0.5, g: 0.78, b: 1, a: 1}
+    - _WaterColor: {r: 0.55, g: 0.80, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
