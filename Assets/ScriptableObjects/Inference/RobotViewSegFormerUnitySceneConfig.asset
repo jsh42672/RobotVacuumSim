@@ -30,7 +30,7 @@ MonoBehaviour:
   useRoiLetterboxPreprocessing: 1
   roiTopRemoveRatio: 0.4
   letterboxFillColor: {r: 0, g: 0, b: 0, a: 1}
-  generateSourceResolutionMaskTexture: 0
+  generateSourceResolutionMaskTexture: 1
   computeGroundTruthMetrics: 0
   outputName: liquid_prob
   autoDetectOutputLayout: 1

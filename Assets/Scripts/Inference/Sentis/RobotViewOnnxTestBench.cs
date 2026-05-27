@@ -815,9 +815,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             ApplyCurrentLiquidTransform();
             currentLiquid.tag = "Liquid";
             PreparePlacedLiquid(currentLiquid);
-            if (currentLiquid != placedLiquidRoot) {
-                ApplySelectedLiquidMaterial(currentLiquid);
-            }
+            ApplySelectedLiquidMaterial(currentLiquid);
             ApplyLiquidLightingProperties();
             return;
         }
@@ -2605,7 +2603,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             return;
         }
 
-        string stamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        string stamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
         string folder = Path.Combine(Application.dataPath, "..", "RobotViewOnnxTestCaptures", $"debug_{stamp}");
         Directory.CreateDirectory(folder);
 

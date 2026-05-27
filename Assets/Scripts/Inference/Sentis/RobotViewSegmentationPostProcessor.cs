@@ -29,6 +29,7 @@ public static class RobotViewSegmentationPostProcessor
     {
         public bool hasCandidate;
         public bool isValid;
+        public int componentId;
         public Rect normalizedBounds;
         public int pixelCount;
         public float confidence;
@@ -157,17 +158,20 @@ public static class RobotViewSegmentationPostProcessor
         RoiLetterboxInfo roiInfo,
         bool useRoiLetterbox,
         RobotViewSegmentationSentisConfig config,
-        bool requirePlausible)
+        bool requirePlausible,
+        int[] componentIds = null)
     {
         bool[] visited = new bool[liquidPixels.Length];
         int[] stack = new int[liquidPixels.Length];
         ComponentCandidate best = default;
+        int nextComponentId = 1;
 
         for (int startIndex = 0; startIndex < liquidPixels.Length; startIndex++) {
             if (!liquidPixels[startIndex] || visited[startIndex]) {
                 continue;
             }
 
+            int componentId = nextComponentId++;
             ComponentCandidate candidate = FloodFillComponent(
                 startIndex,
                 liquidPixels,
@@ -180,7 +184,9 @@ public static class RobotViewSegmentationPostProcessor
                 height,
                 roiInfo,
                 useRoiLetterbox,
-                config);
+                config,
+                componentIds,
+                componentId);
 
             if (requirePlausible && !candidate.isValid) {
                 continue;
@@ -206,11 +212,16 @@ public static class RobotViewSegmentationPostProcessor
         int height,
         RoiLetterboxInfo roiInfo,
         bool useRoiLetterbox,
-        RobotViewSegmentationSentisConfig config)
+        RobotViewSegmentationSentisConfig config,
+        int[] componentIds,
+        int componentId)
     {
         int stackCount = 0;
         stack[stackCount++] = startIndex;
         visited[startIndex] = true;
+        if (componentIds != null && startIndex >= 0 && startIndex < componentIds.Length) {
+            componentIds[startIndex] = componentId;
+        }
 
         int minX = roiInfo.sourceWidth;
         int minY = roiInfo.sourceHeight;
@@ -231,10 +242,10 @@ public static class RobotViewSegmentationPostProcessor
             maxX = Mathf.Max(maxX, sourceXs[pixelIndex]);
             maxY = Mathf.Max(maxY, sourceYs[pixelIndex]);
 
-            PushNeighbor(x - 1, y, width, height, liquidPixels, visited, stack, ref stackCount);
-            PushNeighbor(x + 1, y, width, height, liquidPixels, visited, stack, ref stackCount);
-            PushNeighbor(x, y - 1, width, height, liquidPixels, visited, stack, ref stackCount);
-            PushNeighbor(x, y + 1, width, height, liquidPixels, visited, stack, ref stackCount);
+            PushNeighbor(x - 1, y, width, height, liquidPixels, visited, stack, ref stackCount, componentIds, componentId);
+            PushNeighbor(x + 1, y, width, height, liquidPixels, visited, stack, ref stackCount, componentIds, componentId);
+            PushNeighbor(x, y - 1, width, height, liquidPixels, visited, stack, ref stackCount, componentIds, componentId);
+            PushNeighbor(x, y + 1, width, height, liquidPixels, visited, stack, ref stackCount, componentIds, componentId);
         }
 
         if (pixelCount <= 0) {
@@ -255,6 +266,7 @@ public static class RobotViewSegmentationPostProcessor
         return new ComponentCandidate {
             hasCandidate = true,
             isValid = string.IsNullOrEmpty(rejectionReason),
+            componentId = componentId,
             normalizedBounds = normalizedBounds,
             pixelCount = pixelCount,
             confidence = confidence,
@@ -312,6 +324,7 @@ public static class RobotViewSegmentationPostProcessor
         return new ComponentCandidate {
             hasCandidate = true,
             isValid = string.IsNullOrEmpty(rejectionReason),
+            componentId = 1,
             normalizedBounds = normalizedBounds,
             pixelCount = pixelCount,
             confidence = confidence,
@@ -329,7 +342,9 @@ public static class RobotViewSegmentationPostProcessor
         bool[] liquidPixels,
         bool[] visited,
         int[] stack,
-        ref int stackCount)
+        ref int stackCount,
+        int[] componentIds = null,
+        int componentId = 0)
     {
         if (x < 0 || x >= width || y < 0 || y >= height) {
             return;
@@ -341,6 +356,9 @@ public static class RobotViewSegmentationPostProcessor
         }
 
         visited[index] = true;
+        if (componentIds != null && index >= 0 && index < componentIds.Length) {
+            componentIds[index] = componentId;
+        }
         stack[stackCount++] = index;
     }
 
@@ -417,14 +435,12 @@ public static class RobotViewSegmentationPostProcessor
             ? BuildRoiLetterboxInfo(result.width, result.height, maskWidth, maskHeight, config.roiTopRemoveRatio)
             : default;
 
-        Color32 liquidColor = config.maskOverlayColor;
         Color32[] pixels = new Color32[result.width * result.height];
 
         bool[] liquidPixels = new bool[pixels.Length];
         float[] scorePixels = new float[pixels.Length];
         int[] sourceXs = new int[pixels.Length];
         int[] sourceYs = new int[pixels.Length];
-        int liquidPixelCount = 0;
 
         for (int y = 0; y < result.height; y++) {
             for (int x = 0; x < result.width; x++) {
@@ -440,21 +456,12 @@ public static class RobotViewSegmentationPostProcessor
                 }
 
                 int pixelIndex = y * result.width + x;
-                pixels[pixelIndex] = liquidColor;
                 liquidPixels[pixelIndex] = true;
                 scorePixels[pixelIndex] = liquidScore;
                 sourceXs[pixelIndex] = x;
                 sourceYs[pixelIndex] = y;
-                liquidPixelCount++;
             }
         }
-
-        result.maskTexture = new Texture2D(result.width, result.height, TextureFormat.RGBA32, false, false);
-        result.maskTexture.name = "RobotViewSegmentationMaskRuntime";
-        result.maskTexture.wrapMode = TextureWrapMode.Clamp;
-        result.maskTexture.filterMode = FilterMode.Point;
-        result.maskTexture.SetPixels32(pixels);
-        result.maskTexture.Apply(false, false);
 
         RoiLetterboxInfo sourceInfo = new RoiLetterboxInfo {
             sourceWidth = result.width,
@@ -466,22 +473,31 @@ public static class RobotViewSegmentationPostProcessor
             contentWidth = result.width,
             contentHeight = result.height
         };
+        int[] componentIds = config.filterSegmentationComponents ? new int[liquidPixels.Length] : null;
         ComponentCandidate rawComponent = config.filterSegmentationComponents
             ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, false)
             : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config);
         ComponentCandidate bestComponent = config.filterSegmentationComponents
-            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, true)
+            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, true, componentIds)
             : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config);
         ApplyRawCandidate(result, rawComponent);
 
         if (bestComponent.isValid) {
             result.normalizedBounds = bestComponent.normalizedBounds;
             result.confidence = bestComponent.confidence;
+            PaintAcceptedMask(pixels, liquidPixels, componentIds, bestComponent.componentId, config.maskOverlayColor);
         }
         else {
             result.normalizedBounds = Rect.zero;
             result.confidence = 0f;
         }
+
+        result.maskTexture = new Texture2D(result.width, result.height, TextureFormat.RGBA32, false, false);
+        result.maskTexture.name = "RobotViewSegmentationMaskRuntime";
+        result.maskTexture.wrapMode = TextureWrapMode.Clamp;
+        result.maskTexture.filterMode = FilterMode.Point;
+        result.maskTexture.SetPixels32(pixels);
+        result.maskTexture.Apply(false, false);
 
         result.hasGroundTruthMetrics = config.computeGroundTruthMetrics && groundTruth != null && groundTruth.maskTexture != null;
         result.metrics = result.hasGroundTruthMetrics
@@ -489,10 +505,32 @@ public static class RobotViewSegmentationPostProcessor
             : new RobotViewSegmentationMetrics();
         result.metrics.predictedLiquidPixelRatio = bestComponent.isValid
             ? bestComponent.sourcePixelRatio
-            : liquidPixelCount / (float)Mathf.Max(1, result.width * result.height);
+            : 0f;
         result.isDetected = bestComponent.isValid && result.metrics.predictedLiquidPixelRatio >= config.minLiquidPixelRatio;
         result.detectionStatus = ResolveDetectionStatus(result, config.iouSuccessThreshold);
         return result;
+    }
+
+    static void PaintAcceptedMask(Color32[] pixels, bool[] liquidPixels, int[] componentIds, int acceptedComponentId, Color32 color)
+    {
+        if (pixels == null || liquidPixels == null) {
+            return;
+        }
+
+        if (componentIds == null) {
+            for (int i = 0; i < pixels.Length && i < liquidPixels.Length; i++) {
+                if (liquidPixels[i]) {
+                    pixels[i] = color;
+                }
+            }
+            return;
+        }
+
+        for (int i = 0; i < pixels.Length && i < liquidPixels.Length && i < componentIds.Length; i++) {
+            if (liquidPixels[i] && componentIds[i] == acceptedComponentId) {
+                pixels[i] = color;
+            }
+        }
     }
 
     static bool TryMapOutputPixelToSource(
@@ -836,6 +874,10 @@ public static class RobotViewSegmentationPostProcessor
             return "LowIoU";
         }
 
+        if (hasPrediction && !hasGroundTruth) {
+            return "Detected";
+        }
+
         if (hasPrediction) {
             return "FalsePositive";
         }
@@ -844,7 +886,7 @@ public static class RobotViewSegmentationPostProcessor
             return "Missed";
         }
 
-        return "TrueNegative";
+        return "NoLiquid";
     }
 
     static Texture2D CreateEmptyMask(int width, int height)

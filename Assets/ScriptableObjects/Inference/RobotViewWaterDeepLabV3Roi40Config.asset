@@ -47,9 +47,9 @@ MonoBehaviour:
   filterSegmentationComponents: 1
   maxLiquidPixelRatio: 0.18
   maxDetectionBoundsArea: 0.32
-  maxDetectionAspectRatio: 6
-  detectionEdgeRejectMargin: 0.012
-  detectionBottomRejectMargin: 0.06
+  maxDetectionAspectRatio: 10
+  detectionEdgeRejectMargin: 0
+  detectionBottomRejectMargin: 0
   iouSuccessThreshold: 0.9
   groundTruthAlphaThreshold: 0.02
   maskOverlayColor: {r: 0.1, g: 0.95, b: 0.45, a: 0.42}
