@@ -168,13 +168,13 @@ MonoBehaviour:
   - {fileID: 5184099814038349290, guid: 9b6f0cd0f7ab4e89aa6f20df1b74e6c1, type: 3}
   - {fileID: 810100010000000001, guid: 91e56c2dc9f147bb9f1a7b04cf41d901, type: 3}
   liquidLabels:
-  - FinalB ONNX Visual Tuned V2
-  - FinalB ONNX Visual Tuned V1
+  - Water ONNX Optimized
+  - Milk Opaque
   - MetaballWater FinalB Original
   - Water1 Baseline
   liquidMaterials:
-  - {fileID: 2100000, guid: 84ad48886907b644e94a5b006bf6d5ad, type: 2}
-  - {fileID: 2100000, guid: 97d5c93ec9789e74b8e8147aa1b50cc3, type: 2}
+  - {fileID: 2100000, guid: 099f47f40c236e54d894dfef685184b1, type: 2}
+  - {fileID: 2100000, guid: a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6, type: 2}
   - {fileID: 2100000, guid: 42e280f0981371a4cb647b56996fd367, type: 2}
   - {fileID: 2100000, guid: 421e6a170994450db722a959b44c443d, type: 2}
   floorMaterials:
@@ -7861,7 +7861,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 1000000000000000002, guid: 7f4100a6fe054d8b9e65f3fcb0f7c527, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 0.0231
+      value: 0.023100002
       objectReference: {fileID: 0}
     - target: {fileID: 1000000000000000002, guid: 7f4100a6fe054d8b9e65f3fcb0f7c527, type: 3}
       propertyPath: m_LocalPosition.z

@@ -31,7 +31,7 @@ MonoBehaviour:
   lensBarrelK1: -0.18
   chromaticAberration: 0.012
   useRoiLetterboxPreprocessing: 1
-  roiTopRemoveRatio: 0.4
+  roiTopRemoveRatio: 0.15
   letterboxFillColor: {r: 0, g: 0, b: 0, a: 1}
   generateSourceResolutionMaskTexture: 0
   computeGroundTruthMetrics: 0
