@@ -694,6 +694,11 @@ public class RobotViewOnnxTestBench : MonoBehaviour
     void SetLiquid(int index)
     {
         if (usePlacedSceneLiquid && placedLiquidRoot != null) {
+            int placedVariantCount = ResolveLiquidVariantCount();
+            if (placedVariantCount > 0) {
+                liquidIndex = Mathf.Clamp(index, 0, placedVariantCount - 1);
+                ApplySelectedLiquidMaterial(placedLiquidRoot);
+            }
             RefreshUi(true);
             return;
         }
@@ -815,7 +820,6 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             ApplyCurrentLiquidTransform();
             currentLiquid.tag = "Liquid";
             PreparePlacedLiquid(currentLiquid);
-            ApplySelectedLiquidMaterial(currentLiquid);
             ApplyLiquidLightingProperties();
             return;
         }
