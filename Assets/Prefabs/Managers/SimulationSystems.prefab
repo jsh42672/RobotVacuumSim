@@ -126,8 +126,8 @@ MonoBehaviour:
   navMeshCollectGeometry: 1
   ignoreNavMeshAgentsWhileBuilding: 1
   ignoreNavMeshObstaclesWhileBuilding: 1
-  enableRobotViewDebugOverlay: 1
-  debugOverlayVisibleOnStart: 1
+  enableRobotViewDebugOverlay: 0
+  debugOverlayVisibleOnStart: 0
   robotViewDebugTexture: {fileID: 8400000, guid: 150bf597c3367c547b85e5de1acc27bb, type: 2}
   debugOverlaySize: {x: 512, y: 512}
   debugOverlayMargin: {x: 24, y: 24}

@@ -20,6 +20,8 @@ public class SimulationDashboardUI : MonoBehaviour
     public bool startOnSetupPage = true;
     public bool disableLegacyPresentationWireframeUi = true;
     public bool autoStartConfiguredSimulationOnPlay = false;
+    public bool disableDisplayCamerasWhileVisible = true;
+    public Camera[] displayCamerasToKeepEnabled = new Camera[0];
 
     [Header("Shortcuts")]
     public KeyCode toggleOverlayKey = KeyCode.F10;
@@ -47,13 +49,17 @@ public class SimulationDashboardUI : MonoBehaviour
     public string environmentLabel = "맵 A (거실형)";
     public string floorSurfaceLabel = "타일";
     public string[] floorLabels = { "랜덤", "실내 타일", "라미네이트", "목재 플랭크", "기본 바닥" };
-    public string[] liquidLabels = { "전체", "우유", "꿀", "물" };
+    public string[] liquidLabels = { "물", "콜라" };
     [Range(0, 4)] public int selectedFloorIndex;
     [Range(0, 3)] public int selectedLiquidIndex;
-    [SerializeField] bool[] selectedLiquidTypeFlags = { true, true, true };
+    [SerializeField] bool[] selectedLiquidTypeFlags = { true, true };
     [Range(1, 5)] public int configuredLiquidCount = 3;
     [Range(0, 20)] public int configuredFurnitureCount = 4;
     [Range(0f, 1f)] public float lightIntensity01 = 0.5f;
+    public bool disableSimulationSpeedControl = true;
+    public bool lockResultPageUntilSimulationComplete = true;
+    public float[] lightBrightnessPresetValues = { 0.15f, 0.35f, 0.7f, 1f };
+    public string[] lightBrightnessPresetLabels = { "매우 어두움", "어두움", "밝음", "매우 밝음" };
     public Vector2 lightIntensityRange = new Vector2(0f, 3.2f);
     public Vector2 ambientIntensityRange = new Vector2(0f, 1.35f);
     public Vector2 reflectionIntensityRange = new Vector2(0f, 0.75f);
@@ -234,6 +240,7 @@ public class SimulationDashboardUI : MonoBehaviour
     readonly List<Text> logRows = new List<Text>();
     readonly List<string> eventLog = new List<string>();
     readonly List<GameObject> simulationDetectionBoxes = new List<GameObject>();
+    readonly List<Camera> disabledDisplayCameras = new List<Camera>();
     readonly float[] simulationSpeedOptions = { 1f, 2f, 4f, 8f, 16f };
 
     // ── Internal state ─────────────────────────────────────────────────
@@ -309,7 +316,13 @@ public class SimulationDashboardUI : MonoBehaviour
 
     void OnDestroy()
     {
+        RestoreDisplayCameras();
         UnbindRobotMovementEvents();
+    }
+
+    void OnDisable()
+    {
+        RestoreDisplayCameras();
     }
 
     void Update()
@@ -321,7 +334,7 @@ public class SimulationDashboardUI : MonoBehaviour
 
         if (Input.GetKeyDown(setupPageKey)) SetPage(DashboardPage.Setup);
         if (Input.GetKeyDown(simulationPageKey)) SetPage(DashboardPage.Simulation);
-        if (Input.GetKeyDown(resultPageKey)) SetPage(DashboardPage.Result);
+        if (Input.GetKeyDown(resultPageKey)) GoToResultPage();
         if (Input.GetKeyDown(cycleViewKey)) CycleViewMode();
         if (Input.GetKeyDown(startSimulationKey) && page == DashboardPage.Setup) StartConfiguredSimulation();
         if (Input.GetKeyDown(continueAfterDetectionKey) && page == DashboardPage.Simulation && ResolveStage() == SimulationStage.Detection) ContinueAfterDetection();
@@ -349,7 +362,10 @@ public class SimulationDashboardUI : MonoBehaviour
     static void CopyToList(Image[] src, List<Image> dst)
     {
         dst.Clear();
-        if (src != null) dst.AddRange(src);
+        if (src == null) return;
+        for (int i = 0; i < src.Length; i++) {
+            if (src[i] != null) dst.Add(src[i]);
+        }
     }
 
     // ── Public action methods (Button.onClick / Slider.onValueChanged) ─
@@ -367,9 +383,15 @@ public class SimulationDashboardUI : MonoBehaviour
         UnityEngine.Random.InitState(currentEnvironmentSeed);
         ApplySetupToSystems();
         hasResultSnapshot = false;
-        Debug.Log($"[SimulationDashboardUI] StartConfiguredSimulation begin page={page} timeScale={Time.timeScale:F2} visible={isVisible} runStarted={runStarted} seed={currentEnvironmentSeed}");
-
         if (coverageTracker != null) coverageTracker.ResetCoverage();
+        Debug.Log($"[SimulationDashboardUI] StartConfiguredSimulation begin page={page} timeScale={Time.timeScale:F2} visible={isVisible} runStarted={runStarted} seed={currentEnvironmentSeed}");
+        StartCoroutine(StartConfiguredSimulationAsync());
+    }
+
+    private System.Collections.IEnumerator StartConfiguredSimulationAsync()
+    {
+        yield return null; // 버튼 클릭 프레임과 분리 — 씬 셋업 전 UI 렌더링 허용
+
         bool simulationHandlesRobotInitialization = batchModeEnabled && simulationManager != null;
 
         if (simulationManager != null) {
@@ -381,7 +403,7 @@ public class SimulationDashboardUI : MonoBehaviour
                 simulationManager.SetRobotViewSegmentationInferenceEnabled(true);
                 simulationManager.StartSimulation();
             } else {
-                simulationManager.InitializeScenario();
+                yield return StartCoroutine(simulationManager.InitializeScenarioAsync());
                 ApplyConfiguredFloor();
                 ApplyLightOverride(true);
                 simulationManager.ResetRobotViewSegmentationRuntimeStats();
@@ -416,7 +438,15 @@ public class SimulationDashboardUI : MonoBehaviour
 
     public void GoToSetupPage() => SetPage(DashboardPage.Setup);
     public void GoToSimulationPage() => SetPage(DashboardPage.Simulation);
-    public void GoToResultPage() => SetPage(DashboardPage.Result);
+    public void GoToResultPage()
+    {
+        if (!CanOpenResultPage()) {
+            AddLog("결과는 순회 완료 후 확인 가능");
+            return;
+        }
+
+        SetPage(DashboardPage.Result);
+    }
     public void ToggleVisibility() => SetVisible(!isVisible);
 
     public void ToggleNightMode()
@@ -444,6 +474,10 @@ public class SimulationDashboardUI : MonoBehaviour
     public void SetSceneView() => SetViewMode(SimulationViewMode.Scene3D);
     public void SetRobotView() => SetViewMode(SimulationViewMode.RobotCamera);
 
+    public void SelectMapA() => SelectMap(0);
+    public void SelectMapB() => SelectMap(1);
+    public void SelectRandomMap() => SelectMap(2);
+
     public void SelectMap(int index)
     {
         selectedMapIndex = Mathf.Clamp(index, 0, Mathf.Max(0, mapLabels != null ? mapLabels.Length - 1 : 0));
@@ -454,6 +488,16 @@ public class SimulationDashboardUI : MonoBehaviour
     }
 
     // 색온도 — 랜덤=0, 수동=1
+    public void SelectRandomColorTemperature() => SelectTemperatureMode(0);
+    public void SelectManualColorTemperature() => SelectTemperatureMode(1);
+    public void SelectWarmColorTemperature() => SelectLightingTemperature(LightingTemperatureMode.Warm);
+    public void SelectNeutralColorTemperature() => SelectLightingTemperature(LightingTemperatureMode.Neutral);
+    public void SelectCoolColorTemperature() => SelectLightingTemperature(LightingTemperatureMode.Cool);
+    public void SelectBulbColorTemperature() => SelectFixedColorTemperaturePreset(3000f);
+    public void SelectBluishWhiteColorTemperature() => SelectFixedColorTemperaturePreset(6500f);
+    public void SelectDaylightColorTemperature() => SelectFixedColorTemperaturePreset(5600f);
+    public void SelectWhiteColorTemperature() => SelectFixedColorTemperaturePreset(4000f);
+
     public void SelectTemperatureMode(int index)
     {
         fixedColorTemperatureEnabled = (index == 1);
@@ -463,7 +507,34 @@ public class SimulationDashboardUI : MonoBehaviour
         ApplyLightOverride(true);
     }
 
+    public void SelectLightingTemperature(LightingTemperatureMode mode)
+    {
+        fixedColorTemperatureEnabled = false;
+        lightingTemperatureMode = mode;
+        if (colorTempSliderRow != null) colorTempSliderRow.SetActive(false);
+        RefreshChips(temperatureChips, (int)mode);
+        ApplyLightOverride(true);
+        RefreshSetup();
+        RefreshSimulation();
+    }
+
+    public void SelectFixedColorTemperaturePreset(float kelvin)
+    {
+        fixedColorTemperatureEnabled = true;
+        fixedColorTemperatureK = Mathf.Clamp(kelvin, 2700f, 6500f);
+        if (colorTempSliderRow != null) colorTempSliderRow.SetActive(false);
+        ApplyLightOverride(true);
+        RefreshSetup();
+        RefreshSimulation();
+    }
+
     // 바닥 재질
+    public void SelectRandomFloor() => SelectFloor(0);
+    public void SelectIndoorTileFloor() => SelectFloor(1);
+    public void SelectLaminateFloor() => SelectFloor(2);
+    public void SelectWoodPlankFloor() => SelectFloor(3);
+    public void SelectDefaultFloor() => SelectFloor(4);
+
     public void SelectFloor(int index)
     {
         selectedFloorIndex = index;
@@ -473,6 +544,11 @@ public class SimulationDashboardUI : MonoBehaviour
     }
 
     // 액체 종류
+    public void SelectAllLiquids() => SelectLiquid(0);
+    public void ToggleLiquidType1() => SelectLiquid(1);
+    public void ToggleLiquidType2() => SelectLiquid(2);
+    public void ToggleLiquidType3() => SelectLiquid(3);
+
     public void SelectLiquid(int index)
     {
         EnsureLiquidTypeSelectionInitialized();
@@ -493,6 +569,9 @@ public class SimulationDashboardUI : MonoBehaviour
     }
 
     // 배치 방식 — 고정=0, 랜덤=1
+    public void SelectFixedPlacement() => SelectPlacement(0);
+    public void SelectRandomPlacement() => SelectPlacement(1);
+
     public void SelectPlacement(int index)
     {
         randomLiquidPlacement = (index == 1);
@@ -500,6 +579,9 @@ public class SimulationDashboardUI : MonoBehaviour
     }
 
     // 액체 형상 — 랜덤=0, 고정A=1
+    public void SelectRandomLiquidShape() => SelectShape(0);
+    public void SelectFixedLiquidShapeA() => SelectShape(1);
+
     public void SelectShape(int index)
     {
         randomLiquidShape = (index == 0);
@@ -507,6 +589,9 @@ public class SimulationDashboardUI : MonoBehaviour
     }
 
     // 실행 방식 — 단일=0, 반복=1
+    public void SelectSingleRunMode() => SelectBatchMode(0);
+    public void SelectBatchRunMode() => SelectBatchMode(1);
+
     public void SelectBatchMode(int index)
     {
         batchModeEnabled = (index == 1);
@@ -516,9 +601,18 @@ public class SimulationDashboardUI : MonoBehaviour
     }
 
     // 배속 — x1=0, x2=1, x4=2, x8=3, x16=4
+    public void SelectSpeedX1() => SelectSimulationSpeed(0);
+    public void SelectSpeedX2() => SelectSimulationSpeed(1);
+    public void SelectSpeedX4() => SelectSimulationSpeed(2);
+    public void SelectSpeedX8() => SelectSimulationSpeed(3);
+    public void SelectSpeedX16() => SelectSimulationSpeed(4);
+
     public void SelectSimulationSpeed(int index) => SetSimulationSpeed(index);
 
     // 모델 슬롯 전환
+    public void SelectSegFormerModel() => SwitchModelSlot(0);
+    public void SelectDeepLabV3Model() => SwitchModelSlot(1);
+
     public void SwitchModelSlot(int index)
     {
         if (segmentationDetector != null) {
@@ -571,6 +665,10 @@ public class SimulationDashboardUI : MonoBehaviour
 #endif
     }
 
+    public void SelectBoxOverlay() => SelectOverlayMode(0);
+    public void SelectMaskOverlay() => SelectOverlayMode(1);
+    public void SelectNoOverlay() => SelectOverlayMode(2);
+
     public void SelectOverlayMode(int index)
     {
         selectedOverlayModeIndex = Mathf.Clamp(index, 0, 2);
@@ -580,6 +678,19 @@ public class SimulationDashboardUI : MonoBehaviour
 
     // Slider.onValueChanged targets
     public void OnLightIntensityChanged(float v) => HandleLightIntensityChanged(v);
+
+    public void SelectLightBrightnessPreset(int index)
+    {
+        lightIntensity01 = ResolveLightBrightnessPresetValue(index);
+        ApplyLightOverride(false);
+        RefreshSetup();
+        RefreshSimulation();
+    }
+
+    public void SelectVeryDarkLight() => SelectLightBrightnessPreset(0);
+    public void SelectDarkLight() => SelectLightBrightnessPreset(1);
+    public void SelectBrightLight() => SelectLightBrightnessPreset(2);
+    public void SelectVeryBrightLight() => SelectLightBrightnessPreset(3);
 
     public void OnLiquidCountChanged(float v)
     {
@@ -895,7 +1006,7 @@ public class SimulationDashboardUI : MonoBehaviour
         if (onnxSetupStatusText != null) onnxSetupStatusText.text = ResolveOnnxShortStatus();
         if (probabilityThresholdText != null) probabilityThresholdText.text = config != null ? config.probabilityThreshold.ToString("F2") : "0.50";
         if (minPixelRatioText != null) minPixelRatioText.text = config != null ? config.minLiquidPixelRatio.ToString("F4") : "0.0025";
-        if (lightIntensityText != null) lightIntensityText.text = Mathf.RoundToInt(lightIntensity01 * 100f) + "%";
+        if (lightIntensityText != null) lightIntensityText.text = ResolveLightBrightnessPresetLabel();
         if (liquidCountText != null) liquidCountText.text = configuredLiquidCount.ToString();
         if (furnitureCountText != null) furnitureCountText.text = configuredFurnitureCount.ToString();
         if (nightModeButtonText != null) nightModeButtonText.text = nightModeEnabled ? "ON" : "OFF";
@@ -913,6 +1024,7 @@ public class SimulationDashboardUI : MonoBehaviour
         RefreshChips(placementChips, randomLiquidPlacement ? 1 : 0);
         RefreshChips(shapeChips, randomLiquidShape ? 0 : 1);
         RefreshChips(speedChips, selectedSimulationSpeedIndex);
+        if (disableSimulationSpeedControl) RefreshDisabledChips(speedChips);
         int activeSlot = segmentationDetector != null ? segmentationDetector.activeSlotIndex : -1;
         RefreshChips(modelSlotChips, activeSlot >= 0 ? activeSlot : 0);
         RefreshChips(overlayModeChips, selectedOverlayModeIndex);
@@ -975,6 +1087,7 @@ public class SimulationDashboardUI : MonoBehaviour
 
         RefreshViewButtons();
         RefreshChips(speedChips, selectedSimulationSpeedIndex);
+        if (disableSimulationSpeedControl) RefreshDisabledChips(speedChips);
         RefreshSimulationActionButton(stage);
         RefreshLogs();
     }
@@ -1223,9 +1336,8 @@ public class SimulationDashboardUI : MonoBehaviour
         EnsureLiquidTypeSelectionInitialized();
         if (AreAllLiquidTypesSelected()) return cachedLiquidPrefabs;
         List<string> keywords = new List<string>();
-        if (IsLiquidTypeSelected(0)) keywords.Add("Milk");
-        if (IsLiquidTypeSelected(1)) keywords.Add("Honey");
-        if (IsLiquidTypeSelected(2)) keywords.Add("Water");
+        if (IsLiquidTypeSelected(0)) keywords.Add("Water");  // 물
+        if (IsLiquidTypeSelected(1)) keywords.Add("Cola");   // 콜라 (프리팹 추가 시 연동)
         if (keywords.Count == 0) return cachedLiquidPrefabs;
         List<GameObject> filtered = new List<GameObject>();
         for (int i = 0; i < cachedLiquidPrefabs.Length; i++) {
@@ -1243,9 +1355,62 @@ public class SimulationDashboardUI : MonoBehaviour
 
     void HandleLightIntensityChanged(float value)
     {
-        lightIntensity01 = Mathf.Clamp01(value);
-        if (lightIntensityText != null) lightIntensityText.text = Mathf.RoundToInt(lightIntensity01 * 100f) + "%";
+        lightIntensity01 = ResolveNearestLightBrightnessPresetValue(value);
+        if (lightIntensityText != null) lightIntensityText.text = ResolveLightBrightnessPresetLabel();
         ApplyLightOverride(false);
+    }
+
+    float ResolveLightBrightnessPresetValue(int index)
+    {
+        if (lightBrightnessPresetValues == null || lightBrightnessPresetValues.Length == 0) return Mathf.Clamp01(lightIntensity01);
+        return Mathf.Clamp01(lightBrightnessPresetValues[Mathf.Clamp(index, 0, lightBrightnessPresetValues.Length - 1)]);
+    }
+
+    float ResolveNearestLightBrightnessPresetValue(float value)
+    {
+        float clamped = Mathf.Clamp01(value);
+        if (lightBrightnessPresetValues == null || lightBrightnessPresetValues.Length == 0) return clamped;
+
+        int nearestIndex = 0;
+        float nearestDistance = Mathf.Abs(Mathf.Clamp01(lightBrightnessPresetValues[0]) - clamped);
+        for (int i = 1; i < lightBrightnessPresetValues.Length; i++) {
+            float distance = Mathf.Abs(Mathf.Clamp01(lightBrightnessPresetValues[i]) - clamped);
+            if (distance < nearestDistance) {
+                nearestIndex = i;
+                nearestDistance = distance;
+            }
+        }
+
+        return Mathf.Clamp01(lightBrightnessPresetValues[nearestIndex]);
+    }
+
+    string ResolveLightBrightnessPresetLabel()
+    {
+        int index = ResolveNearestLightBrightnessPresetIndex();
+        string label = lightBrightnessPresetLabels != null
+            && index >= 0
+            && index < lightBrightnessPresetLabels.Length
+            && !string.IsNullOrEmpty(lightBrightnessPresetLabels[index])
+            ? lightBrightnessPresetLabels[index]
+            : Mathf.RoundToInt(lightIntensity01 * 100f) + "%";
+        return label;
+    }
+
+    int ResolveNearestLightBrightnessPresetIndex()
+    {
+        if (lightBrightnessPresetValues == null || lightBrightnessPresetValues.Length == 0) return 0;
+
+        int nearestIndex = 0;
+        float nearestDistance = Mathf.Abs(Mathf.Clamp01(lightBrightnessPresetValues[0]) - Mathf.Clamp01(lightIntensity01));
+        for (int i = 1; i < lightBrightnessPresetValues.Length; i++) {
+            float distance = Mathf.Abs(Mathf.Clamp01(lightBrightnessPresetValues[i]) - Mathf.Clamp01(lightIntensity01));
+            if (distance < nearestDistance) {
+                nearestIndex = i;
+                nearestDistance = distance;
+            }
+        }
+
+        return nearestIndex;
     }
 
     void ApplyLightOverride(bool refreshTemperature)
@@ -1276,6 +1441,14 @@ public class SimulationDashboardUI : MonoBehaviour
 
     void SetSimulationSpeed(int index)
     {
+        if (disableSimulationSpeedControl) {
+            selectedSimulationSpeedIndex = 0;
+            AddLog("배속 비활성화: ONNX 추론 속도와 미연동");
+            RefreshChips(speedChips, selectedSimulationSpeedIndex);
+            RefreshDisabledChips(speedChips);
+            return;
+        }
+
         selectedSimulationSpeedIndex = Mathf.Clamp(index, 0, simulationSpeedOptions.Length - 1);
         if (!Mathf.Approximately(Time.timeScale, 0f)) ApplySelectedSimulationSpeed(false);
         AddLog("배속 x" + Mathf.RoundToInt(ResolveSelectedSimulationSpeed()));
@@ -1285,6 +1458,13 @@ public class SimulationDashboardUI : MonoBehaviour
     void ApplySelectedSimulationSpeed(bool forceResume)
     {
         if (!forceResume && Mathf.Approximately(Time.timeScale, 0f)) return;
+        if (disableSimulationSpeedControl) {
+            Time.timeScale = 1f;
+            selectedSimulationSpeedIndex = 0;
+            Debug.Log($"[SimulationDashboardUI] Speed control disabled. timeScale fixed at {Time.timeScale:F2}");
+            return;
+        }
+
         Time.timeScale = ResolveSelectedSimulationSpeed();
         Debug.Log($"[SimulationDashboardUI] ApplySelectedSimulationSpeed forceResume={forceResume} resolved={Time.timeScale:F2} page={page} runStarted={runStarted}");
     }
@@ -1339,6 +1519,11 @@ public class SimulationDashboardUI : MonoBehaviour
     void SetPage(DashboardPage nextPage)
     {
         Debug.Log($"[SimulationDashboardUI] SetPage {page} -> {nextPage} runStarted={runStarted} timeScale={Time.timeScale:F2}");
+        if (nextPage == DashboardPage.Result && page != DashboardPage.Result && !CanOpenResultPage()) {
+            AddLog("결과는 순회 완료 후 확인 가능");
+            return;
+        }
+
         if (nextPage == DashboardPage.Result && page != DashboardPage.Result) {
             resultSnapshot = BuildResultSnapshot();
             hasResultSnapshot = true;
@@ -1359,6 +1544,48 @@ public class SimulationDashboardUI : MonoBehaviour
         isVisible = visible;
         Debug.Log($"[SimulationDashboardUI] SetVisible visible={visible} page={page} runStarted={runStarted} timeScale={Time.timeScale:F2}");
         if (canvasRoot != null) canvasRoot.SetActive(visible);
+        ApplyDisplayCameraVisibility();
+    }
+
+    void ApplyDisplayCameraVisibility()
+    {
+        if (!disableDisplayCamerasWhileVisible || !isVisible) {
+            RestoreDisplayCameras();
+            return;
+        }
+
+        Camera[] cameras = FindObjectsByType<Camera>(FindObjectsInactive.Exclude);
+        for (int i = 0; i < cameras.Length; i++) {
+            Camera camera = cameras[i];
+            if (!ShouldDisableDisplayCamera(camera)) continue;
+
+            camera.enabled = false;
+            disabledDisplayCameras.Add(camera);
+        }
+    }
+
+    bool ShouldDisableDisplayCamera(Camera camera)
+    {
+        if (camera == null || !camera.enabled) return false;
+        if (camera.targetTexture != null) return false;
+        if (disabledDisplayCameras.Contains(camera)) return false;
+        if (robotDownCamera != null && camera == robotDownCamera.GetComponent<Camera>()) return false;
+        if (camera.GetComponent<RobotDownCameraController>() != null) return false;
+        if (displayCamerasToKeepEnabled != null) {
+            for (int i = 0; i < displayCamerasToKeepEnabled.Length; i++) {
+                if (camera == displayCamerasToKeepEnabled[i]) return false;
+            }
+        }
+        return true;
+    }
+
+    void RestoreDisplayCameras()
+    {
+        for (int i = disabledDisplayCameras.Count - 1; i >= 0; i--) {
+            Camera camera = disabledDisplayCameras[i];
+            if (camera != null) camera.enabled = true;
+        }
+        disabledDisplayCameras.Clear();
     }
 
     void LogRuntimeDebugHeartbeat()
@@ -1400,9 +1627,14 @@ public class SimulationDashboardUI : MonoBehaviour
     SimulationStage ResolveStage()
     {
         if (robotMovement != null && robotMovement.IsLiquidCurrentlyDetected) return SimulationStage.Detection;
-        if (runStarted && Mathf.Approximately(Time.timeScale, 0f)) return SimulationStage.Paused;
         if (runStarted && ResolveCoverage01() >= 0.97f) return SimulationStage.Complete;
+        if (runStarted && Mathf.Approximately(Time.timeScale, 0f)) return SimulationStage.Paused;
         return SimulationStage.Exploring;
+    }
+
+    bool CanOpenResultPage()
+    {
+        return !lockResultPageUntilSimulationComplete || ResolveStage() == SimulationStage.Complete;
     }
 
     float ResolveCoverage01()
@@ -1532,7 +1764,7 @@ public class SimulationDashboardUI : MonoBehaviour
     {
         EnsureLiquidTypeSelectionInitialized();
         if (AreAllLiquidTypesSelected()) {
-            return liquidLabels != null && liquidLabels.Length > 0 ? liquidLabels[0] : "전체";
+            return "전체";
         }
 
         List<string> selectedLabels = new List<string>();
@@ -1541,17 +1773,16 @@ public class SimulationDashboardUI : MonoBehaviour
                 continue;
             }
 
-            int labelIndex = Mathf.Clamp(i + 1, 0, liquidLabels != null ? liquidLabels.Length - 1 : 0);
-            selectedLabels.Add(liquidLabels != null && liquidLabels.Length > labelIndex ? liquidLabels[labelIndex] : $"Type {i + 1}");
+            selectedLabels.Add(liquidLabels != null && i < liquidLabels.Length ? liquidLabels[i] : $"Type {i}");
         }
 
-        return selectedLabels.Count > 0 ? string.Join(" / ", selectedLabels) : SelectedLiquidLabel();
+        return selectedLabels.Count > 0 ? string.Join(" / ", selectedLabels) : "없음";
     }
 
     void EnsureLiquidTypeSelectionInitialized()
     {
-        if (selectedLiquidTypeFlags == null || selectedLiquidTypeFlags.Length != 3) {
-            selectedLiquidTypeFlags = new[] { true, true, true };
+        if (selectedLiquidTypeFlags == null || selectedLiquidTypeFlags.Length != 2) {
+            selectedLiquidTypeFlags = new[] { true, true };
         }
 
         if (!HasAnySelectedLiquidType()) {
@@ -1609,11 +1840,10 @@ public class SimulationDashboardUI : MonoBehaviour
     void RefreshLiquidTypeChips()
     {
         if (liquidChips == null) return;
-        bool allSelected = AreAllLiquidTypesSelected();
         for (int i = 0; i < liquidChips.Count; i++) {
             Image chip = liquidChips[i];
             if (chip == null) continue;
-            bool active = i == 0 ? allSelected : IsLiquidTypeSelected(i - 1);
+            bool active = IsLiquidTypeSelected(i);
             chip.color = active ? Active : Surface;
             Text text = chip.GetComponentInChildren<Text>(true);
             if (text != null) {
@@ -1697,10 +1927,9 @@ public class SimulationDashboardUI : MonoBehaviour
 
     string ResolveLightingLabel()
     {
-        string profileLabel = lightingManager != null && lightingManager.activeProfile != null ? lightingManager.activeProfile.displayName : "현재 조명";
         string temperatureLabel = fixedColorTemperatureEnabled ? Mathf.RoundToInt(fixedColorTemperatureK) + "K" : LightingManager.TemperatureModeToLabel(lightingTemperatureMode);
         if (lightingManager != null && runStarted) temperatureLabel = Mathf.RoundToInt(lightingManager.AppliedColorTemperature) + "K";
-        return profileLabel + " / " + temperatureLabel;
+        return ResolveLightBrightnessPresetLabel() + " / " + temperatureLabel;
     }
 
     int ResolveGroundTruthDetectionCount()
@@ -1979,9 +2208,12 @@ public class SimulationDashboardUI : MonoBehaviour
     {
         if (chips == null) return;
         for (int i = 0; i < chips.Count; i++) {
+            Image chip = chips[i];
+            if (chip == null) continue;
+
             bool active = i == activeIndex;
-            chips[i].color = active ? Active : Surface;
-            Text text = chips[i].GetComponentInChildren<Text>(true);
+            chip.color = active ? Active : Surface;
+            Text text = chip.GetComponentInChildren<Text>(true);
             if (text != null) text.color = active ? Color.white : TextSecondary;
         }
     }
@@ -2000,6 +2232,18 @@ public class SimulationDashboardUI : MonoBehaviour
         if (image != null) image.color = active ? Chrome : Surface;
         Text text = button.GetComponentInChildren<Text>(true);
         if (text != null) text.color = active ? TextPrimary : TextSecondary;
+    }
+
+    void RefreshDisabledChips(List<Image> chips)
+    {
+        if (chips == null) return;
+        for (int i = 0; i < chips.Count; i++) {
+            Image chip = chips[i];
+            if (chip == null) continue;
+            chip.color = Chrome;
+            Text text = chip.GetComponentInChildren<Text>(true);
+            if (text != null) text.color = TextSecondary;
+        }
     }
 
     void RefreshSimulationActionButton(SimulationStage stage)

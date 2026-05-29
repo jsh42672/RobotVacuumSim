@@ -77,8 +77,8 @@ public class SimulationManager : MonoBehaviour
     public bool ignoreNavMeshObstaclesWhileBuilding = true;
 
     [Header("Robot View Debug")]
-    public bool enableRobotViewDebugOverlay = true;
-    public bool debugOverlayVisibleOnStart = true;
+    public bool enableRobotViewDebugOverlay = false;
+    public bool debugOverlayVisibleOnStart = false;
     public RenderTexture robotViewDebugTexture;
     public Vector2 debugOverlaySize = new Vector2(512f, 512f);
     public Vector2 debugOverlayMargin = new Vector2(24f, 24f);
@@ -279,9 +279,6 @@ public class SimulationManager : MonoBehaviour
     void Awake()
     {
         BindRobotMovementLifecycle();
-        if (buildNavMeshOnStart) {
-            BuildRuntimeNavMesh("[SIM] NavMesh built in Awake.");
-        }
     }
 
     void Start()
@@ -442,7 +439,7 @@ public class SimulationManager : MonoBehaviour
         RandomizeFurniture();
         RandomizeLiquid();
 
-        BuildRuntimeNavMesh("[SIM] NavMesh built.");
+        yield return StartCoroutine(BuildRuntimeNavMeshAsync("[SIM] NavMesh built."));
 
         yield return new WaitForSeconds(1.0f);
 
@@ -512,6 +509,28 @@ public class SimulationManager : MonoBehaviour
         navMeshSurface.ignoreNavMeshAgent = ignoreNavMeshAgentsWhileBuilding;
         navMeshSurface.ignoreNavMeshObstacle = ignoreNavMeshObstaclesWhileBuilding;
         navMeshSurface.BuildNavMesh();
+        Debug.Log(successMessage);
+    }
+
+    private IEnumerator BuildRuntimeNavMeshAsync(string successMessage)
+    {
+        if (navMeshSurface == null) {
+            Debug.LogWarning("[SIM] NavMeshSurface not assigned!");
+            yield break;
+        }
+
+        navMeshSurface.collectObjects = navMeshCollectObjects;
+        navMeshSurface.layerMask = navMeshBuildLayerMask;
+        navMeshSurface.useGeometry = navMeshCollectGeometry;
+        navMeshSurface.ignoreNavMeshAgent = ignoreNavMeshAgentsWhileBuilding;
+        navMeshSurface.ignoreNavMeshObstacle = ignoreNavMeshObstaclesWhileBuilding;
+
+        if (navMeshSurface.navMeshData != null) {
+            yield return navMeshSurface.UpdateNavMesh(navMeshSurface.navMeshData);
+        } else {
+            navMeshSurface.BuildNavMesh();
+        }
+
         Debug.Log(successMessage);
     }
 
@@ -649,7 +668,7 @@ public class SimulationManager : MonoBehaviour
             robotDownCamera.ApplySettings();
         }
 
-        if (robotViewYoloDetector != null && robotViewYoloDetector.runOnStart) {
+        if (robotViewYoloDetector != null && robotViewYoloDetector.runOnStart && !robotViewYoloDetector.IsInitialized) {
             robotViewYoloDetector.Initialize();
         }
 
@@ -658,7 +677,91 @@ public class SimulationManager : MonoBehaviour
                 robotViewSegmentationDetector.runContinuously = false;
             }
 
-            robotViewSegmentationDetector.Initialize();
+            if (!robotViewSegmentationDetector.IsInitialized) {
+                robotViewSegmentationDetector.Initialize();
+            }
+            robotViewSegmentationDetector.SetInferenceEnabled(allowRobotViewSegmentationInference);
+        }
+
+        BindRobotDetectionEvents();
+
+        if (enableRobotViewDebugOverlay) {
+            SetupRobotViewDebugOverlay();
+        }
+
+        RefreshRobotViewAnalysis(force: true);
+    }
+
+    public IEnumerator InitializeScenarioAsync()
+    {
+        BindInferenceReferences();
+        HasLastRobotStopDetection = false;
+        LastRobotStopDetection = default;
+        OnnxDetectionCount = 0;
+        HasLastOnnxDetection = false;
+        LastOnnxDetection = default;
+
+        if (rebuildEnvironmentOnStart && roomBuilder != null) {
+            roomBuilder.BuildRoom();
+            yield return null;
+        }
+
+        if (applyLayoutOnStart && sceneAutoLayout != null) {
+            sceneAutoLayout.ApplyLayout();
+            yield return null;
+        }
+
+        if (enableEnvironmentRandomization) {
+            if (environmentRandomizer != null) {
+                environmentRandomizer.ApplyRandomization();
+            }
+            RandomizeLighting();
+            yield return null;
+            RandomizeFloor();
+            yield return null;
+            RandomizeFurniture();
+            yield return null;
+            RandomizeLiquid();
+            yield return null;
+            RandomizeRobotStart();
+        }
+        else {
+            if (applyLightingOnStart) {
+                RandomizeLighting();
+            }
+            RandomizeFloor();
+            yield return null;
+
+            if (spawnFurnitureOnStart) {
+                RandomizeFurniture();
+                yield return null;
+            }
+
+            if (spawnLiquidsOnStart) {
+                RandomizeLiquid();
+                yield return null;
+            }
+
+            if (spawnFurnitureOnStart || spawnLiquidsOnStart) {
+                RandomizeRobotStart();
+            }
+        }
+
+        if (enableRobotCameraCapture && robotDownCamera != null) {
+            robotDownCamera.ApplySettings();
+        }
+
+        if (robotViewYoloDetector != null && robotViewYoloDetector.runOnStart && !robotViewYoloDetector.IsInitialized) {
+            robotViewYoloDetector.Initialize();
+        }
+
+        if (robotViewSegmentationDetector != null && robotViewSegmentationDetector.runOnStart) {
+            if (driveSegmentationInferenceFromRobotViewAnalysis) {
+                robotViewSegmentationDetector.runContinuously = false;
+            }
+            if (!robotViewSegmentationDetector.IsInitialized) {
+                robotViewSegmentationDetector.Initialize();
+            }
             robotViewSegmentationDetector.SetInferenceEnabled(allowRobotViewSegmentationInference);
         }
 
@@ -1254,7 +1357,7 @@ public class SimulationManager : MonoBehaviour
 
     bool ShouldAnalyzeRobotView()
     {
-        return enableRobotViewDebugOverlay || enableRobotViewDatasetCapture;
+        return allowRobotViewSegmentationInference || enableRobotViewDatasetCapture;
     }
 
     IReadOnlyList<YoloDetectionResult> ResolveLatestPredictionResults()

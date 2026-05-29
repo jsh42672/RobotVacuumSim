@@ -35,59 +35,59 @@ Material:
     - _BackgroundContrast: 0.04
     - _BodyAlpha: 0.95
     - _BodyColorOverlay: 0
-    - _BodyTintStrength: 1.0
+    - _BodyTintStrength: 1
     - _BrightSceneDarkening: 0
     - _ContactAlpha: 0.95
     - _ContactDarkening: 0.9
     - _DarkAlphaScale: 0.015
     - _DepthFadeDistance: 0.12
     - _DirectionalAlphaVariation: 0.05
-    - _DirectionalRimStrength: 0.0
+    - _DirectionalRimStrength: 0
     - _EdgeAlphaBoost: 0.5
     - _EdgeShadowStrength: 0.8
-    - _FresnelMax: 0.02
-    - _FresnelMin: 0.0
+    - _FresnelMax: 0.453
+    - _FresnelMin: 0.814
     - _FresnelPower: 8
-    - _GlintCoverage: 0.0
+    - _GlintCoverage: 0
     - _GlintEdgeBias: 0.2
     - _GlintScale: 24
     - _GlintSharpness: 10
-    - _GlintStrength: 0.0
-    - _GlintWhiteFloor: 0.0
+    - _GlintStrength: 0
+    - _GlintWhiteFloor: 0
     - _LightVisibilitySoftness: 1.7
-    - _LightVisibilityThreshold: 0.46
+    - _LightVisibilityThreshold: 0.95
     - _LowLightBodyAlpha: 0.9
     - _LowLightEdgeVisibility: 0.8
-    - _LowLightEdgeWhiteFloor: 0.0
-    - _LowLightReflectionFloor: 0.0
+    - _LowLightEdgeWhiteFloor: 0
+    - _LowLightReflectionFloor: 0
     - _MeniscusAlpha: 0.9
-    - _MeniscusHighlight: 0.0
+    - _MeniscusHighlight: 0
     - _MicroRippleScale: 42
-    - _MicroRippleStr: 0.0
+    - _MicroRippleStr: 0
     - _NormalNoiseScale: 13
-    - _NormalNoiseStr: 0.0
+    - _NormalNoiseStr: 0.935
     - _NormalSmoothing: 0.99
-    - _PlanarReflectionDistortion: 0.0
+    - _PlanarReflectionDistortion: 0
     - _PlanarReflectionEnabled: 0
-    - _PlanarReflectionStrength: 0.0
+    - _PlanarReflectionStrength: 0
     - _ReflectedHighlightSoftness: 0.05
-    - _ReflectedHighlightThreshold: 2.0
+    - _ReflectedHighlightThreshold: 2
     - _ReflectionBodySuppression: 1
     - _ReflectionColorSaturation: 0
     - _ReflectionHighlightIsolation: 1
-    - _ReflectionStr: 0.0
-    - _RefractionLensStrength: 0.0
-    - _RefractionStr: 0.0
+    - _ReflectionStr: 0
+    - _RefractionLensStrength: 0
+    - _RefractionStr: 0
     - _ShallowBodyPresence: 0.9
     - _ShallowWetDarkening: 0.9
     - _SilhouetteStrength: 0.8
     - _Smoothness: 0.05
-    - _SpecularStrength: 0.0
-    - _TintStrength: 1.0
-    - _VisibilityBoost: 2.0
+    - _SpecularStrength: 0
+    - _TintStrength: 1
+    - _VisibilityBoost: 2.02
     - _WaterDarkening: 0.2
     m_Colors:
-    - _ShallowBodyTint: {r: 0.04, g: 0.05, b: 0.06, a: 1}
-    - _WaterColor: {r: 0.04, g: 0.05, b: 0.06, a: 1}
+    - _ShallowBodyTint: {r: 1, g: 1, b: 1, a: 1}
+    - _WaterColor: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

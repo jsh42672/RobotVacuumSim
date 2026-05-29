@@ -555,8 +555,8 @@ Shader "MetaballLiquid/Cheap Water URP"
                 return float4(finalColor, visibleAlpha);
             }
             ENDHLSL
-        }
     }
-
+    }
     FallBack Off
+    CustomEditor "MetaballCheapWaterShaderGUI"
 }
