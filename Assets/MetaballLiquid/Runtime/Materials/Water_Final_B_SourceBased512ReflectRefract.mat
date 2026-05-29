@@ -34,15 +34,17 @@ Material:
     - _AlphaCompensation: 0.001
     - _BackgroundContrast: 0.22
     - _BodyAlpha: 0.055
-    - _BodyColorOverlay: 0
+    - _BodyColorOverlay: 0.372
     - _BodyTintStrength: 0
     - _BrightSceneDarkening: 0
     - _ContactAlpha: 0.19
     - _ContactDarkening: 0.23
     - _DarkAlphaScale: 0.015
     - _DepthFadeDistance: 0.095
+    - _DirectionalAlphaVariation: 0
     - _DirectionalRimStrength: 0.65
     - _EdgeAlphaBoost: 0.085
+    - _EdgeShadowStrength: 0
     - _FresnelMax: 0.29
     - _FresnelMin: 0.04
     - _FresnelPower: 3.4
@@ -61,9 +63,9 @@ Material:
     - _MeniscusAlpha: 0.105
     - _MeniscusHighlight: 0.36
     - _MicroRippleScale: 42
-    - _MicroRippleStr: 0.015
+    - _MicroRippleStr: 0.634
     - _NormalNoiseScale: 13
-    - _NormalNoiseStr: 0.016
+    - _NormalNoiseStr: 0.474
     - _NormalSmoothing: 0.86
     - _PlanarReflectionDistortion: 0.016
     - _PlanarReflectionEnabled: 0
@@ -81,9 +83,9 @@ Material:
     - _SilhouetteStrength: 0.12
     - _Smoothness: 0.995
     - _SpecularStrength: 8
-    - _TintStrength: 0
+    - _TintStrength: 0.36
     - _VisibilityBoost: 1.16
-    - _WaterDarkening: 0.44
+    - _WaterDarkening: 0.78
     m_Colors:
     - _ShallowBodyTint: {r: 1, g: 1, b: 1, a: 1}
     - _WaterColor: {r: 1, g: 1, b: 1, a: 1}

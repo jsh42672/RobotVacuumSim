@@ -147,6 +147,13 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     [ContextMenu("Initialize Segmentation Detector")]
     public void Initialize()
     {
+        if (activeSlotIndex >= 0 && modelSlots != null && activeSlotIndex < modelSlots.Length) {
+            var slotConfig = modelSlots[activeSlotIndex].config;
+            if (slotConfig != null) {
+                config = slotConfig;
+            }
+        }
+
         if (!HasValidModel) {
             WarnMissingModelOnce();
             SetRuntimeStatus("Missing ONNX model");

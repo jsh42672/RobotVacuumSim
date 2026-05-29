@@ -16,67 +16,155 @@ Material:
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
   m_DoubleSidedGI: 0
-  m_CustomRenderQueue: 3000
-  stringTagMap:
-    RenderType: Transparent
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
   disabledShaderPasses: []
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _HeightMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MicroNormalMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _NormalMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _PlanarReflectionTexture:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RoughnessMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _AbsorptionDistance: 0.1
+    - _AbsorptionStrength: 0.1
     - _AdditiveHighlight: 0
     - _Alpha: 0
-    - _BrightReflectionBoost: 0
-    - _ColorAbsorption: 0
     - _AlphaCompensation: 0.006
-    - _BackgroundContrast: 0.36
+    - _BackgroundContrast: 0.44
+    - _BodyAlpha: 0.09
+    - _BodyColorBlend: 0
+    - _BodyColorOverlay: 0.295
+    - _BodyTintStrength: 0
+    - _BrightReflectionBoost: 0
     - _BrightSceneDarkening: 0.12
     - _CenterFade: 0.86
+    - _ChromaticAberration: 0.004
+    - _ColorAbsorption: 0
+    - _ContactAlpha: 0.25
+    - _ContactDarkening: 0.55
+    - _DarkAlphaPower: 2.7
     - _DarkAlphaScale: 0.08
+    - _DarkColorPower: 3.2
     - _DarkReflectionLift: 0
+    - _DarkVisibilityBias: 0.18
+    - _DepthFadeDistance: 0.16
+    - _DirectLightVisibilityScale: 1
+    - _DirectionalAlphaVariation: 0
+    - _DirectionalRimStrength: 0
     - _EdgeAlphaBoost: 0.085
     - _EdgeDarkening: 0
     - _EdgeHighlight: 0
+    - _EdgeRefractionBoost: 1.25
+    - _EdgeShadowStrength: 0
     - _EnvironmentReflectionStrength: 0
     - _FresnelAlpha: 0
-    - _FresnelMax: 0.18
+    - _FresnelMax: 0.28
     - _FresnelMin: 0.01
     - _FresnelPower: 2.15
     - _FresnelStrength: 0
-    - _LightVisibilitySoftness: 1.4
-    - _LightVisibilityThreshold: 0.35
-    - _MicroNormalStrength: 0
-    - _MinReflBrightness: 0
+    - _GlintCoverage: 0.035
+    - _GlintEdgeBias: 0.82
+    - _GlintScale: 36
+    - _GlintSharpness: 34
+    - _GlintStrength: 0
+    - _GlintWhiteFloor: 1
+    - _GrazingAlphaBoost: 0.42
     - _GrazingHighlight: 1.15
+    - _HeightCenter: 0.48
+    - _HeightDomePower: 1.25
+    - _HeightNoiseScale: 4.2
+    - _HeightNoiseStrength: 0.035
+    - _HeightRim: 0.32
+    - _HeightRimInner: 0.72
+    - _HeightRimOuter: 1
+    - _HeightRimPeak: 0.88
+    - _IOR: 1.33
+    - _LightVisibilitySoftness: 0.1
+    - _LightVisibilityThreshold: 0
+    - _LiquidLightingBrightness: 1
+    - _LiquidLightingOpacityMultiplier: 1
+    - _LiquidLightingSpecularBoost: 1
+    - _LiquidSceneExposure: 1
+    - _LowLightBodyAlpha: 0.05
+    - _LowLightEdgeVisibility: 0.08
+    - _LowLightEdgeWhiteFloor: 1
+    - _LowLightReflectionFloor: 0.72
+    - _MeniscusAlpha: 0.1
+    - _MeniscusHighlight: 0.11
+    - _MicroNormalStrength: 0
+    - _MicroNormalTiling: 3.8
     - _MicroRippleScale: 26
     - _MicroRippleStr: 0.009
+    - _MinReflBrightness: 0
     - _NormalNoiseScale: 5.2
     - _NormalNoiseStr: 0.01
     - _NormalSmoothing: 0.74
     - _NormalStrength: 0
+    - _NormalTiling: 0.85
+    - _PlanarReflectionDistortion: 0.012
+    - _PlanarReflectionEnabled: 1
+    - _PlanarReflectionStrength: 0.25
+    - _PomDepth: 0.03
+    - _PomSteps: 18
+    - _PomStrength: 0.55
+    - _ReflectedHighlightSoftness: 0.18
+    - _ReflectedHighlightThreshold: 0.62
+    - _ReflectionBodySuppression: 0
+    - _ReflectionColorSaturation: 0.38
     - _ReflectionContrast: 0
     - _ReflectionDebugMode: 0
+    - _ReflectionHighlightIsolation: 0
     - _ReflectionRippleScale: 0
     - _ReflectionRippleStrength: 0
     - _ReflectionRoughness: 0
-    - _ReflectionColorSaturation: 0.38
-    - _ReflectionStr: 1.35
+    - _ReflectionStr: 0.9
+    - _ReflectionStrength: 0.48
+    - _RefractionLensStrength: 0
     - _RefractionStr: 0.028
     - _RefractionStrength: 0
-    - _Smoothness: 0.98
-    - _SpecularAlphaBoost: 0
+    - _RimAlphaBoost: 0.34
     - _RimDarkStrength: 0.42
-    - _SilhouetteStrength: 0.24
-    - _SpecularStrength: 4.2
-    - _TintStrength: 0.002
-    - _VisibilityBoost: 0.72
-    - _WaterDarkening: 0.46
+    - _RoughnessStrength: 0.12
+    - _ShallowBodyPresence: 0
+    - _ShallowWetDarkening: 0
+    - _SilhouetteStrength: 0.55
+    - _Smoothness: 0.98
+    - _SoftIntersectionDistance: 0.035
+    - _SoftIntersectionStrength: 0.55
+    - _SpecularAlphaBoost: 0
+    - _SpecularStrength: 7.5
+    - _ThicknessAlpha: 0.13
+    - _TintStrength: 0
+    - _UseHeightMap: 0
+    - _VisibilityBoost: 0.65
+    - _WaterDarkening: 0.85
     m_Colors:
     - _BaseColor: {r: 0, g: 0, b: 0, a: 0}
     - _DeepColor: {r: 0, g: 0, b: 0, a: 0}
     - _FresnelColor: {r: 0, g: 0, b: 0, a: 0}
+    - _LiquidLightingTint: {r: 1, g: 1, b: 1, a: 1}
+    - _ReflectionColor: {r: 0.94, g: 0.98999995, b: 1, a: 1}
+    - _ShallowBodyTint: {r: 0.74, g: 0.9, b: 0.9, a: 1}
     - _SkyReflectionColor: {r: 0, g: 0, b: 0, a: 0}
     - _WaterColor: {r: 0.08, g: 0.17, b: 0.2, a: 1}
   m_BuildTextureStacks: []
