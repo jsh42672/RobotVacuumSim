@@ -2,7 +2,7 @@ using UnityEngine;
 
 /// <summary>
 /// 액체 촬영용 조명 프리셋 컨트롤러.
-/// 2 각도(Top/SideLow) x 3 밝기(Dark/Normal/Bright) x 3 색온도(Warm/Neutral/Cool) = 18 프리셋.
+/// 2 각도(Top/SideLow) x 4 밝기(VeryDark/Dark/Normal/Bright) x 3 색온도(Warm/Neutral/Cool) = 24 프리셋.
 /// </summary>
 public sealed class PhotoLightingPresetRig : MonoBehaviour
 {
@@ -10,22 +10,26 @@ public sealed class PhotoLightingPresetRig : MonoBehaviour
     public Light[] ceilingFills = new Light[4]; // CeilingFill_00~11
     public Light sideLowSpot;                   // Photo_SideLow_Spot
 
+    [Tooltip("VeryDark 프리셋에서 비활성화할 보조 라이트 (RealtimeSpot_Key, RealtimeSpot_Fill 등)")]
+    public Light[] extraLightsToDisableInVeryDark;
+
     [Header("Current Preset")]
     [Range(0, 1)] public int angle;       // 0=Top  1=SideLow
-    [Range(0, 2)] public int brightness;  // 0=Dark  1=Normal  2=Bright
+    [Range(0, 3)] public int brightness;  // 0=VeryDark  1=Dark  2=Normal  3=Bright
     [Range(0, 2)] public int colorTemp;   // 0=Warm  1=Neutral  2=Cool
     [SerializeField] string _currentPresetName = "Normal_Neutral_Top";
 
     public static readonly string[] AngleNames      = { "Top", "SideLow" };
-    public static readonly string[] BrightnessNames = { "Dark", "Normal", "Bright" };
+    public static readonly string[] BrightnessNames = { "VeryDark", "Dark", "Normal", "Bright" };
     public static readonly string[] ColorNames      = { "Warm", "Neutral", "Cool" };
 
     // --- CeilingFill intensity per brightness ---
-    static readonly float[] CeilingIntensity = { 1.0f, 6.0f, 10.0f };
+    // 0=VeryDark, 1=Dark, 2=Normal, 3=Bright
+    static readonly float[] CeilingIntensity = { 0.012f, 1.0f, 6.0f, 10.0f };
     // --- SideLow spot intensity per brightness ---
-    static readonly float[] SpotIntensity    = { 2.0f, 5.0f, 8.0f };
+    static readonly float[] SpotIntensity    = { 0.015f, 2.0f, 5.0f,  8.0f };
     // --- RenderSettings.ambientIntensity per brightness ---
-    static readonly float[] AmbientIntensity = { 0.10f, 0.42f, 0.60f };
+    static readonly float[] AmbientIntensity = { 0.0003f, 0.10f, 0.42f, 0.60f };
 
     // --- Light color per color temperature ---
     static readonly Color[] LightColors =
@@ -71,10 +75,18 @@ public sealed class PhotoLightingPresetRig : MonoBehaviour
         }
 
         RenderSettings.ambientIntensity = ambInt;
+
+        // VeryDark(0)일 때 보조 라이트 비활성화, 나머지는 활성화
+        bool isVeryDark = brightness == 0;
+        if (extraLightsToDisableInVeryDark != null)
+            foreach (var l in extraLightsToDisableInVeryDark)
+                if (l != null) l.gameObject.SetActive(!isVeryDark);
+
         _currentPresetName = GetPresetName(angle, brightness, colorTemp);
 
 #if UNITY_EDITOR
-        UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(gameObject.scene);
+        if (!Application.isPlaying)
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(gameObject.scene);
 #endif
     }
 
@@ -95,6 +107,14 @@ public sealed class PhotoLightingPresetRig : MonoBehaviour
         sideLowSpot = null;
         foreach (var l in allLights)
             if (l.name == "Photo_SideLow_Spot") { sideLowSpot = l; break; }
+
+        // 보조 라이트 자동 탐색
+        string[] extraNames = { "RealtimeSpot_Key", "RealtimeSpot_Fill", "Warm Reflection Assist Light", "ONNX_Test_DirectionalLight" };
+        var extraList = new System.Collections.Generic.List<Light>();
+        foreach (var name in extraNames)
+            foreach (var l in allLights)
+                if (l.name == name) { extraList.Add(l); break; }
+        extraLightsToDisableInVeryDark = extraList.ToArray();
     }
 
     void Reset() => AutoFindLights();

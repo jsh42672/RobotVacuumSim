@@ -19,7 +19,7 @@ Material:
   m_CustomRenderQueue: -1
   stringTagMap: {}
   disabledShaderPasses: []
-  m_LockedProperties:
+  m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
@@ -33,56 +33,59 @@ Material:
     - _AbsorptionStrength: 0
     - _AlphaCompensation: 0.001
     - _BackgroundContrast: 0.08
-    - _BodyAlpha: 0.82
-    - _BodyColorOverlay: 0
+    - _BodyAlpha: 0.478
+    - _BodyColorOverlay: 0.465
     - _BodyTintStrength: 1
     - _BrightSceneDarkening: 0
-    - _ContactAlpha: 0.9
-    - _ContactDarkening: 0.25
+    - _ContactAlpha: 0
+    - _ContactDarkening: 0
     - _DarkAlphaScale: 0.015
     - _DepthFadeDistance: 0.14
+    - _DirectionalAlphaVariation: 0
     - _DirectionalRimStrength: 0.5
-    - _EdgeAlphaBoost: 0.45
-    - _FresnelMax: 0.35
+    - _EdgeAlphaBoost: 0.08
+    - _EdgeShadowStrength: 0
+    - _FresnelMax: 1
     - _FresnelMin: 0.04
-    - _FresnelPower: 2.5
-    - _GlintCoverage: 0.06
-    - _GlintEdgeBias: 0.4
+    - _FresnelPower: 16
+    - _GlintCoverage: 0.972
+    - _GlintEdgeBias: 0.415
     - _GlintScale: 20
-    - _GlintSharpness: 7
-    - _GlintStrength: 0.18
+    - _GlintSharpness: 21.7
+    - _GlintStrength: 2.05
     - _GlintWhiteFloor: 0.75
     - _LightVisibilitySoftness: 1.7
     - _LightVisibilityThreshold: 0.46
     - _LowLightBodyAlpha: 0.4
     - _LowLightEdgeVisibility: 0.15
     - _LowLightEdgeWhiteFloor: 0.65
-    - _LowLightReflectionFloor: 0.15
+    - _LowLightReflectionFloor: 0
     - _MeniscusAlpha: 0.72
     - _MeniscusHighlight: 0.7
     - _MicroRippleScale: 30
-    - _MicroRippleStr: 0.008
+    - _MicroRippleStr: 0
     - _NormalNoiseScale: 10
-    - _NormalNoiseStr: 0.008
-    - _NormalSmoothing: 0.9
+    - _NormalNoiseStr: 0
+    - _NormalSmoothing: 1
     - _PlanarReflectionDistortion: 0.016
     - _PlanarReflectionEnabled: 0
     - _PlanarReflectionStrength: 1.45
-    - _ReflectedHighlightSoftness: 0.25
-    - _ReflectedHighlightThreshold: 0.85
-    - _ReflectionBodySuppression: 0.65
+    - _ReflectedHighlightSoftness: 0.162
+    - _ReflectedHighlightThreshold: 0.987
+    - _ReflectionBodySuppression: 0
     - _ReflectionColorSaturation: 0
-    - _ReflectionHighlightIsolation: 0.7
+    - _ReflectionHighlightIsolation: 0
     - _ReflectionStr: 0.45
-    - _RefractionStr: 0.02
+    - _RefractionLensStrength: 0.805
+    - _RefractionStr: 1
     - _ShallowBodyPresence: 0.6
     - _ShallowWetDarkening: 0.08
-    - _SilhouetteStrength: 0.55
+    - _SilhouetteStrength: 1
     - _Smoothness: 0.65
-    - _SpecularStrength: 5
-    - _TintStrength: 1
-    - _VisibilityBoost: 1.6
-    - _WaterDarkening: 0.12
+    - _SpecularStrength: 0
+    - _TintStrength: 0
+    - _VisibilityBoost: 0
+    - _WaterDarkening: 0.945
     m_Colors:
     - _ShallowBodyTint: {r: 0.96, g: 0.94, b: 0.9, a: 1}
     - _WaterColor: {r: 0.96, g: 0.94, b: 0.9, a: 1}

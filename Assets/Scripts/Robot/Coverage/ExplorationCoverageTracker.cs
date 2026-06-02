@@ -4,6 +4,9 @@ using UnityEngine.AI;
 
 public class ExplorationCoverageTracker : MonoBehaviour
 {
+    [Header("Debug")]
+    public bool verboseLog = false;
+
     [Header("Grid Settings")]
     [Tooltip("셀 크기 (m). 작을수록 정밀하지만 메모리 증가")]
     public float cellSize = 0.25f;
@@ -151,7 +154,7 @@ public class ExplorationCoverageTracker : MonoBehaviour
     private void LogCoverage()
     {
         float percent = GetCoveragePercent();
-        Debug.Log($"[Coverage] {_visitedCells.Count}/{_totalCells} cells ({percent:F1}%) explored.");
+        if (verboseLog) Debug.Log($"[Coverage] {_visitedCells.Count}/{_totalCells} cells ({percent:F1}%) explored.");
     }
 
     public void ResetCoverage()

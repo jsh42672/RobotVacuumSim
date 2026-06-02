@@ -51,7 +51,7 @@ Material:
     - _Alpha: 0
     - _AlphaCompensation: 0.006
     - _BackgroundContrast: 0.44
-    - _BodyAlpha: 0.09
+    - _BodyAlpha: 0.536
     - _BodyColorBlend: 0
     - _BodyColorOverlay: 0.295
     - _BodyTintStrength: 0
@@ -61,7 +61,7 @@ Material:
     - _ChromaticAberration: 0.004
     - _ColorAbsorption: 0
     - _ContactAlpha: 0.25
-    - _ContactDarkening: 0.55
+    - _ContactDarkening: 0.371
     - _DarkAlphaPower: 2.7
     - _DarkAlphaScale: 0.08
     - _DarkColorPower: 3.2
@@ -71,7 +71,7 @@ Material:
     - _DirectLightVisibilityScale: 1
     - _DirectionalAlphaVariation: 0
     - _DirectionalRimStrength: 0
-    - _EdgeAlphaBoost: 0.085
+    - _EdgeAlphaBoost: 1
     - _EdgeDarkening: 0
     - _EdgeHighlight: 0
     - _EdgeRefractionBoost: 1.25
@@ -86,7 +86,7 @@ Material:
     - _GlintEdgeBias: 0.82
     - _GlintScale: 36
     - _GlintSharpness: 34
-    - _GlintStrength: 0
+    - _GlintStrength: 1.5
     - _GlintWhiteFloor: 1
     - _GrazingAlphaBoost: 0.42
     - _GrazingHighlight: 1.15
@@ -100,17 +100,17 @@ Material:
     - _HeightRimPeak: 0.88
     - _IOR: 1.33
     - _LightVisibilitySoftness: 0.1
-    - _LightVisibilityThreshold: 0
+    - _LightVisibilityThreshold: 0.05
     - _LiquidLightingBrightness: 1
     - _LiquidLightingOpacityMultiplier: 1
     - _LiquidLightingSpecularBoost: 1
     - _LiquidSceneExposure: 1
-    - _LowLightBodyAlpha: 0.05
-    - _LowLightEdgeVisibility: 0.08
+    - _LowLightBodyAlpha: 0.3
+    - _LowLightEdgeVisibility: 0.4
     - _LowLightEdgeWhiteFloor: 1
-    - _LowLightReflectionFloor: 0.72
-    - _MeniscusAlpha: 0.1
-    - _MeniscusHighlight: 0.11
+    - _LowLightReflectionFloor: 0.9
+    - _MeniscusAlpha: 0.485
+    - _MeniscusHighlight: 0.405
     - _MicroNormalStrength: 0
     - _MicroNormalTiling: 3.8
     - _MicroRippleScale: 26
@@ -128,7 +128,7 @@ Material:
     - _PomSteps: 18
     - _PomStrength: 0.55
     - _ReflectedHighlightSoftness: 0.18
-    - _ReflectedHighlightThreshold: 0.62
+    - _ReflectedHighlightThreshold: 0.4
     - _ReflectionBodySuppression: 0
     - _ReflectionColorSaturation: 0.38
     - _ReflectionContrast: 0
@@ -137,10 +137,10 @@ Material:
     - _ReflectionRippleScale: 0
     - _ReflectionRippleStrength: 0
     - _ReflectionRoughness: 0
-    - _ReflectionStr: 0.9
+    - _ReflectionStr: 3
     - _ReflectionStrength: 0.48
     - _RefractionLensStrength: 0
-    - _RefractionStr: 0.028
+    - _RefractionStr: 0.193
     - _RefractionStrength: 0
     - _RimAlphaBoost: 0.34
     - _RimDarkStrength: 0.42

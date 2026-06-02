@@ -27,7 +27,7 @@ public class SimulationManager : MonoBehaviour
     public bool useFixedIndoorTestbed = true;
     public bool rebuildEnvironmentOnStart = true;
     public bool applyLayoutOnStart = true;
-    public bool spawnFurnitureOnStart = true;
+    public bool spawnFurnitureOnStart = false;  // 씬 시작 시 가구 미배치 (RunIteration에서만 배치)
     public bool spawnLiquidsOnStart = true;
     public bool applyLightingOnStart = true;
 
@@ -279,6 +279,11 @@ public class SimulationManager : MonoBehaviour
     void Awake()
     {
         BindRobotMovementLifecycle();
+
+        // 씬 시작 시 가구 자동 배치 비활성화
+        // 가구는 시뮬레이션 실행(RunIteration) 시에만 배치됨
+        // Inspector에서 true로 설정되어 있어도 강제로 false로 덮어씀
+        spawnFurnitureOnStart = false;
     }
 
     void Start()
@@ -434,12 +439,19 @@ public class SimulationManager : MonoBehaviour
         iterationCompletionRequested = false;
         lastIterationCoveragePercent = 0f;
 
+        // 이터레이션 시작마다 세그멘테이션 추론 재활성화
+        // (이전 이터레이션에서 탐지 성공 후 false로 설정됐을 수 있음)
+        SetRobotViewSegmentationInferenceEnabled(true);
+
         RandomizeLighting();
         RandomizeFloor();
+
+        // NavMesh를 가구 스폰 전에 베이크 → 가구 콜라이더가 NavMesh를 블로킹하지 않음
+        // (가구 회피는 LIDAR 시스템에 위임)
+        yield return StartCoroutine(BuildRuntimeNavMeshAsync("[SIM] NavMesh built (before furniture)."));
+
         RandomizeFurniture();
         RandomizeLiquid();
-
-        yield return StartCoroutine(BuildRuntimeNavMeshAsync("[SIM] NavMesh built."));
 
         yield return new WaitForSeconds(1.0f);
 

@@ -34,7 +34,7 @@ MonoBehaviour:
   roiTopRemoveRatio: 0.4
   letterboxFillColor: {r: 0, g: 0, b: 0, a: 1}
   generateSourceResolutionMaskTexture: 0
-  computeGroundTruthMetrics: 0
+  computeGroundTruthMetrics: 1
   outputName: logits
   autoDetectOutputLayout: 1
   outputChannelsFirst: 1
@@ -42,14 +42,16 @@ MonoBehaviour:
   outputIsClassIndexMask: 0
   flipVerticalOutput: 0
   liquidClassIndex: 1
-  probabilityThreshold: 0.55
-  minLiquidPixelRatio: 0.002
+  probabilityThreshold: 0.8096993
+  minLiquidPixelRatio: 0.0025
   filterSegmentationComponents: 1
   maxLiquidPixelRatio: 0.18
-  maxDetectionBoundsArea: 0.32
+  maxDetectionBoundsArea: 0.6
   maxDetectionAspectRatio: 11
   detectionEdgeRejectMargin: 0.012
   detectionBottomRejectMargin: 0.06
   iouSuccessThreshold: 0.9
   groundTruthAlphaThreshold: 0.02
+  requireGroundTruthCoverage: 1
+  minGroundTruthCoverageRatio: 0.15
   maskOverlayColor: {r: 0.1, g: 0.95, b: 0.45, a: 0.42}

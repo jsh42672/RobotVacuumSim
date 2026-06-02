@@ -259,10 +259,15 @@ Shader "MetaballLiquid/Cheap Water URP"
                 }
                 #endif
 
-                float visibilityGate = smoothstep(
-                    _LightVisibilityThreshold,
-                    _LightVisibilityThreshold + _LightVisibilitySoftness,
-                    directLum);
+                // 앰비언트/간접광을 포함한 최소 조명 보장
+                // spot/fill 조명만 있는 씬에서도 액체가 보이도록 floor 추가
+                float ambientLum = dot(unity_AmbientSky.rgb, float3(0.299, 0.587, 0.114));
+                float effectiveLum = max(directLum, ambientLum * 0.5);
+                float visibilityGate = max(0.15,
+                    smoothstep(
+                        _LightVisibilityThreshold,
+                        _LightVisibilityThreshold + _LightVisibilitySoftness,
+                        effectiveLum));
                 float visibleAlpha = alpha * lerp(_DarkAlphaScale, 1.0, visibilityGate);
 
                 float3 reflDir = reflect(-V, N);
@@ -540,6 +545,21 @@ Shader "MetaballLiquid/Cheap Water URP"
                     + specularColor
                     + envRefl * (1.0 - planarBlend * 0.70);
                 visibleAlpha = max(visibleAlpha, glintMask * _GlintStrength * 0.12);
+
+                // 조명 종류에 무관한 최소 가시성 보장
+                // spot/fill/area 조명만 있는 씬에서도 ONNX가 감지할 수 있도록
+                // 가장자리(fresnel) + 수직면 + 접촉부를 기반으로 한 베이스 알파
+                float baseEdgeAlpha  = fresnel * 0.28 * _FresnelMax;
+                float baseSideAlpha  = (1.0 - horizontalness) * 0.20;
+                float baseContactAlpha = contact * contactMask * 0.18;
+                float baseWetDarken  = saturate(shallowThickness * 0.35 + radialMask * contactMask * 0.12);
+                float lightIndependentAlpha = saturate(baseEdgeAlpha + baseSideAlpha + baseContactAlpha + baseWetDarken);
+                visibleAlpha = max(visibleAlpha, lightIndependentAlpha);
+
+                // 베이스 wet darkening: 조명 없어도 바닥이 젖은 효과 최소 표현
+                float baseDarken = baseWetDarken * _WaterDarkening * 0.4;
+                darkenedScene = lerp(darkenedScene, darkenedScene * (1.0 - baseDarken), 1.0 - visibilityGate);
+
                 // Low alpha should not erase the small floor distortion/darkening that
                 // makes a clear shallow puddle readable. Compensate only transmission,
                 // leaving reflection and tint alpha-controlled.

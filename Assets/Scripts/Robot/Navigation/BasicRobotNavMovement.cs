@@ -32,6 +32,9 @@ public struct RobotLiquidDetectionInfo
 [RequireComponent(typeof(NavMeshAgent))]
 public class BasicRobotNavMovement : MonoBehaviour
 {
+    [Header("Debug")]
+    public bool verboseLog = false;
+
     [Header("Movement")]
     public float moveSpeed = 0.5f;
     public float waypointReachedDistance = 0.3f;
@@ -238,6 +241,12 @@ public class BasicRobotNavMovement : MonoBehaviour
     void AutoStart()
     {
         if (state != RobotState.Idle) {
+            return;
+        }
+
+        // SimulationManager가 있는 씬에서는 시뮬레이션 시작 시 InitializeRobot()을 호출하므로
+        // AutoStart를 막아 Setup UI 화면에서 로봇이 미리 움직이지 않도록 함
+        if (UnityEngine.Object.FindAnyObjectByType<SimulationManager>() != null) {
             return;
         }
 
@@ -543,7 +552,7 @@ public class BasicRobotNavMovement : MonoBehaviour
         sameDestinationTimer = 0f;
         _skipCount = 0;
         string mode = advanceRow ? "advanced" : "current";
-        Debug.Log($"[Robot] Boustrophedon {mode} waypoint set: {destination}");
+        if (verboseLog) Debug.Log($"[Robot] Boustrophedon {mode} waypoint set: {destination}");
         return true;
     }
 
@@ -881,7 +890,7 @@ public class BasicRobotNavMovement : MonoBehaviour
         _shouldSkipRowAfterBackup = true;
         _backupTimer = 0f;
         stuckTimer = 0f;
-        Debug.Log("[Robot] Obstacle detected. Backing up before choosing a new destination.");
+        if (verboseLog) Debug.Log("[Robot] Obstacle detected. Backing up before choosing a new destination.");
     }
 
     void UpdateBackup()
@@ -1239,7 +1248,7 @@ public class BasicRobotNavMovement : MonoBehaviour
         }
 
         lastObstacleLogTime = Time.time;
-        Debug.Log($"[Robot] Obstacle detected: {col.name}");
+        if (verboseLog) Debug.Log($"[Robot] Obstacle detected: {col.name}");
     }
 
     void LogWallHit(Collider col, float distance)
@@ -1249,7 +1258,7 @@ public class BasicRobotNavMovement : MonoBehaviour
         }
 
         lastObstacleLogTime = Time.time;
-        Debug.Log($"[Robot] Wall detected: {col.name} at {distance:F2}m");
+        if (verboseLog) Debug.Log($"[Robot] Wall detected: {col.name} at {distance:F2}m");
     }
 
     bool TryEnsureAgentOnNavMesh()

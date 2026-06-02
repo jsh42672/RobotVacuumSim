@@ -83,9 +83,37 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public RobotViewInputDebugStats LastInputDebugStats => lastInputDebugStats;
     public RobotViewAnalysisResult LatestGroundTruthForLatestResult => latestGroundTruthForLatestResult;
     public Texture2D LatestResultMaskSnapshot => latestResultMaskSnapshot;
+    public bool HasBestMetrics => hasBestMetrics;
+    public RobotViewSegmentationMetrics BestMetrics => bestMetrics;
+    public int NoLiquidFrames => noLiquidFrames;
+    public int FalsePositiveFrames => falsePositiveFrames;
+    public float FalsePositiveRate => noLiquidFrames > 0 ? falsePositiveFrames / (float)noLiquidFrames : 0f;
+    public int GtDetectionEventCount => gtDetectionEventCount;
+    public bool HasFirstGtDetection => hasFirstGtDetection;
+    public float FirstGtDetectionElapsedSeconds => hasFirstGtDetection ? firstGtDetectionRealtime - statsResetRealtime : -1f;
+    public float GtDetectionTotalDurationSeconds => gtDetectionTotalDuration + (lastFrameWasGtDetection ? Time.realtimeSinceStartup - gtDetectionEventStartTime : 0f);
+    public float GtDetectionAvgDurationSeconds => gtDetectionEventCount > 0 ? GtDetectionTotalDurationSeconds / gtDetectionEventCount : 0f;
 
     public event Action<RobotViewSegmentationResult> SegmentationUpdated;
 
+    public void SetExternalSourceTexture(RenderTexture rt)
+    {
+        externalSourceTexture = rt;
+        useExternalSourceTexture = rt != null;
+    }
+
+    public void ClearExternalSourceTexture()
+    {
+        externalSourceTexture = null;
+        useExternalSourceTexture = false;
+    }
+
+    public bool IsUsingExternalSourceTexture => useExternalSourceTexture;
+
+    private RenderTexture externalSourceTexture;
+    private bool useExternalSourceTexture;
+
+    private RobotViewGroundTruthAnalyzer groundTruthAnalyzer = new RobotViewGroundTruthAnalyzer();
     private Worker worker;
     private Tensor<float> inputTensor;
     private RenderTexture resizedInputTexture;
@@ -116,6 +144,17 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     private int rawLiquidDetectionCount;
     private int rawNoLiquidDetectionCount;
     private float bestRawLiquidConfidence = -1f;
+    private bool hasBestMetrics;
+    private RobotViewSegmentationMetrics bestMetrics;
+    private int noLiquidFrames;
+    private int falsePositiveFrames;
+    private int gtDetectionEventCount;
+    private bool lastFrameWasGtDetection;
+    private float gtDetectionEventStartTime;
+    private float gtDetectionTotalDuration;
+    private bool hasFirstGtDetection;
+    private float firstGtDetectionRealtime;
+    private float statsResetRealtime;
     private float lastInferenceDurationMs;
     private float lastInferenceFps;
     private float lastCompletedRealtime;
@@ -211,7 +250,18 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     [ContextMenu("Run Segmentation Now")]
     public void RunInference()
     {
-        RunInference(null);
+        bool needsGroundTruth = config != null && (config.computeGroundTruthMetrics || config.requireGroundTruthCoverage);
+        if (!needsGroundTruth) {
+            RunInference(null);
+            return;
+        }
+
+        Camera cam = robotDownCamera != null ? robotDownCamera.CaptureCamera : null;
+        RenderTexture sourceTex = ResolveSourceTexture();
+        RobotViewAnalysisResult groundTruth = (cam != null && sourceTex != null)
+            ? groundTruthAnalyzer.Analyze(cam, sourceTex)
+            : null;
+        RunInference(groundTruth);
     }
 
     public void RunInference(RobotViewAnalysisResult groundTruth)
@@ -250,7 +300,12 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
                 sourceCamera.Render();
             }
             PrepareInputTexture(sourceTexture);
-            if (!TryFillInputTensorFromPreparedTexture()) {
+            bool needsCpuLensPath = config != null && config.applyLensDistortion;
+            if (needsCpuLensPath) {
+                if (!TryFillInputTensorFromPreparedTexture()) {
+                    TextureConverter.ToTensor(resizedInputTexture, inputTensor, textureTransform);
+                }
+            } else {
                 TextureConverter.ToTensor(resizedInputTexture, inputTensor, textureTransform);
             }
             CaptureInputDebugStats(sourceTexture);
@@ -313,6 +368,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         config = slotConfig;
         DisposeRuntimeObjects();
         Initialize();
+        Debug.Log($"[Detector] 모델 슬롯 변경 → [{index}] {modelSlots[index].label} | model={slotConfig.modelAsset?.name ?? "NULL"} | threshold={slotConfig.probabilityThreshold:F2}");
         return true;
     }
 
@@ -340,6 +396,17 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         rawLiquidDetectionCount = 0;
         rawNoLiquidDetectionCount = 0;
         bestRawLiquidConfidence = -1f;
+        hasBestMetrics = false;
+        bestMetrics = null;
+        noLiquidFrames = 0;
+        falsePositiveFrames = 0;
+        gtDetectionEventCount = 0;
+        lastFrameWasGtDetection = false;
+        gtDetectionEventStartTime = 0f;
+        gtDetectionTotalDuration = 0f;
+        hasFirstGtDetection = false;
+        firstGtDetectionRealtime = 0f;
+        statsResetRealtime = Time.realtimeSinceStartup;
         lastInferenceDurationMs = 0f;
         lastInferenceFps = 0f;
         lastCompletedRealtime = 0f;
@@ -841,6 +908,46 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         else {
             rawNoLiquidDetectionCount++;
         }
+        // 최고 메트릭 스냅샷 갱신 (GT 메트릭이 있고 mIoU가 기존보다 높을 때)
+        if (parsed.hasGroundTruthMetrics && parsed.metrics != null) {
+            if (!hasBestMetrics || parsed.metrics.meanIou > bestMetrics.meanIou) {
+                bestMetrics = parsed.metrics;
+                hasBestMetrics = true;
+            }
+            // 오탐률 계산: GT가 있는 프레임 중 실제 액체 없는 프레임에서의 탐지 여부
+            // groundTruthLiquidPixelRatio == 0 이면 카메라 시야에 액체가 없는 프레임
+            bool gtHasLiquid = parsed.metrics.groundTruthLiquidPixelRatio > 0f;
+            if (!gtHasLiquid) {
+                noLiquidFrames++;
+                if (parsed.HasLiquid) falsePositiveFrames++;
+            }
+
+            // GT 기반 탐지 이벤트 카운팅
+            // 조건: GT 있고, 실제 액체 있고, ONNX 탐지하고, recall 기준 이상
+            float recallThreshold = config != null ? config.minGroundTruthCoverageRatio : 0.15f;
+            bool isGtDetectionSuccess = gtHasLiquid
+                && parsed.HasLiquid
+                && parsed.metrics.recall >= recallThreshold;
+
+            if (isGtDetectionSuccess) {
+                if (!hasFirstGtDetection) {
+                    hasFirstGtDetection = true;
+                    firstGtDetectionRealtime = Time.realtimeSinceStartup;
+                }
+                if (!lastFrameWasGtDetection) {
+                    // Rising edge: 새 탐지 이벤트 시작
+                    gtDetectionEventCount++;
+                    gtDetectionEventStartTime = Time.realtimeSinceStartup;
+                }
+                lastFrameWasGtDetection = true;
+            } else {
+                if (lastFrameWasGtDetection) {
+                    // Falling edge: 이벤트 종료, 지속 시간 누적
+                    gtDetectionTotalDuration += Time.realtimeSinceStartup - gtDetectionEventStartTime;
+                }
+                lastFrameWasGtDetection = false;
+            }
+        }
 
         lastCompletedRealtime = Time.realtimeSinceStartup;
         SetRuntimeStatus(parsed.HasLiquid ? "Inference OK: liquid" : "Inference OK: no liquid");
@@ -854,6 +961,9 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
     RenderTexture ResolveSourceTexture()
     {
+        if (useExternalSourceTexture && externalSourceTexture != null)
+            return externalSourceTexture;
+
         if (robotDownCamera == null) {
             robotDownCamera = GetComponent<RobotDownCameraController>();
         }
@@ -895,20 +1005,30 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
     void UpdateLatestMaskSnapshot(Texture2D source)
     {
-        if (latestResultMaskSnapshot != null) {
-            SafeDestroyObject(latestResultMaskSnapshot);
-            latestResultMaskSnapshot = null;
-        }
-
         if (source == null) {
+            if (latestResultMaskSnapshot != null) {
+                SafeDestroyObject(latestResultMaskSnapshot);
+                latestResultMaskSnapshot = null;
+            }
             return;
         }
 
-        latestResultMaskSnapshot = new Texture2D(source.width, source.height, TextureFormat.RGBA32, false, false);
-        latestResultMaskSnapshot.name = "RobotViewSegmentationMaskSnapshot";
-        latestResultMaskSnapshot.wrapMode = TextureWrapMode.Clamp;
-        latestResultMaskSnapshot.filterMode = FilterMode.Point;
-        latestResultMaskSnapshot.SetPixels32(source.GetPixels32());
+        // 크기/포맷이 다를 때만 재생성 (매번 new 방지)
+        if (latestResultMaskSnapshot == null
+            || latestResultMaskSnapshot.width  != source.width
+            || latestResultMaskSnapshot.height != source.height
+            || latestResultMaskSnapshot.format != source.format) {
+            if (latestResultMaskSnapshot != null) {
+                SafeDestroyObject(latestResultMaskSnapshot);
+            }
+            latestResultMaskSnapshot = new Texture2D(source.width, source.height, source.format, false, false);
+            latestResultMaskSnapshot.name = "RobotViewSegmentationMaskSnapshot";
+            latestResultMaskSnapshot.wrapMode = TextureWrapMode.Clamp;
+            latestResultMaskSnapshot.filterMode = FilterMode.Point;
+        }
+
+        // GetRawTextureData: NativeArray 뷰 반환 (힙 할당 없음)
+        latestResultMaskSnapshot.LoadRawTextureData(source.GetRawTextureData<byte>());
         latestResultMaskSnapshot.Apply(false, false);
     }
 
@@ -948,6 +1068,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     void OnDestroy()
     {
         DisposeRuntimeObjects();
+        groundTruthAnalyzer?.Dispose();
+        groundTruthAnalyzer = null;
         ReplaceLatestResult(null);
     }
 
@@ -956,6 +1078,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         isExecuting = false;
         scheduleIterator = null;
         pendingGroundTruth = null;
+        groundTruthAnalyzer?.Dispose();
+        groundTruthAnalyzer = new RobotViewGroundTruthAnalyzer();
 
         if (worker != null) {
             worker.Dispose();

@@ -135,6 +135,8 @@ public class MCBlob : MonoBehaviour
     [SerializeField, Range(0, 2)] private int surfaceSubdivisionIterations = 2;
     [SerializeField, Range(0, 4)] private int surfaceProjectionSteps = 3;
 
+    private Color[] fc;
+
     private MeshFilter meshFilter;
     private Mesh dynamicMesh;
     private Vector3[] lastSourcePositions;
@@ -773,6 +775,7 @@ public class MCBlob : MonoBehaviour
         SubdivideSurfaceIfNeeded();
         SmoothGeneratedMeshIfNeeded();
         RecalculateRenderNormalsAndUvs();
+        ComputeVertexColors();
 
         Mesh mesh = EnsureMesh();
 
@@ -782,6 +785,7 @@ public class MCBlob : MonoBehaviour
         mesh.SetUVs(0, fuv, 0, vertP);
         mesh.SetTriangles(ft, 0, triP, 0, true, 0);
         mesh.SetNormals(fn, 0, vertP);
+        mesh.SetColors(fc, 0, vertP);
         mesh.RecalculateBounds();
         if (generateTangents)
         {
@@ -940,6 +944,58 @@ public class MCBlob : MonoBehaviour
         }
 
         return point;
+    }
+
+    private void ComputeVertexColors()
+    {
+        if (vertP <= 0 || blobs == null || blobs.Length == 0) return;
+
+        EnsureRenderBufferCapacity();
+
+        // 블롭 무게중심 계산 (XZ 평면)
+        float cx = 0f, cz = 0f, totalWeight = 0f;
+        for (int b = 0; b < blobs.Length; b++) {
+            float w = blobs[b][3];
+            cx += blobs[b][0] * w;
+            cz += blobs[b][2] * w;
+            totalWeight += w;
+        }
+        if (totalWeight > 0.0001f) { cx /= totalWeight; cz /= totalWeight; }
+
+        // 블롭 최대 반경 추정 (무게중심에서 블롭까지 + 블롭 반경)
+        float maxRadius = 0.001f;
+        for (int b = 0; b < blobs.Length; b++) {
+            float dx = blobs[b][0] - cx, dz = blobs[b][2] - cz;
+            float dist = Mathf.Sqrt(dx * dx + dz * dz) + blobs[b][3] * 0.35f;
+            if (dist > maxRadius) maxRadius = dist;
+        }
+
+        // 가장자리 판정 기준값 (isoLevel 기준으로 얼마나 더 크면 "내부"인가)
+        float rimRange  = isoLevel * 0.7f;   // 이 범위 안에서 rim→body 전환
+        float bodyRange = isoLevel * 0.5f;   // body 포화 구간
+
+        for (int i = 0; i < vertP; i++) {
+            float field  = EvaluateField(fv[i]);
+            float excess = Mathf.Max(0f, field - isoLevel);
+
+            // R: rimMask — 가장자리가 높고 내부로 갈수록 낮아짐
+            float rim = 1f - Mathf.Clamp01(excess / Mathf.Max(0.001f, rimRange));
+            rim = rim * rim; // 가장자리를 더 선명하게
+
+            // G: radialMask — 무게중심에서 멀수록 높음 (가장자리 방향)
+            float dx2 = fv[i].x - cx, dz2 = fv[i].z - cz;
+            float radial = Mathf.Clamp01(Mathf.Sqrt(dx2 * dx2 + dz2 * dz2) / Mathf.Max(0.001f, maxRadius));
+
+            // B: contactMask — 법선이 위를 향하고 Y가 낮은 곳 (바닥 접촉면)
+            float normalUp  = Mathf.Clamp01(fn[i].y);
+            float yFloor    = 1f - Mathf.Clamp01(fv[i].y / 0.1f);
+            float contact   = normalUp * yFloor;
+
+            // A: bodyMask — 내부 두께 (excess가 클수록 두꺼운 중심부)
+            float body = Mathf.Clamp01(excess / Mathf.Max(0.001f, bodyRange));
+
+            fc[i] = new Color(rim, radial, contact, body);
+        }
     }
 
     private float EvaluateField(Vector3 point)
@@ -1192,6 +1248,12 @@ public class MCBlob : MonoBehaviour
         {
             int nextTriangleLength = Mathf.Max(triP, ft != null ? ft.Length * 2 : 1024);
             System.Array.Resize(ref ft, nextTriangleLength);
+        }
+
+        if (fc == null || fc.Length < vertP)
+        {
+            int nextColorLength = Mathf.Max(vertP, fc != null ? fc.Length * 2 : 1024);
+            System.Array.Resize(ref fc, nextColorLength);
         }
     }
 

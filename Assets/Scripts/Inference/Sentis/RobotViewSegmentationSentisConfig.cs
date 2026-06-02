@@ -86,6 +86,11 @@ public class RobotViewSegmentationSentisConfig : ScriptableObject
     [Range(0f, 1f)] public float iouSuccessThreshold = 0.9f;
     [Range(0f, 1f)] public float groundTruthAlphaThreshold = 0.02f;
 
+    [Header("Ground Truth Coverage")]
+    [Tooltip("ONNX 예측이 Unity 정답 마스크를 minGroundTruthCoverageRatio 이상 커버해야 감지로 인정. Liquid 태그 필요.")]
+    public bool requireGroundTruthCoverage;
+    [Range(0f, 1f)] public float minGroundTruthCoverageRatio = 0.15f;
+
     [Header("Visualization")]
     public Color maskOverlayColor = new Color(0.1f, 0.95f, 0.45f, 0.42f);
 
