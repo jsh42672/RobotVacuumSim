@@ -27,14 +27,21 @@ public class RuntimeFurnitureObstacleBinder : MonoBehaviour
     public float minObstacleHeight = 0.25f;
 
     [Header("NavMesh Obstacle")]
-    public bool addNavMeshObstacle = true;
-    public bool carveNavMesh = true;
+    // LIDAR 시스템이 가구 회피를 담당하므로 NavMesh 카빙 비활성화
+    // (활성화 시 가구 제거 후에도 NavMesh 구멍이 남는 문제 발생)
+    public bool addNavMeshObstacle = false;
+    public bool carveNavMesh = false;
 
     [Header("Debug")]
     public bool logSummary = true;
 
     void Awake()
     {
+        // LIDAR 시스템이 가구 회피를 담당하므로 NavMesh 카빙을 런타임에서 강제 비활성화
+        // Inspector 직렬화 값이 true여도 덮어씀
+        addNavMeshObstacle = false;
+        carveNavMesh = false;
+
         if (runOnStart) {
             RegisterFurnitureObstacles();
         }

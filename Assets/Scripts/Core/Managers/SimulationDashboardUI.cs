@@ -35,6 +35,7 @@ public class SimulationDashboardUI : MonoBehaviour
     // ── Scene References ───────────────────────────────────────────────
     [Header("Scene References")]
     public SimulationManager simulationManager;
+    public RoomSizeManager roomSizeManager;
     public BasicRobotNavMovement robotMovement;
     public ExplorationCoverageTracker coverageTracker;
     public LightingManager lightingManager;
@@ -53,8 +54,8 @@ public class SimulationDashboardUI : MonoBehaviour
     [Range(0, 4)] public int selectedFloorIndex;
     [Range(0, 3)] public int selectedLiquidIndex;
     [SerializeField] bool[] selectedLiquidTypeFlags = { true, true };
-    [Range(1, 5)] public int configuredLiquidCount = 3;
-    [Range(0, 20)] public int configuredFurnitureCount = 4;
+    [Range(1, 20)] public int configuredLiquidCount = 3;
+    [Range(0, 20)] public int configuredFurnitureCount = 0;
     [Range(0f, 1f)] public float lightIntensity01 = 0.5f;
     public bool disableSimulationSpeedControl = true;
     public bool lockResultPageUntilSimulationComplete = true;
@@ -67,6 +68,7 @@ public class SimulationDashboardUI : MonoBehaviour
     public Color brightAmbientColor = Color.white;
     public string[] mapLabels = { "맵 A (거실형)", "맵 B (복도형)", "랜덤" };
     [Range(0, 2)] public int selectedMapIndex;
+    [Range(0, 2)] public int selectedRoomSizeIndex = 2;   // 0=4×4, 1=8×8, 2=12×12
     [Range(0f, 1f)] public float nightModeLightMultiplier = 0.18f;
     [Range(0f, 1f)] public float nightModeAmbientMultiplier = 0.06f;
     [Range(0f, 1f)] public float nightModeReflectionMultiplier = 0.05f;
@@ -139,8 +141,10 @@ public class SimulationDashboardUI : MonoBehaviour
     // ── UI References — Setup / Environment Panel ──────────────────────
     [Header("UI — Setup: Environment Panel")]
     [SerializeField] Image[] mapChipsArray = new Image[0];
+    [SerializeField] Image[] roomSizeChipsArray = new Image[0];  // 4×4=0, 8×8=1, 12×12=2
     [SerializeField] Text lightIntensityText;
     [SerializeField] Text furnitureCountText;
+    [SerializeField] Slider furnitureCountSlider;   // 슬라이더 초기값 리셋용
     [SerializeField] Text nightModeButtonText;
     [SerializeField] GameObject colorTempSliderRow;
     [SerializeField] Text colorTempKelvinText;
@@ -230,6 +234,7 @@ public class SimulationDashboardUI : MonoBehaviour
     readonly List<Image> modelSlotChips = new List<Image>();
     readonly List<Image> overlayModeChips = new List<Image>();
     readonly List<Image> mapChips = new List<Image>();
+    readonly List<Image> roomSizeChips = new List<Image>();
     readonly List<Image> temperatureChips = new List<Image>();
     readonly List<Image> floorChips = new List<Image>();
     readonly List<Image> liquidChips = new List<Image>();
@@ -286,6 +291,14 @@ public class SimulationDashboardUI : MonoBehaviour
         public string floorLabel;
         public string lightingLabel;
         public float coveragePercent;
+        public float falsePositiveRate;
+        public int falsePositiveFrames;
+        public int noLiquidFrames;
+        public int gtDetectionEvents;
+        public bool hasFirstGtDetection;
+        public float firstGtDetectionElapsed;
+        public float gtDetectionAvgDuration;
+        public float gtDetectionTotalDuration;
     }
 
     // ── Unity lifecycle ────────────────────────────────────────────────
@@ -302,6 +315,12 @@ public class SimulationDashboardUI : MonoBehaviour
         EnsureEventSystem();
         _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         EnsureLiquidTypeSelectionInitialized();
+
+        // 가구 수 기본값 0으로 강제 초기화 (Inspector 직렬화 값 무시)
+        configuredFurnitureCount = 0;
+        if (furnitureCountSlider != null) furnitureCountSlider.value = 0f;
+        if (furnitureCountText != null) furnitureCountText.text = "0";
+
         NormalizeBatchSettings();
         PopulateChipLists();
         page = startOnSetupPage ? DashboardPage.Setup : DashboardPage.Simulation;
@@ -329,16 +348,17 @@ public class SimulationDashboardUI : MonoBehaviour
     {
         LogRuntimeDebugHeartbeat();
 
-        if (Input.GetKeyDown(toggleOverlayKey)) SetVisible(!isVisible);
+        if (toggleOverlayKey != KeyCode.None && Input.GetKeyDown(toggleOverlayKey)) SetVisible(!isVisible);
         if (!isVisible) return;
 
-        if (Input.GetKeyDown(setupPageKey)) SetPage(DashboardPage.Setup);
-        if (Input.GetKeyDown(simulationPageKey)) SetPage(DashboardPage.Simulation);
-        if (Input.GetKeyDown(resultPageKey)) GoToResultPage();
-        if (Input.GetKeyDown(cycleViewKey)) CycleViewMode();
-        if (Input.GetKeyDown(startSimulationKey) && page == DashboardPage.Setup) StartConfiguredSimulation();
-        if (Input.GetKeyDown(continueAfterDetectionKey) && page == DashboardPage.Simulation && ResolveStage() == SimulationStage.Detection) ContinueAfterDetection();
+        if (setupPageKey != KeyCode.None && Input.GetKeyDown(setupPageKey)) SetPage(DashboardPage.Setup);
+        if (simulationPageKey != KeyCode.None && Input.GetKeyDown(simulationPageKey)) SetPage(DashboardPage.Simulation);
+        if (resultPageKey != KeyCode.None && Input.GetKeyDown(resultPageKey)) GoToResultPage();
+        if (cycleViewKey != KeyCode.None && Input.GetKeyDown(cycleViewKey)) CycleViewMode();
+        if (startSimulationKey != KeyCode.None && Input.GetKeyDown(startSimulationKey) && page == DashboardPage.Setup) StartConfiguredSimulation();
+        if (continueAfterDetectionKey != KeyCode.None && Input.GetKeyDown(continueAfterDetectionKey) && page == DashboardPage.Simulation && ResolveStage() == SimulationStage.Detection) ContinueAfterDetection();
 
+        LogSimHeartbeat();
         TrackStageLog();
         RefreshAll();
     }
@@ -348,6 +368,7 @@ public class SimulationDashboardUI : MonoBehaviour
         CopyToList(modelSlotChipsArray, modelSlotChips);
         CopyToList(overlayModeChipsArray, overlayModeChips);
         CopyToList(mapChipsArray, mapChips);
+        CopyToList(roomSizeChipsArray, roomSizeChips);
         CopyToList(temperatureChipsArray, temperatureChips);
         CopyToList(floorChipsArray, floorChips);
         CopyToList(liquidChipsArray, liquidChips);
@@ -473,6 +494,23 @@ public class SimulationDashboardUI : MonoBehaviour
     public void SetTopView() => SetViewMode(SimulationViewMode.TopView);
     public void SetSceneView() => SetViewMode(SimulationViewMode.Scene3D);
     public void SetRobotView() => SetViewMode(SimulationViewMode.RobotCamera);
+
+    // ── 방 크기 선택 ──────────────────────────────────────────────────
+    public void SelectRoom4x4()   => SelectRoomSize(0);
+    public void SelectRoom8x8()   => SelectRoomSize(1);
+    public void SelectRoom12x12() => SelectRoomSize(2);
+
+    public void SelectRoomSize(int index)
+    {
+        selectedRoomSizeIndex = Mathf.Clamp(index, 0, 2);
+        RefreshChips(roomSizeChips, selectedRoomSizeIndex);
+
+        if (roomSizeManager != null)
+        {
+            int[] sizeValues = { 4, 8, 12 };
+            roomSizeManager.ApplySize(sizeValues[selectedRoomSizeIndex]);
+        }
+    }
 
     public void SelectMapA() => SelectMap(0);
     public void SelectMapB() => SelectMap(1);
@@ -694,7 +732,7 @@ public class SimulationDashboardUI : MonoBehaviour
 
     public void OnLiquidCountChanged(float v)
     {
-        configuredLiquidCount = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(1f, 5f, v)), 1, 5);
+        configuredLiquidCount = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(1f, 20f, v)), 1, 20);
         if (liquidCountText != null) liquidCountText.text = configuredLiquidCount.ToString();
     }
 
@@ -760,20 +798,26 @@ public class SimulationDashboardUI : MonoBehaviour
     }
 
     // UI-02: 신뢰도 임계값 슬라이더 (0→1 직접 매핑)
+    // 슬라이더 최소값(0)은 Unity 초기화 콜백이므로 무시 (config 기본값 보호)
     public void OnProbabilityThresholdChanged(float v)
     {
+        if (v <= 0f) return; // 슬라이더 초기화 콜백 무시
         RobotViewSegmentationSentisConfig config = segmentationDetector != null ? segmentationDetector.config : null;
         if (config != null) config.probabilityThreshold = v;
         if (probabilityThresholdText != null) probabilityThresholdText.text = v.ToString("F2");
+        Debug.Log($"[UI] 신뢰도 임계값 → {v:F2} | config={config?.name ?? "NULL"}");
     }
 
     // UI-03: 탐지 민감도 슬라이더 (0→1 슬라이더 → 0→0.25 비율)
+    // 슬라이더 최소값(0)은 Unity 초기화 콜백이므로 무시 (config 기본값 보호)
     public void OnMinPixelRatioChanged(float v)
     {
+        if (v <= 0f) return; // 슬라이더 초기화 콜백 무시
         float ratio = Mathf.Lerp(0f, 0.25f, v);
         RobotViewSegmentationSentisConfig config = segmentationDetector != null ? segmentationDetector.config : null;
         if (config != null) config.minLiquidPixelRatio = ratio;
         if (minPixelRatioText != null) minPixelRatioText.text = ratio.ToString("F4");
+        Debug.Log($"[UI] 탐지 민감도 → slider={v:F2} ratio={ratio:F4} | config={config?.name ?? "NULL"}");
     }
 
     // LOG-01: 탐지 이벤트를 CSV로 저장
@@ -818,7 +862,7 @@ public class SimulationDashboardUI : MonoBehaviour
         RobotViewSegmentationSentisDetector detector = ResolveSegmentationDetector();
 
         var sb = new StringBuilder();
-        sb.AppendLine("timestamp,seed,map_layout,floor,lighting,liquid_type,liquid_count,furniture_count,batch_mode,iterations,onnx_status,onnx_runs,onnx_attempts,raw_liquid_frames,accepted_detections,coverage_percent,mean_iou,precision,recall,f1_score,fps,elapsed_seconds,model_type,model_file,input_resolution");
+        sb.AppendLine("timestamp,seed,map_layout,floor,lighting,liquid_type,liquid_count,furniture_count,batch_mode,iterations,onnx_status,onnx_runs,onnx_attempts,raw_liquid_frames,gt_detection_events,first_detection_elapsed_s,gt_avg_duration_s,gt_total_duration_s,fp_rate,fp_frames,no_liquid_frames,coverage_percent,mean_iou,precision,recall,f1_score,fps,elapsed_seconds,model_type,model_file,input_resolution");
         sb.AppendLine(string.Join(",",
             CsvEscape(System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")),
             currentEnvironmentSeed.ToString(),
@@ -834,7 +878,13 @@ public class SimulationDashboardUI : MonoBehaviour
             snap.onnxRuns.ToString(),
             snap.onnxAttempts.ToString(),
             snap.rawLiquidFrames.ToString(),
-            snap.acceptedDetections.ToString(),
+            snap.gtDetectionEvents.ToString(),
+            snap.hasFirstGtDetection ? snap.firstGtDetectionElapsed.ToString("F2") : string.Empty,
+            snap.gtDetectionEvents > 0 ? snap.gtDetectionAvgDuration.ToString("F2") : string.Empty,
+            snap.gtDetectionTotalDuration > 0f ? snap.gtDetectionTotalDuration.ToString("F2") : string.Empty,
+            snap.noLiquidFrames > 0 ? snap.falsePositiveRate.ToString("F4") : string.Empty,
+            snap.falsePositiveFrames.ToString(),
+            snap.noLiquidFrames.ToString(),
             snap.coveragePercent.ToString("F1"),
             snap.hasEvalMetrics ? snap.meanIou.ToString("F4") : string.Empty,
             snap.hasEvalMetrics ? snap.precision.ToString("F4") : string.Empty,
@@ -889,7 +939,13 @@ public class SimulationDashboardUI : MonoBehaviour
         sb.AppendLine("    \"onnxRuns\": " + snap.onnxRuns + ",");
         sb.AppendLine("    \"onnxAttempts\": " + snap.onnxAttempts + ",");
         sb.AppendLine("    \"rawLiquidFrames\": " + snap.rawLiquidFrames + ",");
-        sb.AppendLine("    \"acceptedDetections\": " + snap.acceptedDetections + ",");
+        sb.AppendLine("    \"gtDetectionEvents\": " + snap.gtDetectionEvents + ",");
+        sb.AppendLine("    \"firstDetectionElapsedSeconds\": " + (snap.hasFirstGtDetection ? snap.firstGtDetectionElapsed.ToString("F2") : "null") + ",");
+        sb.AppendLine("    \"gtAvgDurationSeconds\": " + (snap.gtDetectionEvents > 0 ? snap.gtDetectionAvgDuration.ToString("F2") : "null") + ",");
+        sb.AppendLine("    \"gtTotalDurationSeconds\": " + snap.gtDetectionTotalDuration.ToString("F2") + ",");
+        sb.AppendLine("    \"falsePositiveRate\": " + (snap.noLiquidFrames > 0 ? snap.falsePositiveRate.ToString("F4") : "null") + ",");
+        sb.AppendLine("    \"falsePositiveFrames\": " + snap.falsePositiveFrames + ",");
+        sb.AppendLine("    \"noLiquidFrames\": " + snap.noLiquidFrames + ",");
         sb.AppendLine("    \"coveragePercent\": " + snap.coveragePercent.ToString("F1") + ",");
         sb.AppendLine("    \"fps\": " + snap.fps.ToString("F2") + ",");
         sb.AppendLine("    \"elapsedSeconds\": " + snap.elapsedSeconds.ToString("F1") + ",");
@@ -1017,6 +1073,7 @@ public class SimulationDashboardUI : MonoBehaviour
 
         environmentLabel = ResolveCurrentMapLabel();
         RefreshChips(mapChips, selectedMapIndex);
+        RefreshChips(roomSizeChips, selectedRoomSizeIndex);
         RefreshChips(temperatureChips, fixedColorTemperatureEnabled ? 1 : 0);
         if (colorTempSliderRow != null) colorTempSliderRow.SetActive(fixedColorTemperatureEnabled);
         RefreshChips(floorChips, selectedFloorIndex);
@@ -1108,11 +1165,11 @@ public class SimulationDashboardUI : MonoBehaviour
 
         SetPanelTitle(successText, "Detection Summary");
         SetInfoRowLabel(successText, "Detection");
-        SetInfoRowLabel(missedText, "Accepted");
-        SetInfoRowLabel(falsePositiveText, "Ground Truth");
+        SetInfoRowLabel(missedText, "탐지횟수");
+        SetInfoRowLabel(falsePositiveText, "FP Rate");
         SetPanelTitle(elapsedText, "Run Info");
         SetInfoRowLabel(elapsedText, "Elapsed");
-        SetInfoRowLabel(captureText, "Seed");
+        SetInfoRowLabel(captureText, "첫탐지");
         SetInfoRowLabel(seedText, "Liquid");
 
         SetMetricText(miouText, snapshot.hasEvalMetrics ? (snapshot.meanIou * 100f).ToString("0.0") + "%" : "-");
@@ -1123,10 +1180,14 @@ public class SimulationDashboardUI : MonoBehaviour
         SetMetricText(resultCoverageText, snapshot.coveragePercent > 0f ? snapshot.coveragePercent.ToString("0.0") + "%" : "0%");
 
         if (successText != null) successText.text = snapshot.hasAcceptedDetection ? "Detected" : snapshot.hasAnyOnnxDetection ? "Candidate only" : "No liquid";
-        if (missedText != null) missedText.text = snapshot.acceptedDetections.ToString();
-        if (falsePositiveText != null) falsePositiveText.text = snapshot.groundTruthCount.ToString();
+        if (missedText != null) missedText.text = snapshot.gtDetectionEvents > 0 ? snapshot.gtDetectionEvents + "회" : "0회";
+        if (falsePositiveText != null) falsePositiveText.text = snapshot.noLiquidFrames > 0
+            ? (snapshot.falsePositiveRate * 100f).ToString("0.0") + "% (" + snapshot.falsePositiveFrames + "/" + snapshot.noLiquidFrames + ")"
+            : "-";
         if (elapsedText != null) elapsedText.text = FormatElapsed(snapshot.elapsedSeconds);
-        if (captureText != null) captureText.text = currentEnvironmentSeed.ToString();
+        if (captureText != null) captureText.text = snapshot.hasFirstGtDetection
+            ? snapshot.firstGtDetectionElapsed.ToString("0.0") + "s"
+            : "-";
         if (seedText != null) seedText.text = ResolveResultLiquidDisplay(snapshot);
     }
 
@@ -1163,12 +1224,20 @@ public class SimulationDashboardUI : MonoBehaviour
         snapshot.liquidType = !string.IsNullOrEmpty(detectedLiquidLabel)
             ? detectedLiquidLabel
             : !string.IsNullOrEmpty(configuredLiquidSummary) ? configuredLiquidSummary : "None";
-        snapshot.fps = metrics != null && metrics.fps > 0f ? metrics.fps : 0f;
-        snapshot.hasEvalMetrics = result != null && result.hasGroundTruthMetrics && metrics != null;
-        snapshot.meanIou = metrics != null ? metrics.meanIou : 0f;
-        snapshot.precision = metrics != null ? metrics.precision : 0f;
-        snapshot.recall = metrics != null ? metrics.recall : 0f;
-        snapshot.f1Score = metrics != null ? metrics.f1Score : 0f;
+        // 최고 메트릭 우선 사용 (탐지 발생 순간 중 mIoU 최고값)
+        RobotViewSegmentationSentisDetector detectorForMetrics = ResolveSegmentationDetector();
+        bool useBestMetrics = detectorForMetrics != null && detectorForMetrics.HasBestMetrics;
+        RobotViewSegmentationMetrics bestOrLatestMetrics = useBestMetrics
+            ? detectorForMetrics.BestMetrics
+            : metrics;
+        snapshot.fps = detectorForMetrics != null && detectorForMetrics.LastInferenceFps > 0f
+            ? detectorForMetrics.LastInferenceFps
+            : (metrics != null && metrics.fps > 0f ? metrics.fps : 0f);
+        snapshot.hasEvalMetrics = useBestMetrics || (result != null && result.hasGroundTruthMetrics && metrics != null);
+        snapshot.meanIou = bestOrLatestMetrics != null ? bestOrLatestMetrics.meanIou : 0f;
+        snapshot.precision = bestOrLatestMetrics != null ? bestOrLatestMetrics.precision : 0f;
+        snapshot.recall = bestOrLatestMetrics != null ? bestOrLatestMetrics.recall : 0f;
+        snapshot.f1Score = bestOrLatestMetrics != null ? bestOrLatestMetrics.f1Score : 0f;
         snapshot.groundTruthCount = ResolveGroundTruthDetectionCount();
         snapshot.elapsedSeconds = runStarted ? Time.unscaledTime - runStartedAt : 0f;
         snapshot.onnxStatus = ResolveOnnxShortStatus();
@@ -1176,7 +1245,35 @@ public class SimulationDashboardUI : MonoBehaviour
         snapshot.floorLabel = ResolveCurrentFloorLabel();
         snapshot.lightingLabel = ResolveLightingLabel();
         snapshot.coveragePercent = ResolveCoveragePercent();
+        RobotViewSegmentationSentisDetector detectorForFp = ResolveSegmentationDetector();
+        snapshot.falsePositiveRate = detectorForFp != null ? detectorForFp.FalsePositiveRate : 0f;
+        snapshot.falsePositiveFrames = detectorForFp != null ? detectorForFp.FalsePositiveFrames : 0;
+        snapshot.noLiquidFrames = detectorForFp != null ? detectorForFp.NoLiquidFrames : 0;
+        snapshot.gtDetectionEvents = detectorForFp != null ? detectorForFp.GtDetectionEventCount : 0;
+        snapshot.hasFirstGtDetection = detectorForFp != null && detectorForFp.HasFirstGtDetection;
+        snapshot.firstGtDetectionElapsed = detectorForFp != null ? detectorForFp.FirstGtDetectionElapsedSeconds : -1f;
+        snapshot.gtDetectionAvgDuration = detectorForFp != null ? detectorForFp.GtDetectionAvgDurationSeconds : 0f;
+        snapshot.gtDetectionTotalDuration = detectorForFp != null ? detectorForFp.GtDetectionTotalDurationSeconds : 0f;
         return snapshot;
+    }
+
+    void LogResultSummary(DashboardResultSnapshot s)
+    {
+        int mm = (int)(s.elapsedSeconds / 60);
+        int ss = (int)(s.elapsedSeconds % 60);
+        string detected = s.hasAcceptedDetection ? $"검출O ({s.liquidType})" : "검출X";
+        string metrics = s.hasEvalMetrics
+            ? $"mIoU={s.meanIou:P1} Precision={s.precision:P1} Recall={s.recall:P1} F1={s.f1Score:P1}"
+            : "평가지표없음";
+        Debug.Log(
+            $"[Result] ===== 시뮬레이션 결과 =====\n" +
+            $"  환경  : {s.mapLabel} | {s.floorLabel} | {s.lightingLabel}\n" +
+            $"  소요  : {mm}m {ss}s  Coverage={s.coveragePercent:F1}%  FPS={s.fps:F1}\n" +
+            $"  추론  : {s.onnxRuns}/{s.onnxAttempts}회  rawFrames={s.rawLiquidFrames}  accepted={s.acceptedDetections}\n" +
+            $"  결과  : {detected}  conf={s.confidence:F3}\n" +
+            $"  지표  : {metrics}\n" +
+            $"  상태  : {s.onnxStatus}"
+        );
     }
 
     string BuildResultConditionLine(DashboardResultSnapshot snapshot)
@@ -1282,7 +1379,7 @@ public class SimulationDashboardUI : MonoBehaviour
     {
         EnsureLiquidTypeSelectionInitialized();
         NormalizeBatchSettings();
-        configuredLiquidCount = Mathf.Clamp(configuredLiquidCount, 1, 5);
+        configuredLiquidCount = Mathf.Clamp(configuredLiquidCount, 1, 20);
         configuredFurnitureCount = Mathf.Clamp(configuredFurnitureCount, 0, 20);
 
         if (liquidRandomizer != null) {
@@ -1527,6 +1624,7 @@ public class SimulationDashboardUI : MonoBehaviour
         if (nextPage == DashboardPage.Result && page != DashboardPage.Result) {
             resultSnapshot = BuildResultSnapshot();
             hasResultSnapshot = true;
+            LogResultSummary(resultSnapshot);
             SetOnnxInferenceEnabled(false);
             if (pauseSimulationWhenOpeningResult) Time.timeScale = 0f;
         } else if (nextPage == DashboardPage.Setup) {
@@ -1588,6 +1686,8 @@ public class SimulationDashboardUI : MonoBehaviour
         disabledDisplayCameras.Clear();
     }
 
+    float _simHeartbeatTime = float.NegativeInfinity;
+
     void LogRuntimeDebugHeartbeat()
     {
         if (simulationManager == null || !simulationManager.debugLogSegmentationDetectionsWithoutStoppingRobot) return;
@@ -1596,10 +1696,28 @@ public class SimulationDashboardUI : MonoBehaviour
         Debug.Log($"[SimulationDashboardUI][Runtime] page={page} visible={isVisible} runStarted={runStarted} stage={ResolveStage()} time={Time.time:F2} unscaled={Time.unscaledTime:F2} timeScale={Time.timeScale:F2} frame={Time.frameCount} active={gameObject.activeInHierarchy} enabled={enabled}");
     }
 
+    void LogSimHeartbeat()
+    {
+        if (!runStarted) return;
+        if (Time.unscaledTime - _simHeartbeatTime < 10f) return;
+        _simHeartbeatTime = Time.unscaledTime;
+
+        var det = ResolveSegmentationDetector();
+        float coverage = ResolveCoveragePercent();
+        SimulationStage stage = ResolveStage();
+        string detStr = det != null
+            ? $"infer={det.SuccessfulInferenceCount}/{det.TotalInferenceCount} raw={det.RawLiquidDetectionCount} th={det.config?.probabilityThreshold:F3} fps={det.LastInferenceFps:F1}"
+            : "det=null";
+        int activeLiquids = 0;
+        try { activeLiquids = GameObject.FindGameObjectsWithTag("Liquid").Length; } catch {}
+        Debug.Log($"[SIM] t={Time.unscaledTime:F0}s stage={stage} coverage={coverage:F1}% accepted={simulationManager?.OnnxDetectionCount ?? 0} liquids={activeLiquids} | {detStr} | isVisible={isVisible}");
+    }
+
     void TrackStageLog()
     {
         SimulationStage stage = ResolveStage();
         if (stage == previousStage) return;
+        SimulationStage prev = previousStage;
         previousStage = stage;
         if (stage == SimulationStage.Detection && robotMovement != null) {
             if (robotMovement.DetectionEventCount != lastLoggedDetectionEventCount && !string.IsNullOrEmpty(robotMovement.LastLiquidDetectionSummary)) {
@@ -1609,6 +1727,11 @@ public class SimulationDashboardUI : MonoBehaviour
             return;
         }
         AddLog(StageLabel(stage));
+        // 순회 완료 시 결과창 자동 전환
+        if (stage == SimulationStage.Complete && prev != SimulationStage.Complete) {
+            Debug.Log("[SimulationDashboardUI] 순회 완료 → 결과창 자동 전환");
+            GoToResultPage();
+        }
     }
 
     void AddLog(string message)
@@ -1627,7 +1750,9 @@ public class SimulationDashboardUI : MonoBehaviour
     SimulationStage ResolveStage()
     {
         if (robotMovement != null && robotMovement.IsLiquidCurrentlyDetected) return SimulationStage.Detection;
-        if (runStarted && ResolveCoverage01() >= 0.97f) return SimulationStage.Complete;
+        bool explorationDone = (runStarted && ResolveCoverage01() >= 0.97f)
+            || (runStarted && robotMovement != null && robotMovement.HasCompletedExploration);
+        if (explorationDone) return SimulationStage.Complete;
         if (runStarted && Mathf.Approximately(Time.timeScale, 0f)) return SimulationStage.Paused;
         return SimulationStage.Exploring;
     }
@@ -1856,7 +1981,7 @@ public class SimulationDashboardUI : MonoBehaviour
 
     void NormalizeBatchSettings()
     {
-        configuredLiquidCount = Mathf.Clamp(configuredLiquidCount, 1, 5);
+        configuredLiquidCount = Mathf.Clamp(configuredLiquidCount, 1, 20);
         batchLightIntensityMin01 = Mathf.Clamp01(batchLightIntensityMin01);
         batchLightIntensityMax01 = Mathf.Clamp01(batchLightIntensityMax01);
         if (batchLightIntensityMin01 > batchLightIntensityMax01) batchLightIntensityMax01 = batchLightIntensityMin01;

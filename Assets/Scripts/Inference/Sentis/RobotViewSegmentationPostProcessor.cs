@@ -4,6 +4,23 @@ using UnityEngine;
 
 public static class RobotViewSegmentationPostProcessor
 {
+    // ── 정적 스크래치 버퍼 ─────────────────────────────────────────────────
+    // 매 추론마다 new 배열 대신 재사용 → GC 압박 제거
+    static Color32[] s_pixelBuf;
+    static bool[]    s_liquidBuf;
+    static float[]   s_scoreBuf;
+    static int[]     s_srcXBuf;
+    static int[]     s_srcYBuf;
+    static bool[]    s_visitedBuf;
+    static int[]     s_stackBuf;
+    static int[]     s_componentBuf;
+
+    static void EnsureBuf<T>(ref T[] buf, int n) where T : struct
+    {
+        if (buf == null || buf.Length < n) buf = new T[n];
+    }
+    // ─────────────────────────────────────────────────────────────────────
+
     enum SegmentationOutputLayout
     {
         Binary2D,
@@ -64,7 +81,7 @@ public static class RobotViewSegmentationPostProcessor
         int maskHeight = ResolveMaskHeight(outputTensor, layout);
         int classCount = ResolveClassCount(outputTensor, layout);
 
-        if (config.generateSourceResolutionMaskTexture || config.computeGroundTruthMetrics) {
+        if (config.generateSourceResolutionMaskTexture || config.computeGroundTruthMetrics || config.requireGroundTruthCoverage) {
             return ParseSourceResolution(outputTensor, config, result, groundTruth, layout, maskWidth, maskHeight, classCount);
         }
 
@@ -96,10 +113,14 @@ public static class RobotViewSegmentationPostProcessor
             };
 
         int outputPixelCount = Mathf.Max(1, maskWidth * maskHeight);
-        bool[] liquidPixels = new bool[outputPixelCount];
-        float[] scorePixels = new float[outputPixelCount];
-        int[] sourceXs = new int[outputPixelCount];
-        int[] sourceYs = new int[outputPixelCount];
+        EnsureBuf(ref s_liquidBuf, outputPixelCount); System.Array.Clear(s_liquidBuf, 0, outputPixelCount);
+        EnsureBuf(ref s_scoreBuf,  outputPixelCount); System.Array.Clear(s_scoreBuf,  0, outputPixelCount);
+        EnsureBuf(ref s_srcXBuf,   outputPixelCount);
+        EnsureBuf(ref s_srcYBuf,   outputPixelCount);
+        bool[]  liquidPixels = s_liquidBuf;
+        float[] scorePixels  = s_scoreBuf;
+        int[]   sourceXs     = s_srcXBuf;
+        int[]   sourceYs     = s_srcYBuf;
         int liquidPixelCount = 0;
 
         for (int outputY = 0; outputY < maskHeight; outputY++) {
@@ -161,8 +182,10 @@ public static class RobotViewSegmentationPostProcessor
         bool requirePlausible,
         int[] componentIds = null)
     {
-        bool[] visited = new bool[liquidPixels.Length];
-        int[] stack = new int[liquidPixels.Length];
+        EnsureBuf(ref s_visitedBuf, liquidPixels.Length); System.Array.Clear(s_visitedBuf, 0, liquidPixels.Length);
+        EnsureBuf(ref s_stackBuf,   liquidPixels.Length);
+        bool[] visited = s_visitedBuf;
+        int[]  stack   = s_stackBuf;
         ComponentCandidate best = default;
         int nextComponentId = 1;
 
@@ -435,12 +458,17 @@ public static class RobotViewSegmentationPostProcessor
             ? BuildRoiLetterboxInfo(result.width, result.height, maskWidth, maskHeight, config.roiTopRemoveRatio)
             : default;
 
-        Color32[] pixels = new Color32[result.width * result.height];
-
-        bool[] liquidPixels = new bool[pixels.Length];
-        float[] scorePixels = new float[pixels.Length];
-        int[] sourceXs = new int[pixels.Length];
-        int[] sourceYs = new int[pixels.Length];
+        int pixelCount = result.width * result.height;
+        EnsureBuf(ref s_pixelBuf,  pixelCount); System.Array.Clear(s_pixelBuf,  0, pixelCount);
+        EnsureBuf(ref s_liquidBuf, pixelCount); System.Array.Clear(s_liquidBuf, 0, pixelCount);
+        EnsureBuf(ref s_scoreBuf,  pixelCount); System.Array.Clear(s_scoreBuf,  0, pixelCount);
+        EnsureBuf(ref s_srcXBuf,   pixelCount);
+        EnsureBuf(ref s_srcYBuf,   pixelCount);
+        Color32[] pixels     = s_pixelBuf;
+        bool[]    liquidPixels = s_liquidBuf;
+        float[]   scorePixels  = s_scoreBuf;
+        int[]     sourceXs     = s_srcXBuf;
+        int[]     sourceYs     = s_srcYBuf;
 
         for (int y = 0; y < result.height; y++) {
             for (int x = 0; x < result.width; x++) {
@@ -473,7 +501,12 @@ public static class RobotViewSegmentationPostProcessor
             contentWidth = result.width,
             contentHeight = result.height
         };
-        int[] componentIds = config.filterSegmentationComponents ? new int[liquidPixels.Length] : null;
+        int[] componentIds = null;
+        if (config.filterSegmentationComponents) {
+            EnsureBuf(ref s_componentBuf, pixelCount);
+            System.Array.Clear(s_componentBuf, 0, pixelCount);
+            componentIds = s_componentBuf;
+        }
         ComponentCandidate rawComponent = config.filterSegmentationComponents
             ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, false)
             : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config);
@@ -499,14 +532,19 @@ public static class RobotViewSegmentationPostProcessor
         result.maskTexture.SetPixels32(pixels);
         result.maskTexture.Apply(false, false);
 
-        result.hasGroundTruthMetrics = config.computeGroundTruthMetrics && groundTruth != null && groundTruth.maskTexture != null;
-        result.metrics = result.hasGroundTruthMetrics
-            ? ComputeMetrics(pixels, groundTruth, config.groundTruthAlphaThreshold)
+        bool shouldComputeMetrics = (config.computeGroundTruthMetrics || config.requireGroundTruthCoverage)
+            && groundTruth != null && groundTruth.maskTexture != null;
+        result.hasGroundTruthMetrics = shouldComputeMetrics;
+        result.metrics = shouldComputeMetrics
+            ? ComputeMetrics(pixels, pixelCount, groundTruth, config.groundTruthAlphaThreshold)
             : new RobotViewSegmentationMetrics();
         result.metrics.predictedLiquidPixelRatio = bestComponent.isValid
             ? bestComponent.sourcePixelRatio
             : 0f;
         result.isDetected = bestComponent.isValid && result.metrics.predictedLiquidPixelRatio >= config.minLiquidPixelRatio;
+        if (config.requireGroundTruthCoverage && result.hasGroundTruthMetrics) {
+            result.isDetected = result.isDetected && result.metrics.recall >= config.minGroundTruthCoverageRatio;
+        }
         result.detectionStatus = ResolveDetectionStatus(result, config.iouSuccessThreshold);
         return result;
     }
@@ -817,6 +855,7 @@ public static class RobotViewSegmentationPostProcessor
 
     static RobotViewSegmentationMetrics ComputeMetrics(
         Color32[] predictionPixels,
+        int predictionPixelCount,
         RobotViewAnalysisResult groundTruth,
         float groundTruthAlphaThreshold)
     {
@@ -825,8 +864,9 @@ public static class RobotViewSegmentationPostProcessor
             return metrics;
         }
 
-        Color32[] groundTruthPixels = groundTruth.maskTexture.GetPixels32();
-        int count = Mathf.Min(predictionPixels.Length, groundTruthPixels.Length);
+        // GetRawTextureData: NativeArray 뷰 반환 (힙 할당 없음)
+        var groundTruthPixels = groundTruth.maskTexture.GetRawTextureData<Color32>();
+        int count = Mathf.Min(predictionPixelCount, groundTruthPixels.Length);
         byte gtThreshold = (byte)Mathf.Clamp(Mathf.RoundToInt(groundTruthAlphaThreshold * 255f), 1, 255);
 
         for (int i = 0; i < count; i++) {

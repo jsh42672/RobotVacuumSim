@@ -95,6 +95,9 @@ public class RobotViewOnnxTestBench : MonoBehaviour
     public Material[] floorMaterials;
     public string[] floorLabels = { "Interior Tiles", "Laminate", "Wood Plank", "Default" };
     public bool includePlainFloorMaterials = true;
+    [Tooltip("머티리얼 대신 오브젝트 자체를 바닥으로 사용. floorMaterials 뒤에 이어지는 인덱스.")]
+    public GameObject[] floorGameObjects;
+    public string[] floorGameObjectLabels;
     public Material[] wallMaterials;
     public string[] wallLabels = { "Wall", "Wall Alt", "Plain Blue" };
     public string sceneTitle = "Robot View ONNX Test Scene";
@@ -145,8 +148,9 @@ public class RobotViewOnnxTestBench : MonoBehaviour
     public Vector3 backWallScale = new Vector3(7f, 4f, 0.08f);
 
     [Header("Test Values")]
-    public float[] testDistances = { 0.55f, 0.85f, 1.15f, 1.55f, 2.1f };
+    public float[] testDistances = { 0.35f, 0.55f, 0.85f, 1.15f, 1.55f, 2.1f };
     public float liquidYOffset = 0.004f;
+    public float liquidXOffset = 0f;
     public float liquidScaleMultiplier = 0.35f;
     [Range(0.01f, 0.25f)] public float liquidThicknessMultiplier = 0.055f;
     public Vector2 liquidThicknessRange = new Vector2(0.025f, 0.16f);
@@ -186,6 +190,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
     RawImage robotViewImage;
     RawImage maskOverlayImage;
+    RawImage groundTruthMaskOverlayImage;
     RectTransform viewDebugOverlay;
     RectTransform expectedLiquidBox;
     RectTransform acceptedBox;
@@ -203,7 +208,9 @@ public class RobotViewOnnxTestBench : MonoBehaviour
     int lightIndex;
     float nextUiRefreshTime;
     bool showRawMaskOverlay = true;
+    bool showGroundTruthMaskOverlay;
     bool showExpectedLiquidBox = true;
+    readonly LiquidMeshGroundTruthRenderer groundTruthMaskRenderer = new LiquidMeshGroundTruthRenderer();
     bool useTrainImageMode;
     bool trainImageFrameDirty;
     int inputPreprocessVariantIndex;
@@ -279,6 +286,10 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.G)) {
             ToggleExpectedLiquidBox();
+        }
+
+        if (Input.GetKeyDown(KeyCode.H)) {
+            ToggleGroundTruthMaskOverlay();
         }
 
         if (!simpleUnitySceneMode && Input.GetKeyDown(KeyCode.T)) {
@@ -357,6 +368,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         DestroyRuntimeMaterials(runtimeLiquidMaterials);
         DestroyRuntimeMaterials(runtimePlainFloorMaterials);
         DestroyRuntimeMaterials(runtimeWallMaterials);
+        groundTruthMaskRenderer.Dispose();
     }
 
     void BuildWorld()
@@ -444,9 +456,15 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         robotCamera.farClipPlane = farClipPlane;
         robotCamera.clearFlags = CameraClearFlags.SolidColor;
         robotCamera.backgroundColor = robotCameraBackgroundColor;
-        robotCamera.allowHDR = false;
+        robotCamera.allowHDR = true;
         robotCamera.allowMSAA = robotViewTexture.antiAliasing > 1;
         robotCamera.forceIntoRenderTexture = true;
+
+        var urpCamData = cameraObject.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+        if (urpCamData == null)
+            urpCamData = cameraObject.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+        urpCamData.renderPostProcessing = true;
+        urpCamData.volumeLayerMask = -1;
 
         robotDownCamera = cameraObject.GetComponent<RobotDownCameraController>();
         if (robotDownCamera == null) {
@@ -556,6 +574,11 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         maskOverlayImage.raycastTarget = false;
         maskOverlayImage.enabled = false;
 
+        groundTruthMaskOverlayImage = CreateRawImage(viewPanel, "GroundTruthMaskOverlay", null, new Color(0.62f, 0.08f, 0.98f, 0.55f));
+        Stretch(groundTruthMaskOverlayImage.rectTransform, Vector2.zero, Vector2.one, new Vector2(18f, 18f), new Vector2(-18f, -18f));
+        groundTruthMaskOverlayImage.raycastTarget = false;
+        groundTruthMaskOverlayImage.enabled = false;
+
         viewDebugOverlay = new GameObject("RobotViewDebugOverlay").AddComponent<RectTransform>();
         viewDebugOverlay.SetParent(viewPanel, false);
         Stretch(viewDebugOverlay, Vector2.zero, Vector2.one, new Vector2(18f, 18f), new Vector2(-18f, -18f));
@@ -606,8 +629,8 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         }
 
         string hint = simpleUnitySceneMode || !showAdvancedOnnxControls
-            ? "Keys: R run, C continuous, D save debug bundle, M mask overlay, G expected box, 1/2/3 locked, arrows move liquid, </> size, / reset, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG"
-            : "Keys: Y train image mode, U next train image, B model, R run once, C continuous, P input sweep, O output sweep, N next preprocess, D save debug bundle, M raw mask on/off, G expected box, T ROI on/off, V flip output Y, I save ONNX input 512 PNG, 1/2/3 locked, arrows move liquid, </> size, / reset, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG";
+            ? "Keys: R run, C continuous, D save debug bundle, M mask overlay, H ground truth mask, G expected box, 1/2/3 locked, arrows move liquid, </> size, / reset, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG"
+            : "Keys: Y train image mode, U next train image, B model, R run once, C continuous, P input sweep, O output sweep, N next preprocess, D save debug bundle, M raw mask on/off, H ground truth mask, G expected box, T ROI on/off, V flip output Y, I save ONNX input 512 PNG, 1/2/3 locked, arrows move liquid, </> size, / reset, Q/E distance, -/= thickness, [/] threshold, F floor, W wall, L light, S save robot view PNG";
         hintText = CreateText(root, "Hints", hint, 14, FontStyle.Normal, TextAnchor.MiddleLeft);
         Anchor(hintText.rectTransform, Vector2.zero, new Vector2(1f, 0f), new Vector2(26f, 18f), new Vector2(-26f, 64f));
         RefreshRoiOverlay();
@@ -849,9 +872,40 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
     Vector3 ResolveLiquidPosition()
     {
-        float distance = testDistances != null && testDistances.Length > 0 ? testDistances[distanceIndex] : 1.15f;
-        return new Vector3(0f, liquidYOffset, cameraPosition.z + distance);
+        float d = batchDistanceOverride > 0f ? batchDistanceOverride
+            : (testDistances != null && testDistances.Length > 0 ? testDistances[distanceIndex] : 1.15f);
+        return new Vector3(liquidXOffset, liquidYOffset, cameraPosition.z + d);
     }
+
+    // ── Batch Capture API ──────────────────────────────────────────────────
+    float batchDistanceOverride = -1f;
+
+    public RenderTexture GetCaptureTexture() => robotViewTexture;
+
+    public void BatchSetFloor(int index)
+    {
+        floorIndex = Mathf.Clamp(index, 0, ResolveFloorVariantCount() - 1);
+        ApplyFloor();
+    }
+
+    /// <summary>배치 캡처 시 조명 밝기 인덱스 동기화 (0=Dark, 1=Normal, 2=Bright)</summary>
+    public void BatchSetLightIndex(int brightnessIndex)
+    {
+        lightIndex = Mathf.Clamp(brightnessIndex, 0, (lightIntensities != null ? lightIntensities.Length : 1) - 1);
+    }
+
+    public void BatchSpawnLiquid(int matIndex, float scale, float thickness, float distance, float xOff)
+    {
+        liquidIndex             = Mathf.Clamp(matIndex, 0, ResolveLiquidVariantCount() - 1);
+        liquidScaleMultiplier   = Mathf.Max(0.01f, scale);
+        liquidThicknessMultiplier = Mathf.Max(0.005f, thickness);
+        liquidXOffset           = xOff;
+        batchDistanceOverride   = Mathf.Max(0.1f, distance);
+        SpawnCurrentLiquid();
+        ApplyLiquidLightingProperties();
+    }
+
+    public void BatchResetDistance() => batchDistanceOverride = -1f;
 
     Vector3 ResolvePlacedLiquidScale()
     {
@@ -901,7 +955,7 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         Material selectedMaterial = ResolveSelectedLiquidMaterial();
         MeshRenderer[] renderers = liquid.GetComponentsInChildren<MeshRenderer>(true);
         foreach (MeshRenderer meshRenderer in renderers) {
-            if (meshRenderer.sharedMaterial == null && selectedMaterial != null) {
+            if (selectedMaterial != null) {
                 meshRenderer.sharedMaterial = selectedMaterial;
             }
 
@@ -1163,14 +1217,29 @@ public class RobotViewOnnxTestBench : MonoBehaviour
 
     void ApplyFloor()
     {
-        if (floorObject == null) {
+        if (floorObject == null) return;
+
+        int matCount = floorMaterials != null ? floorMaterials.Length : 0;
+        int plainCount = includePlainFloorMaterials ? 3 : 0;
+        bool isGameObjectFloor = floorGameObjects != null
+            && floorIndex >= matCount + plainCount
+            && (floorIndex - matCount - plainCount) < floorGameObjects.Length;
+
+        // 모든 floorGameObjects 비활성화 후 해당 것만 활성화
+        if (floorGameObjects != null)
+            foreach (var go in floorGameObjects)
+                if (go != null) go.SetActive(false);
+
+        if (isGameObjectFloor) {
+            int goIdx = floorIndex - matCount - plainCount;
+            floorGameObjects[goIdx].SetActive(true);
+            floorObject.SetActive(false); // 기본 평면 바닥 숨기기
             return;
         }
 
+        floorObject.SetActive(true); // 기본 평면 바닥 보이기
         Material material = ResolveFloorMaterial();
-        if (material == null) {
-            return;
-        }
+        if (material == null) return;
 
         Renderer floorRenderer = floorObject.GetComponent<Renderer>();
         if (floorRenderer != null) {
@@ -1291,10 +1360,8 @@ public class RobotViewOnnxTestBench : MonoBehaviour
     int ResolveFloorVariantCount()
     {
         int count = floorMaterials != null ? floorMaterials.Length : 0;
-        if (includePlainFloorMaterials) {
-            count += 3;
-        }
-
+        if (includePlainFloorMaterials) count += 3;
+        if (floorGameObjects != null) count += floorGameObjects.Length;
         return count;
     }
 
@@ -1376,7 +1443,8 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         }
 
         int index = Mathf.Clamp(lightIndex, 0, Mathf.Max(0, lightIntensities.Length - 1));
-        float exposure = Mathf.Lerp(0.36f, 1f, Mathf.InverseLerp(0.35f, 2.6f, lightIntensities[index]));
+        // 범위 확장: 어두울때 0.08 ~ 밝을때 1.0 → 조명 차이 극대화
+        float exposure = Mathf.Lerp(0.08f, 1f, Mathf.InverseLerp(0.35f, 2.6f, lightIntensities[index]));
         Renderer[] renderers = currentLiquid.GetComponentsInChildren<Renderer>(true);
         MaterialPropertyBlock block = new MaterialPropertyBlock();
         for (int i = 0; i < renderers.Length; i++) {
@@ -1959,8 +2027,14 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         trainImageFrameDirty = true;
         if (useTrainImageMode) {
             EnsureTrainImageFrame();
-        } else if (robotCamera != null) {
-            robotCamera.Render();
+            // Detector에 외부 소스 등록 (ResolveSourceTexture가 이 RT를 우선 사용)
+            if (detector != null && robotViewTexture != null)
+                detector.SetExternalSourceTexture(robotViewTexture);
+        } else {
+            if (detector != null)
+                detector.ClearExternalSourceTexture();
+            if (robotCamera != null)
+                robotCamera.Render();
         }
     }
 
@@ -2565,6 +2639,22 @@ public class RobotViewOnnxTestBench : MonoBehaviour
         RefreshUi(true);
     }
 
+    void ToggleGroundTruthMaskOverlay()
+    {
+        showGroundTruthMaskOverlay = !showGroundTruthMaskOverlay;
+        RefreshUi(true);
+    }
+
+    void SetGroundTruthMaskOverlay(Texture texture)
+    {
+        if (groundTruthMaskOverlayImage == null) {
+            return;
+        }
+
+        groundTruthMaskOverlayImage.texture = texture;
+        groundTruthMaskOverlayImage.enabled = showGroundTruthMaskOverlay && texture != null;
+    }
+
     void ToggleExpectedLiquidBox()
     {
         showExpectedLiquidBox = !showExpectedLiquidBox;
@@ -2878,11 +2968,18 @@ public class RobotViewOnnxTestBench : MonoBehaviour
             $"Raw match: {rawMatchText}\n" +
             $"Reject: {ResolveRawRejectionReason(result)}\n" +
             $"Error: {ResolveRuntimeErrorValueForUi()}\n" +
-            $"Raw overlay: {(showRawMaskOverlay ? "ON" : "OFF")}, {rawNoiseNote}\n" +
+            $"Raw overlay: {(showRawMaskOverlay ? "ON" : "OFF")}, GT mask: {(showGroundTruthMaskOverlay ? "ON" : "OFF")}, {rawNoiseNote}\n" +
             $"Runs: {detector.SuccessfulInferenceCount}/{detector.TotalInferenceCount}, FPS {detector.LastInferenceFps:0.0}";
 
         SetAcceptedBox(result.HasLiquid ? result.normalizedBounds : null);
         SetMaskOverlay(result.maskTexture);
+
+        if (showGroundTruthMaskOverlay && robotCamera != null && robotViewTexture != null) {
+            Texture2D gtMask = groundTruthMaskRenderer.Render(robotCamera, robotViewTexture.width, robotViewTexture.height);
+            SetGroundTruthMaskOverlay(gtMask);
+        } else {
+            SetGroundTruthMaskOverlay(null);
+        }
     }
 
     void RefreshRoiOverlay()
