@@ -57,7 +57,6 @@ public class SimulationManager : MonoBehaviour
     [Header("Robot")]
     public BasicRobotNavMovement robotMovement;
     public RobotDownCameraController robotDownCamera;
-    public RobotViewYoloSentisDetector robotViewYoloDetector;
     public RobotViewSegmentationSentisDetector robotViewSegmentationDetector;
 
     [Header("Segmentation")]
@@ -121,7 +120,7 @@ public class SimulationManager : MonoBehaviour
     [Min(0f)] public float failureCaptureCooldown = 2.0f;
 
     [Header("Robot Detection Loop")]
-    public bool notifyRobotControllerFromPredictions = true;
+    public bool notifyRobotControllerFromPredictions = false;
     public bool notifyRobotControllerFromGroundTruth = false;
     public bool suppressGroundTruthDetectionWhenPredictionsExist = false;
     public bool driveSegmentationInferenceFromRobotViewAnalysis = true;
@@ -717,10 +716,6 @@ public class SimulationManager : MonoBehaviour
             robotDownCamera.ApplySettings();
         }
 
-        if (robotViewYoloDetector != null && robotViewYoloDetector.runOnStart && !robotViewYoloDetector.IsInitialized) {
-            robotViewYoloDetector.Initialize();
-        }
-
         if (robotViewSegmentationDetector != null && robotViewSegmentationDetector.runOnStart) {
             if (driveSegmentationInferenceFromRobotViewAnalysis) {
                 robotViewSegmentationDetector.runContinuously = false;
@@ -798,10 +793,6 @@ public class SimulationManager : MonoBehaviour
 
         if (enableRobotCameraCapture && robotDownCamera != null) {
             robotDownCamera.ApplySettings();
-        }
-
-        if (robotViewYoloDetector != null && robotViewYoloDetector.runOnStart && !robotViewYoloDetector.IsInitialized) {
-            robotViewYoloDetector.Initialize();
         }
 
         if (robotViewSegmentationDetector != null && robotViewSegmentationDetector.runOnStart) {
@@ -1450,11 +1441,7 @@ public class SimulationManager : MonoBehaviour
 
     IReadOnlyList<YoloDetectionResult> ResolveLatestPredictionResults()
     {
-        if (robotViewYoloDetector == null) {
-            return null;
-        }
-
-        return robotViewYoloDetector.LatestDetections;
+        return null; // YOLO 제거됨 - 세그멘테이션 결과만 사용
     }
 
     RobotViewSegmentationResult ResolveLatestSegmentationResult()
@@ -1653,11 +1640,6 @@ public class SimulationManager : MonoBehaviour
     {
         BindInferenceReferences();
 
-        if (robotViewYoloDetector != null) {
-            robotViewYoloDetector.DetectionsUpdated -= HandleRobotDetectionsUpdated;
-            robotViewYoloDetector.DetectionsUpdated += HandleRobotDetectionsUpdated;
-        }
-
         if (robotViewSegmentationDetector != null) {
             robotViewSegmentationDetector.SegmentationUpdated -= HandleRobotSegmentationUpdated;
             robotViewSegmentationDetector.SegmentationUpdated += HandleRobotSegmentationUpdated;
@@ -1670,52 +1652,16 @@ public class SimulationManager : MonoBehaviour
             robotMovement = FindAnyObjectByType<BasicRobotNavMovement>();
         }
 
-        if (robotViewYoloDetector == null) {
-            robotViewYoloDetector = FindAnyObjectByType<RobotViewYoloSentisDetector>();
-        }
-
         if (robotViewSegmentationDetector == null) {
             robotViewSegmentationDetector = FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
         }
-
-        // Keep the legacy detector opt-in only so an old scene component with no model
-        // does not get auto-bound and produce misleading runtime warnings.
     }
 
     void UnbindRobotDetectionEvents()
     {
-        if (robotViewYoloDetector != null) {
-            robotViewYoloDetector.DetectionsUpdated -= HandleRobotDetectionsUpdated;
-        }
-
         if (robotViewSegmentationDetector != null) {
             robotViewSegmentationDetector.SegmentationUpdated -= HandleRobotSegmentationUpdated;
         }
-    }
-
-    void HandleRobotDetectionsUpdated(IReadOnlyList<YoloDetectionResult> detections)
-    {
-        if (!notifyRobotControllerFromPredictions || robotMovement == null) {
-            return;
-        }
-
-        IReadOnlyList<YoloDetectionResult> readyDetections = FilterDetectionsReadyForRobotStop(detections);
-        if (readyDetections.Count == 0) {
-            return;
-        }
-
-        bool accepted = robotMovement.NotifyDetection(readyDetections);
-        if (accepted) {
-            RememberRobotStopDetection(readyDetections);
-            RememberOnnxDetection(readyDetections);
-            SetRobotViewSegmentationInferenceEnabled(false);
-        }
-        if (!accepted || !autoCaptureOnRobotDetection) {
-            return;
-        }
-
-        RefreshRobotViewAnalysis(force: true);
-        CaptureRobotViewFrame();
     }
 
     void HandleRobotSegmentationUpdated(RobotViewSegmentationResult result)
@@ -2069,7 +2015,7 @@ public class SimulationManager : MonoBehaviour
         float bestIou = 0f;
         for (int i = 0; i < latestRobotViewAnalysis.detections.Count; i++) {
             Rect gtRect = ToRect(latestRobotViewAnalysis.detections[i].normalizedRect);
-            float iou = YoloDetectionPostProcessor.ComputeIou(predictedRect, gtRect);
+            float iou = DetectionUtils.ComputeIou(predictedRect, gtRect);
             if (iou > bestIou) {
                 bestIou = iou;
             }
@@ -2325,7 +2271,7 @@ public class SimulationManager : MonoBehaviour
             datasetExportWidth = ResolveDatasetExportResolution().x,
             datasetExportHeight = ResolveDatasetExportResolution().y,
             segmentationPrimary = robotViewSegmentationDetector != null && robotViewSegmentationDetector.HasValidModel,
-            yoloFallbackAvailable = robotViewYoloDetector != null && robotViewYoloDetector.HasValidModel
+            yoloFallbackAvailable = false
         };
     }
 

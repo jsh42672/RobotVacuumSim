@@ -495,7 +495,7 @@ public sealed class RobotViewDatasetCaptureService
                 }
 
                 Rect gtRect = ToRect(groundTruths[gtIndex].normalizedRect);
-                float iou = YoloDetectionPostProcessor.ComputeIou(prediction.normalizedRect, gtRect);
+                float iou = DetectionUtils.ComputeIou(prediction.normalizedRect, gtRect);
                 if (iou > predictionBestIou) {
                     predictionBestIou = iou;
                     bestGroundTruthIndex = gtIndex;
