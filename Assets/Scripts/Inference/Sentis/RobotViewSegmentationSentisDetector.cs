@@ -833,11 +833,19 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         bool hasMoreWork = false;
         int iterations = Mathf.Max(1, config.layersPerFrame);
-        for (int i = 0; i < iterations; i++) {
-            hasMoreWork = scheduleIterator.MoveNext();
-            if (!hasMoreWork) {
-                break;
+        try {
+            for (int i = 0; i < iterations; i++) {
+                hasMoreWork = scheduleIterator.MoveNext();
+                if (!hasMoreWork) {
+                    break;
+                }
             }
+        }
+        catch (Exception exception) {
+            RegisterRuntimeFailure("ONNX scheduled inference failed", exception, true);
+            DisposeRuntimeObjects();
+            nextInferenceTime = Time.time + Mathf.Max(0.2f, inferenceInterval);
+            return;
         }
 
         if (hasMoreWork) {
@@ -951,6 +959,13 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         lastCompletedRealtime = Time.realtimeSinceStartup;
         SetRuntimeStatus(parsed.HasLiquid ? "Inference OK: liquid" : "Inference OK: no liquid");
+
+        // 추론 결과 로그 (항상 출력 — 진단용)
+        {
+            float thresh = config != null ? config.probabilityThreshold : -1f;
+            float minPx  = config != null ? config.minLiquidPixelRatio  : -1f;
+            Debug.Log($"[ONNX] 추론#{totalInferenceCount} conf={parsed.confidence:F3}(thresh={thresh:F3}) rawRatio={parsed.rawLiquidPixelRatio:F5}(minPx={minPx:F5}) liquid={parsed.HasLiquid} reject={parsed.rawRejectionReason} | 누적: 액체={rawLiquidDetectionCount} 없음={rawNoLiquidDetectionCount}");
+        }
 
         if (verboseLogging) {
             Debug.Log($"{name}: segmentation updated ({parsed.modelType}, mask={parsed.width}x{parsed.height}, mIoU={parsed.metrics.meanIou:0.###}).");

@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "mcp__mcp-unity__*"
+      "mcp__mcp-unity__*",
+      "Bash(Copy-Item \"C:\\\\Projects\\\\RobotVacuumSim\\\\Assets\\\\Scripts\\\\Robot\\\\Navigation\\\\BoustrophedonNavigator.cs\" \"C:\\\\Projects\\\\RobotVacuumSim\\\\Assets\\\\Scripts\\\\Robot\\\\Navigation\\\\BoustrophedonNavigator_Backup_20260604.cs\")",
+      "mcp__UnityMCP__read_console"
     ]
   }
 }

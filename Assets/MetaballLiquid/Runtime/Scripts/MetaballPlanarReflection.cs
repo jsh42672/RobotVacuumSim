@@ -177,6 +177,7 @@ public sealed class MetaballPlanarReflection : MonoBehaviour
         reflectionCamera.enabled = false;
         reflectionCamera.cameraType = CameraType.Reflection;
         reflectionCamera.targetTexture = reflectionTexture;
+        reflectionCamera.farClipPlane = Mathf.Min(source.farClipPlane, 500f);
         reflectionCamera.depth = source.depth - 1f;
         reflectionCamera.cullingMask = reflectionMask;
         reflectionCamera.useOcclusionCulling = false;

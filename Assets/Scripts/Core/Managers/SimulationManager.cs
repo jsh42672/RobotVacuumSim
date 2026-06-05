@@ -43,6 +43,7 @@ public class SimulationManager : MonoBehaviour
 
     [Header("Floor")]
     public FloorRandomizer floorRandomizer;
+    public bool randomizeFloorOnIterationStart = true;
 
     [Header("Furniture")]
     public FurnitureRandomizer furnitureRandomizer;
@@ -95,6 +96,11 @@ public class SimulationManager : MonoBehaviour
     public bool enableModelPredictionBoundingBoxes = true;
     public float robotViewAnalysisInterval = 0.5f;
 
+    [Header("Detection Event Log")]
+    public bool enableDetectionEventLog = true;
+    public string detectionEventLogFolderName = "DetectionEventLogs";
+    public SimulationVideoRecorder videoRecorder;
+
     [Header("Robot View Dataset Capture")]
     public bool enableRobotViewDatasetCapture = false;
     public bool continuousDatasetCapture = false;
@@ -110,6 +116,9 @@ public class SimulationManager : MonoBehaviour
     public bool autoCaptureGtAlignedFrames = false;
     public string gtAlignedCaptureFolderName = "RobotViewGtAlignedCaptures";
     [Min(0f)] public float gtAlignedCaptureCooldown = 2.0f;
+    public bool autoCaptureFailureFrames = true;
+    public string failureCaptureFolderName = "RobotViewFailureCaptures";
+    [Min(0f)] public float failureCaptureCooldown = 2.0f;
 
     [Header("Robot Detection Loop")]
     public bool notifyRobotControllerFromPredictions = true;
@@ -167,6 +176,13 @@ public class SimulationManager : MonoBehaviour
     private readonly List<YoloDetectionResult> segmentationDetectionScratch = new List<YoloDetectionResult>();
     private readonly List<YoloDetectionResult> robotStopDetectionScratch = new List<YoloDetectionResult>();
 
+    private System.IO.StreamWriter _eventLogWriter;
+    private int _eventLogFrameIndex;
+    private float _eventLogSessionStartTime;
+    private string _lastFailureCapturePath;
+
+    public event System.Action<int> FailureCaptured; // 인수: 누적 캡처 수
+
     private float nextRobotViewAnalysisTime;
     private float nextRobotViewCaptureTime;
     private float lastSegmentationDebugLogTime = float.NegativeInfinity;
@@ -183,6 +199,9 @@ public class SimulationManager : MonoBehaviour
     private int debugDetectAutoCaptureCount;
     private float lastGtAlignedCaptureTime = float.NegativeInfinity;
     private int gtAlignedAutoCaptureCount;
+    private RobotViewDatasetCaptureService failureCaptureService;
+    private float lastFailureCaptureTime = float.NegativeInfinity;
+    private int failureAutoCaptureCount;
     private Rect lastSegmentationConsensusRect;
     private float lastSegmentationConsensusObservationTime = float.NegativeInfinity;
     private int segmentationConsensusHitCount;
@@ -213,6 +232,9 @@ public class SimulationManager : MonoBehaviour
         if (robotViewSegmentationDetector != null) {
             robotViewSegmentationDetector.SetInferenceEnabled(enabled);
         }
+        bool detectorEnabled = robotViewSegmentationDetector != null && robotViewSegmentationDetector.IsInferenceEnabled;
+        var activeConfig = robotViewSegmentationDetector?.config;
+        Debug.Log($"[ONNX] 추론 {(enabled ? "활성화" : "비활성화")} | allow={enabled} | inferenceEnabled={detectorEnabled} | initialized={robotViewSegmentationDetector?.IsInitialized} | slot={robotViewSegmentationDetector?.activeSlotIndex} | config={activeConfig?.name ?? "NULL"} thresh={activeConfig?.probabilityThreshold:F3} minPx={activeConfig?.minLiquidPixelRatio:F5}");
     }
 
     public void ResetRobotViewSegmentationRuntimeStats()
@@ -233,9 +255,9 @@ public class SimulationManager : MonoBehaviour
             return false;
         }
 
-        if (robotMovement != null && robotMovement.IsLiquidCurrentlyDetected) {
-            return false;
-        }
+        // IsLiquidCurrentlyDetected 체크 제거:
+        // ONNX 감지 성공 시 SetRobotViewSegmentationInferenceEnabled(false)로 명시적 중단하므로 중복.
+        // Proximity 정지 중에도 추론이 계속 실행되어야 하므로 해당 체크를 제거함.
 
         return true;
     }
@@ -309,6 +331,7 @@ public class SimulationManager : MonoBehaviour
 
     void OnDisable()
     {
+        CloseDetectionEventLog();
         if (debugLogSegmentationDetectionsWithoutStoppingRobot) {
             Debug.Log(
                 $"[SegFormer][Lifecycle] OnDisable active={gameObject.activeInHierarchy} enabled={enabled} " +
@@ -397,6 +420,9 @@ public class SimulationManager : MonoBehaviour
         }
 
         BindRobotMovementLifecycle();
+        // 영상 녹화 시작
+        if (videoRecorder != null && videoRecorder.autoRecordOnSimulationStart)
+            videoRecorder.StartRecording(System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss"));
         StartCoroutine(SimulationLoop());
     }
 
@@ -406,6 +432,8 @@ public class SimulationManager : MonoBehaviour
         isRunning = false;
         StopAllCoroutines();
         iterationCompletionRequested = false;
+        CloseDetectionEventLog();
+        if (videoRecorder != null && videoRecorder.IsRecording) videoRecorder.StopRecording();
         Debug.Log("[SIM] Simulation stopped by user.");
     }
 
@@ -431,6 +459,8 @@ public class SimulationManager : MonoBehaviour
         }
 
         isRunning = false;
+        CloseDetectionEventLog();
+        if (videoRecorder != null && videoRecorder.IsRecording) videoRecorder.StopRecording();
         Debug.Log("[SIM] Simulation complete.");
     }
 
@@ -443,8 +473,8 @@ public class SimulationManager : MonoBehaviour
         // (이전 이터레이션에서 탐지 성공 후 false로 설정됐을 수 있음)
         SetRobotViewSegmentationInferenceEnabled(true);
 
-        RandomizeLighting();
-        RandomizeFloor();
+        if (applyLightingOnStart) RandomizeLighting();
+        RandomizeFloorIfAllowed();
 
         // NavMesh를 가구 스폰 전에 베이크 → 가구 콜라이더가 NavMesh를 블로킹하지 않음
         // (가구 회피는 LIDAR 시스템에 위임)
@@ -582,6 +612,13 @@ public class SimulationManager : MonoBehaviour
         }
     }
 
+    void RandomizeFloorIfAllowed()
+    {
+        if (randomizeFloorOnIterationStart) {
+            RandomizeFloor();
+        }
+    }
+
     public void RandomizeFurniture()
     {
         if (furnitureRandomizer != null) {
@@ -661,7 +698,7 @@ public class SimulationManager : MonoBehaviour
                 RandomizeLighting();
             }
 
-            RandomizeFloor();
+            RandomizeFloorIfAllowed();
 
             if (spawnFurnitureOnStart) {
                 RandomizeFurniture();
@@ -729,7 +766,7 @@ public class SimulationManager : MonoBehaviour
             }
             RandomizeLighting();
             yield return null;
-            RandomizeFloor();
+            RandomizeFloorIfAllowed();
             yield return null;
             RandomizeFurniture();
             yield return null;
@@ -741,7 +778,7 @@ public class SimulationManager : MonoBehaviour
             if (applyLightingOnStart) {
                 RandomizeLighting();
             }
-            RandomizeFloor();
+            RandomizeFloorIfAllowed();
             yield return null;
 
             if (spawnFurnitureOnStart) {
@@ -927,6 +964,39 @@ public class SimulationManager : MonoBehaviour
         Debug.Log(
             $"[SegFormer][Capture] Saved debug-detect bundle #{debugDetectAutoCaptureCount} to {debugDetectCaptureService.SessionDirectory} " +
             $"(gtCount={groundTruthCount}, segmentationMask={hasSegmentationMask})");
+    }
+
+    void TryCaptureFailureFrame(RobotViewSegmentationResult result)
+    {
+        if (!autoCaptureFailureFrames) return;
+        if (Time.unscaledTime - lastFailureCaptureTime < Mathf.Max(0f, failureCaptureCooldown)) return;
+
+        // GT: 카메라에 실제로 보이는 액체 목록
+        RobotViewAnalysisResult gtResult = robotViewSegmentationDetector != null
+            ? robotViewSegmentationDetector.LatestGroundTruthForLatestResult
+            : null;
+        int gtCount = gtResult != null && gtResult.detections != null ? gtResult.detections.Count : 0;
+        if (gtCount == 0) return; // 카메라에 액체 없음 → 실패 상황 아님
+
+        // ONNX가 감지했으면 실패 아님
+        if (result != null && result.HasLiquid) return;
+
+        CaptureRobotViewFrameInternal(
+            ref failureCaptureService,
+            failureCaptureFolderName,
+            "[Failure][Capture] Failure capture session started:",
+            gtResult,
+            null,
+            result);
+
+        if (failureCaptureService == null) return;
+
+        lastFailureCaptureTime = Time.unscaledTime;
+        failureAutoCaptureCount++;
+        if (failureCaptureService != null)
+            _lastFailureCapturePath = failureCaptureService.SessionDirectory;
+        Debug.Log($"[Failure][Capture] 실패 캡처 #{failureAutoCaptureCount} 저장 (GT 액체={gtCount}개, ONNX 감지=없음)");
+        FailureCaptured?.Invoke(failureAutoCaptureCount);
     }
 
     void TryCaptureGtAlignedFrame()
@@ -1131,6 +1201,12 @@ public class SimulationManager : MonoBehaviour
             && hasSegmentationDetector
             && hasValidSegmentationModel) {
             robotViewSegmentationDetector.RunInference(latestRobotViewAnalysis);
+        }
+        else if (!canRunSegmentation || !hasSegmentationDetector || !hasValidSegmentationModel) {
+            // 추론 차단 원인 주기적 로그 (매 5초)
+            if (Mathf.FloorToInt(Time.time) % 5 == 0 && Time.time - Mathf.Floor(Time.time) < 0.05f) {
+                Debug.LogWarning($"[ONNX] 추론 차단: drive={driveSegmentationInferenceFromRobotViewAnalysis} canRun={canRunSegmentation} hasDetector={hasSegmentationDetector} validModel={hasValidSegmentationModel} allow={allowRobotViewSegmentationInference}");
+            }
         }
 
         nextRobotViewAnalysisTime = Time.time + Mathf.Max(0.02f, robotViewAnalysisInterval);
@@ -1656,6 +1732,9 @@ public class SimulationManager : MonoBehaviour
         if (debugLogSegmentationDetectionsWithoutStoppingRobot && notifyRobotControllerFromPredictions && robotMovement == null && result != null && result.HasLiquid) {
             Debug.LogWarning("[SegFormer][Filter] robotMovement reference is null during segmentation handling.");
         }
+
+        TryCaptureFailureFrame(result);
+        WriteDetectionEventLog(result);
 
         if (!notifyRobotControllerFromPredictions || robotMovement == null || result == null || !result.HasLiquid) {
             return;
@@ -2276,5 +2355,76 @@ public class SimulationManager : MonoBehaviour
         int width = Mathf.Max(1, datasetExportResolution.x);
         int height = Mathf.Max(1, datasetExportResolution.y);
         return new Vector2Int(width, height);
+    }
+
+    // ── Detection Event Log ────────────────────────────────────────────
+
+    void WriteDetectionEventLog(RobotViewSegmentationResult result)
+    {
+        if (!enableDetectionEventLog) return;
+
+        // 로그 파일 lazy 초기화
+        if (_eventLogWriter == null) {
+            string sessionId = System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+            string dir = System.IO.Path.Combine(
+                Application.dataPath, "StreamingAssets", "Logs", detectionEventLogFolderName, sessionId);
+            System.IO.Directory.CreateDirectory(dir);
+            string path = System.IO.Path.Combine(dir, "detection_events.csv");
+            _eventLogWriter = new System.IO.StreamWriter(path, false, System.Text.Encoding.UTF8);
+            _eventLogWriter.WriteLine(
+                "frame_index,elapsed_sec,sim_time_sec," +
+                "robot_pos_x,robot_pos_y,robot_pos_z," +
+                "gt_count,gt_pixel_ratio," +
+                "onnx_detected,onnx_confidence,onnx_pixel_ratio," +
+                "miou,precision,recall," +
+                "detection_success,is_failure," +
+                "capture_path");
+            _eventLogSessionStartTime = Time.unscaledTime;
+            _eventLogFrameIndex = 0;
+            Debug.Log($"[EventLog] 감지 이벤트 로그 시작: {path}");
+        }
+
+        // GT 정보
+        RobotViewAnalysisResult gt = robotViewSegmentationDetector != null
+            ? robotViewSegmentationDetector.LatestGroundTruthForLatestResult : null;
+        int gtCount = gt != null && gt.detections != null ? gt.detections.Count : 0;
+        float gtPixelRatio = result != null && result.hasGroundTruthMetrics
+            ? result.metrics.groundTruthLiquidPixelRatio : 0f;
+
+        bool onnxDetected = result != null && result.HasLiquid;
+        float confidence = result != null ? result.confidence : 0f;
+        float onnxPixelRatio = result != null && result.hasGroundTruthMetrics
+            ? result.metrics.predictedLiquidPixelRatio : 0f;
+        float miou = result != null && result.hasGroundTruthMetrics ? result.metrics.meanIou : 0f;
+        float precision = result != null && result.hasGroundTruthMetrics ? result.metrics.precision : 0f;
+        float recall = result != null && result.hasGroundTruthMetrics ? result.metrics.recall : 0f;
+
+        bool success = gtCount > 0 && onnxDetected;
+        bool failure = gtCount > 0 && !onnxDetected;
+
+        Vector3 pos = robotMovement != null ? robotMovement.transform.position : Vector3.zero;
+        float elapsed = Time.unscaledTime - _eventLogSessionStartTime;
+
+        string capturePath = failure ? (_lastFailureCapturePath ?? "") : "";
+
+        _eventLogWriter.WriteLine(
+            $"{_eventLogFrameIndex},{elapsed:F2},{Time.time:F2}," +
+            $"{pos.x:F2},{pos.y:F2},{pos.z:F2}," +
+            $"{gtCount},{gtPixelRatio:F4}," +
+            $"{(onnxDetected ? 1 : 0)},{confidence:F3},{onnxPixelRatio:F4}," +
+            $"{miou:F3},{precision:F3},{recall:F3}," +
+            $"{(success ? 1 : 0)},{(failure ? 1 : 0)}," +
+            $"{capturePath}");
+        _eventLogWriter.Flush();
+        _eventLogFrameIndex++;
+    }
+
+    void CloseDetectionEventLog()
+    {
+        if (_eventLogWriter == null) return;
+        _eventLogWriter.Flush();
+        _eventLogWriter.Close();
+        _eventLogWriter = null;
+        Debug.Log($"[EventLog] 감지 이벤트 로그 저장 완료 ({_eventLogFrameIndex}건)");
     }
 }

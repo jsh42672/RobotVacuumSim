@@ -414,7 +414,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MetaballLiquidFloorContact
   floorRenderer: {fileID: 0}
   autoFindFloor: 1
-  floorContactOffset: 0
+  floorContactOffset: -0.0194
   constrainWorldThickness: 1
   targetWorldThickness: 0.045
   applyInEditMode: 1

@@ -27,8 +27,8 @@ MonoBehaviour:
   useColorTemperature: 1
   colorTemperature: 3100.0
   intensity: 0.3
-  ambientLightColor: {r: 0.42, g: 0.42, b: 0.42, a: 1}
-  ambientIntensity: 1
+  ambientLightColor: {r: 0.02, g: 0.02, b: 0.02, a: 1}
+  ambientIntensity: 0
   fogColor: {r: 0.85, g: 0.88, b: 0.92, a: 1}
   enableFog: 0
   randomizeLocalLights: 0
