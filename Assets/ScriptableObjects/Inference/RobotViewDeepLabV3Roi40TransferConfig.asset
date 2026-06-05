@@ -20,7 +20,7 @@ MonoBehaviour:
   autoDetectInputResolution: 0
   fallbackInputResolution: {x: 512, y: 512}
   useManualScheduling: 1
-  layersPerFrame: 8
+  layersPerFrame: 9999
   inputChannelOrder: 0
   inputValueMode: 0
   imageNetMean: {x: 0.485, y: 0.456, z: 0.406}
@@ -48,8 +48,8 @@ MonoBehaviour:
   maxLiquidPixelRatio: 0.35
   maxDetectionBoundsArea: 0.6
   maxDetectionAspectRatio: 11
-  detectionEdgeRejectMargin: 0.012
-  detectionBottomRejectMargin: 0.06
+  detectionEdgeRejectMargin: 0.005
+  detectionBottomRejectMargin: 0.02
   iouSuccessThreshold: 0.9
   groundTruthAlphaThreshold: 0.02
   requireGroundTruthCoverage: 0

@@ -11,15 +11,29 @@ public class DisableMainCameraAtRuntime : MonoBehaviour
 {
     private void Awake()
     {
+        // Edit Mode에서 호출되는 경우 무시 (Domain Reload 설정에 따라 발생 가능)
+        if (!Application.isPlaying) return;
+
         var cam = GetComponent<Camera>();
         if (cam != null)
-        {
             cam.enabled = false;
+    }
+
+    /// <summary>
+    /// Edit Mode에서 Main Camera가 항상 활성화 상태를 유지하도록 보장.
+    /// </summary>
+    private void OnValidate()
+    {
 #if UNITY_EDITOR
-            // 에디터 콘솔 경고 억제를 위해 태그 제거
-            if (gameObject.CompareTag("MainCamera"))
-                gameObject.tag = "Untagged";
-#endif
+        if (!Application.isPlaying)
+        {
+            var cam = GetComponent<Camera>();
+            if (cam != null && !cam.enabled)
+            {
+                cam.enabled = true;
+                Debug.Log("[DisableMainCameraAtRuntime] Edit Mode에서 카메라 활성화 복구");
+            }
         }
+#endif
     }
 }
