@@ -8,7 +8,7 @@ public sealed class MetaballLiquidFloorContact : MonoBehaviour
     [Header("Floor Contact")]
     [SerializeField] private Renderer floorRenderer;
     [SerializeField] private bool autoFindFloor = true;
-    [SerializeField, Range(0f, 0.02f)] private float floorContactOffset = 0.0008f;
+    [SerializeField, Range(-0.025f, 0.02f)] private float floorContactOffset = 0.0008f;
 
     [Header("Liquid Thickness")]
     [SerializeField] private bool constrainWorldThickness = true;
@@ -49,11 +49,21 @@ public sealed class MetaballLiquidFloorContact : MonoBehaviour
         }
     }
 
+    public float ContactOffset
+    {
+        get => floorContactOffset;
+        set
+        {
+            floorContactOffset = Mathf.Clamp(value, -0.025f, 0.02f);
+            ApplyContact();
+        }
+    }
+
     public void Configure(Renderer floor, float worldThickness, float contactOffset)
     {
         floorRenderer = floor;
         targetWorldThickness = Mathf.Clamp(worldThickness, 0.005f, 0.16f);
-        floorContactOffset = Mathf.Clamp(contactOffset, 0f, 0.02f);
+        floorContactOffset = Mathf.Clamp(contactOffset, -0.025f, 0.02f);
         constrainWorldThickness = true;
         ApplyContact();
     }

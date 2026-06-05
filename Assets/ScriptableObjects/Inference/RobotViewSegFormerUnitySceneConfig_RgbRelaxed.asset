@@ -17,7 +17,7 @@ MonoBehaviour:
   modelType: 0
   backend: 0
   inputResolution: {x: 512, y: 512}
-  autoDetectInputResolution: 1
+  autoDetectInputResolution: 0
   fallbackInputResolution: {x: 512, y: 512}
   useManualScheduling: 1
   layersPerFrame: 8
@@ -27,10 +27,13 @@ MonoBehaviour:
   imageNetStd: {x: 0.229, y: 0.224, z: 0.225}
   inputGamma: 1
   inputContrast: 1
+  applyLensDistortion: 0
+  lensBarrelK1: -0.18
+  chromaticAberration: 0.012
   useRoiLetterboxPreprocessing: 1
   roiTopRemoveRatio: 0.4
   letterboxFillColor: {r: 0, g: 0, b: 0, a: 1}
-  generateSourceResolutionMaskTexture: 1
+  generateSourceResolutionMaskTexture: 0
   computeGroundTruthMetrics: 1
   outputName: liquid_prob
   autoDetectOutputLayout: 1
@@ -39,8 +42,8 @@ MonoBehaviour:
   outputIsClassIndexMask: 0
   flipVerticalOutput: 0
   liquidClassIndex: 1
-  probabilityThreshold: 0.54
-  minLiquidPixelRatio: 0.002
+  probabilityThreshold: 0.1
+  minLiquidPixelRatio: 0.005
   filterSegmentationComponents: 1
   maxLiquidPixelRatio: 0.18
   maxDetectionBoundsArea: 0.32
@@ -49,4 +52,6 @@ MonoBehaviour:
   detectionBottomRejectMargin: 0.06
   iouSuccessThreshold: 0.9
   groundTruthAlphaThreshold: 0.02
+  requireGroundTruthCoverage: 0
+  minGroundTruthCoverageRatio: 0.15
   maskOverlayColor: {r: 0.1, g: 0.95, b: 0.45, a: 0.42}

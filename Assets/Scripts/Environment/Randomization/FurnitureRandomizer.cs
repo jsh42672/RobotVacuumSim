@@ -66,11 +66,11 @@ public class FurnitureRandomizer : MonoBehaviour
                     float z = Random.Range(minZ, maxZ);
                     Vector3 candidate = new Vector3(x, 0f, z);
 
-                    if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas)) {
-                        continue;
-                    }
-
-                    Vector3 position = new Vector3(hit.position.x, 0f, hit.position.z);
+                    Vector3 position;
+                    if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas))
+                        position = new Vector3(hit.position.x, 0f, hit.position.z);
+                    else
+                        position = new Vector3(candidate.x, 0f, candidate.z);
 
                     bool tooClose = false;
                     foreach (Vector3 placedPosition in placedPositions) {

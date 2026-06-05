@@ -44,6 +44,16 @@ public class LightingManager : MonoBehaviour
     public Vector2 neutralTemperatureRange = new Vector2(5000f, 5700f);
     public Vector2 coolTemperatureRange = new Vector2(6500f, 7600f);
 
+    [Header("Global Brightness & Color Temperature")]
+    [Range(0f, 1f)] public float globalBrightnessScale = 1f;
+    // 1000K=촛불(진한주황) / 4500K=주백색(중앙) / 10000K=맑은하늘(강한파랑)
+    [Range(1000f, 10000f)] public float globalColorTemperature = 4500f;
+    public bool overrideColorTemperature = false;
+
+    [Header("Robot Headlight")]
+    public Light robotHeadLight;
+    [Range(0f, 5f)] public float robotHeadLightIntensity = 1.8f;
+
     [Header("Liquid Sync")]
     public bool synchronizeLiquidAppearance = true;
     [Range(0.5f, 1.5f)] public float randomLiquidBrightnessJitter = 0.08f;
@@ -63,6 +73,9 @@ public class LightingManager : MonoBehaviour
     private float appliedFrozenProxyOpacityMultiplier = 1f;
     private readonly List<Light> generatedLocalLights = new List<Light>();
     private readonly List<float> realtimeLightBaseIntensities = new List<float>();
+    private readonly Dictionary<Light, float> capturedBaseIntensities = new Dictionary<Light, float>();
+    private float capturedBaseAmbientIntensity = 1f;
+    private Color capturedBaseAmbientColor = Color.white;
 
     void Awake()
     {
@@ -150,7 +163,69 @@ public class LightingManager : MonoBehaviour
         ApplyLiquidLightingFromRandomizedValues(profile);
         ApplyRandomLocalLights(profile);
         ApplyTemperatureToGeneratedLights(appliedColorTemperature, TemperatureModeTint(appliedTemperatureMode, appliedColorTemperature));
-        ApplyCurrentLiquidLighting();
+        ClearLiquidPropertyBlocks();
+        CaptureBaseIntensities();
+        ApplyGlobalBrightness(globalBrightnessScale);
+    }
+
+    void CaptureBaseIntensities()
+    {
+        capturedBaseIntensities.Clear();
+        Light[] allLights = FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        for (int i = 0; i < allLights.Length; i++) {
+            if (allLights[i] != null)
+                capturedBaseIntensities[allLights[i]] = allLights[i].intensity;
+        }
+        capturedBaseAmbientIntensity = RenderSettings.ambientIntensity;
+        capturedBaseAmbientColor = RenderSettings.ambientLight;
+    }
+
+    public void ApplyGlobalBrightness(float scale)
+    {
+        globalBrightnessScale = Mathf.Clamp01(scale);
+        foreach (var pair in capturedBaseIntensities) {
+            if (pair.Key != null)
+                pair.Key.intensity = pair.Value * globalBrightnessScale;
+        }
+        // 앰비언트는 프로파일 값을 직접 사용 (capturedBase는 Dark 프로파일 등에서 오염될 수 있음)
+        SynchronizeProfileAliases();
+        LightingProfile p = activeProfile != null ? activeProfile : profile;
+        if (p != null) {
+            RenderSettings.ambientLight = p.ambientLightColor * globalBrightnessScale;
+            RenderSettings.ambientIntensity = p.ambientIntensity * globalBrightnessScale;
+        } else {
+            RenderSettings.ambientLight = capturedBaseAmbientColor * globalBrightnessScale;
+            RenderSettings.ambientIntensity = capturedBaseAmbientIntensity * globalBrightnessScale;
+        }
+        RenderSettings.reflectionIntensity = globalBrightnessScale;
+        DynamicGI.UpdateEnvironment();
+        ScaleLiquidReflectionStrength(globalBrightnessScale);
+    }
+
+    public void ApplyGlobalColorTemperature(float kelvin)
+    {
+        globalColorTemperature = Mathf.Clamp(kelvin, 1000f, 10000f);
+        Color temperatureTint = TemperatureModeTint(LightingTemperatureMode.Neutral, globalColorTemperature);
+        Light[] allLights = FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        for (int i = 0; i < allLights.Length; i++) {
+            Light light = allLights[i];
+            if (light == null) continue;
+            light.useColorTemperature = true;
+            light.colorTemperature = globalColorTemperature;
+            light.color = temperatureTint;
+        }
+        ApplyTemperatureToEnvironment(activeProfile != null ? activeProfile : profile, temperatureTint);
+        DynamicGI.UpdateEnvironment();
+    }
+
+    void OnValidate()
+    {
+        // 에디터/플레이 모두 작동 — 기준값 없으면 지금 씬 상태로 캡처
+        if (capturedBaseIntensities.Count == 0)
+            CaptureBaseIntensities();
+        ApplyGlobalBrightness(globalBrightnessScale);
+        if (overrideColorTemperature)
+            ApplyGlobalColorTemperature(globalColorTemperature);
     }
 
     public void ApplyTemperatureMode(LightingTemperatureMode mode)
@@ -183,10 +258,7 @@ public class LightingManager : MonoBehaviour
         ApplyTemperatureToGeneratedLights(appliedColorTemperature, temperatureTint);
         ApplyTemperatureToEnvironment(currentProfile, temperatureTint);
 
-        if (currentProfile != null) {
-            ApplyLiquidLightingFromRandomizedValues(currentProfile);
-            ApplyCurrentLiquidLighting();
-        }
+        ApplyLiquidTemperatureTintOnly(appliedColorTemperature, currentProfile);
     }
 
     public void ApplyManualPrimaryIntensity(float intensity, bool refreshLiquidAppearance = false)
@@ -265,6 +337,46 @@ public class LightingManager : MonoBehaviour
 
     [ContextMenu("Test Randomize")]
     public void TestRandomize() => RandomizeLighting();
+
+    [ContextMenu("Turn Lights Off")]
+    public void TurnLightsOff() => SetLightsEnabled(false);
+
+    [ContextMenu("Turn Lights On")]
+    public void TurnLightsOn() => SetLightsEnabled(true);
+
+    public void SetLightsEnabled(bool enabled)
+    {
+        if (enabled) {
+            // 끄기 전 scale이 너무 낮으면 1로 복원
+            if (globalBrightnessScale < 0.01f)
+                globalBrightnessScale = 1f;
+            if (capturedBaseIntensities.Count == 0)
+                CaptureBaseIntensities();
+            ApplyGlobalBrightness(globalBrightnessScale);
+        }
+        else {
+            ApplyGlobalBrightness(0f);
+        }
+    }
+
+    public bool IsRobotHeadLightOn => robotHeadLight != null && robotHeadLight.enabled;
+
+    public void SetRobotHeadLight(bool on)
+    {
+        if (robotHeadLight == null) {
+            // 씬에서 자동 탐색
+            var robot = UnityEngine.Object.FindObjectOfType<BasicRobotNavMovement>();
+            if (robot != null) {
+                Transform t = robot.transform.Find("RobotHeadLight");
+                if (t != null) robotHeadLight = t.GetComponent<Light>();
+            }
+        }
+        if (robotHeadLight == null) return;
+        robotHeadLight.enabled = on;
+        robotHeadLight.intensity = robotHeadLightIntensity;
+    }
+
+    public void ToggleRobotHeadLight() => SetRobotHeadLight(!IsRobotHeadLightOn);
 
     public void ApplyProfile(LightingProfile p)
     {
@@ -371,6 +483,18 @@ public class LightingManager : MonoBehaviour
         }
     }
 
+    public void ScaleAllSecondaryLightsByBrightness(float normalizedBrightness)
+    {
+        float s = Mathf.Clamp01(normalizedBrightness);
+        if (capturedBaseIntensities.Count == 0)
+            CaptureBaseIntensities();
+        Light primary = primaryLight;
+        foreach (var pair in capturedBaseIntensities) {
+            if (pair.Key == null || pair.Key == primary) continue;
+            pair.Key.intensity = pair.Value * s;
+        }
+    }
+
     void ApplyIntensityToRealtimeLights(float primaryIntensity)
     {
         EnsureRealtimeLightBindings();
@@ -416,6 +540,7 @@ public class LightingManager : MonoBehaviour
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
         RenderSettings.ambientLight = p.ambientLightColor;
         RenderSettings.ambientIntensity = p.ambientIntensity;
+        RenderSettings.reflectionIntensity = p.ambientIntensity > 0f ? Mathf.Clamp01(p.ambientIntensity) : 0f;
         RenderSettings.fog = p.enableFog;
         RenderSettings.fogColor = p.fogColor;
     }
@@ -639,11 +764,71 @@ public class LightingManager : MonoBehaviour
         appliedFrozenProxyOpacityMultiplier = Mathf.Clamp(profile.frozenProxyOpacityMultiplier * Mathf.Lerp(0.95f, 1.08f, randomOpacityScale), 0.1f, 2f);
     }
 
+    void ScaleLiquidReflectionStrength(float scale)
+    {
+        GameObject[] liquidObjects;
+        try { liquidObjects = GameObject.FindGameObjectsWithTag("Liquid"); }
+        catch (UnityException) { return; }
+        for (int i = 0; i < liquidObjects.Length; i++) {
+            if (liquidObjects[i] == null) continue;
+            Renderer[] renderers = liquidObjects[i].GetComponentsInChildren<Renderer>(true);
+            for (int r = 0; r < renderers.Length; r++) {
+                Renderer rend = renderers[r];
+                if (rend == null || rend.sharedMaterial == null) continue;
+                Material mat = rend.sharedMaterial;
+                MaterialPropertyBlock block = new MaterialPropertyBlock();
+                rend.GetPropertyBlock(block);
+                // 반사 강도: scale^1.5
+                if (mat.HasProperty("_ReflectionStr"))
+                    block.SetFloat("_ReflectionStr", mat.GetFloat("_ReflectionStr") * Mathf.Pow(scale, 1.5f));
+                // 엣지 흰색 floor: scale^2 (어두울수록 mainLightColor로)
+                if (mat.HasProperty("_LowLightEdgeWhiteFloor"))
+                    block.SetFloat("_LowLightEdgeWhiteFloor", mat.GetFloat("_LowLightEdgeWhiteFloor") * scale * scale);
+                // 저조도 엣지 가시성: scale^0.7
+                if (mat.HasProperty("_LowLightEdgeVisibility"))
+                    block.SetFloat("_LowLightEdgeVisibility", mat.GetFloat("_LowLightEdgeVisibility") * Mathf.Pow(scale, 0.7f));
+                // FresnelMax 스케일 → lightIndependentAlpha의 baseEdgeAlpha를 줄임
+                // FresnelMin보다 낮아지지 않도록 보호
+                if (mat.HasProperty("_FresnelMax") && mat.HasProperty("_FresnelMin")) {
+                    float baseMax = mat.GetFloat("_FresnelMax");
+                    float baseMin = mat.GetFloat("_FresnelMin");
+                    float scaledMax = Mathf.Max(baseMin, baseMax * Mathf.Pow(scale, 0.8f));
+                    block.SetFloat("_FresnelMax", scaledMax);
+                }
+                rend.SetPropertyBlock(block);
+            }
+        }
+    }
+
+    void ClearLiquidPropertyBlocks()
+    {
+        GameObject[] liquidObjects;
+        try { liquidObjects = GameObject.FindGameObjectsWithTag("Liquid"); }
+        catch (UnityException) { return; }
+        for (int i = 0; i < liquidObjects.Length; i++) {
+            if (liquidObjects[i] == null) continue;
+            Renderer[] renderers = liquidObjects[i].GetComponentsInChildren<Renderer>(true);
+            for (int r = 0; r < renderers.Length; r++) {
+                if (renderers[r] != null)
+                    renderers[r].SetPropertyBlock(new MaterialPropertyBlock());
+            }
+        }
+    }
+
+    void ApplyLiquidTemperatureTintOnly(float kelvin, LightingProfile fallbackProfile = null)
+    {
+        float normalized = Mathf.InverseLerp(2700f, 7500f, kelvin);
+        Color temperatureTint = Color.Lerp(new Color(1f, 0.84f, 0.72f, 1f), new Color(0.84f, 0.93f, 1f, 1f), normalized);
+        LightingProfile p = activeProfile != null ? activeProfile : (fallbackProfile != null ? fallbackProfile : profile);
+        appliedLiquidTint = p != null ? MultiplyColors(p.liquidTint, temperatureTint) : temperatureTint;
+        ApplyCurrentLiquidLighting();
+    }
+
     void ApplyCurrentLiquidLighting()
     {
-        if (!synchronizeLiquidAppearance || activeProfile == null) {
-            return;
-        }
+        if (!synchronizeLiquidAppearance) return;
+        LightingProfile effectiveProfile = activeProfile != null ? activeProfile : profile;
+        if (effectiveProfile == null) return;
 
         GameObject[] liquidObjects;
         try {
@@ -668,11 +853,11 @@ public class LightingManager : MonoBehaviour
 
                 MaterialPropertyBlock block = new MaterialPropertyBlock();
                 renderer.GetPropertyBlock(block);
-                block.SetColor("_LiquidLightingTint", activeProfile.affectLiquids ? appliedLiquidTint : Color.white);
-                block.SetFloat("_LiquidLightingBrightness", activeProfile.affectLiquids ? appliedLiquidBrightness : 1f);
-                block.SetFloat("_LiquidLightingOpacityMultiplier", activeProfile.affectLiquids ? appliedLiquidOpacityMultiplier : 1f);
-                block.SetFloat("_LiquidLightingSpecularBoost", activeProfile.affectLiquids ? appliedLiquidSpecularBoost : 1f);
-                block.SetFloat("_LiquidSceneExposure", activeProfile.affectLiquids ? appliedLiquidSceneExposure : 1f);
+                block.SetColor("_LiquidLightingTint", effectiveProfile.affectLiquids ? appliedLiquidTint : Color.white);
+                block.SetFloat("_LiquidLightingBrightness", effectiveProfile.affectLiquids ? appliedLiquidBrightness : 1f);
+                block.SetFloat("_LiquidLightingOpacityMultiplier", effectiveProfile.affectLiquids ? appliedLiquidOpacityMultiplier : 1f);
+                block.SetFloat("_LiquidLightingSpecularBoost", effectiveProfile.affectLiquids ? appliedLiquidSpecularBoost : 1f);
+                block.SetFloat("_LiquidSceneExposure", effectiveProfile.affectLiquids ? appliedLiquidSceneExposure : 1f);
                 renderer.SetPropertyBlock(block);
             }
         }

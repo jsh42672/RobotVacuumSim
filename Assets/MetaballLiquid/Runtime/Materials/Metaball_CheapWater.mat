@@ -51,7 +51,7 @@ Material:
     - _Alpha: 0
     - _AlphaCompensation: 0.006
     - _BackgroundContrast: 0.44
-    - _BodyAlpha: 0.536
+    - _BodyAlpha: 0
     - _BodyColorBlend: 0
     - _BodyColorOverlay: 0.295
     - _BodyTintStrength: 0
@@ -78,16 +78,16 @@ Material:
     - _EdgeShadowStrength: 0
     - _EnvironmentReflectionStrength: 0
     - _FresnelAlpha: 0
-    - _FresnelMax: 0.28
-    - _FresnelMin: 0.01
+    - _FresnelMax: 1
+    - _FresnelMin: 0.763
     - _FresnelPower: 2.15
     - _FresnelStrength: 0
-    - _GlintCoverage: 0.035
-    - _GlintEdgeBias: 0.82
+    - _GlintCoverage: 0.11
+    - _GlintEdgeBias: 0.345
     - _GlintScale: 36
-    - _GlintSharpness: 34
-    - _GlintStrength: 1.5
-    - _GlintWhiteFloor: 1
+    - _GlintSharpness: 34.6
+    - _GlintStrength: 0
+    - _GlintWhiteFloor: 0.951
     - _GrazingAlphaBoost: 0.42
     - _GrazingHighlight: 1.15
     - _HeightCenter: 0.48
@@ -105,10 +105,10 @@ Material:
     - _LiquidLightingOpacityMultiplier: 1
     - _LiquidLightingSpecularBoost: 1
     - _LiquidSceneExposure: 1
-    - _LowLightBodyAlpha: 0.3
-    - _LowLightEdgeVisibility: 0.4
+    - _LowLightBodyAlpha: 0.209
+    - _LowLightEdgeVisibility: 0.606
     - _LowLightEdgeWhiteFloor: 1
-    - _LowLightReflectionFloor: 0.9
+    - _LowLightReflectionFloor: 0.598
     - _MeniscusAlpha: 0.485
     - _MeniscusHighlight: 0.405
     - _MicroNormalStrength: 0
@@ -118,22 +118,22 @@ Material:
     - _MinReflBrightness: 0
     - _NormalNoiseScale: 5.2
     - _NormalNoiseStr: 0.01
-    - _NormalSmoothing: 0.74
+    - _NormalSmoothing: 0.826
     - _NormalStrength: 0
     - _NormalTiling: 0.85
-    - _PlanarReflectionDistortion: 0.012
-    - _PlanarReflectionEnabled: 1
-    - _PlanarReflectionStrength: 0.25
+    - _PlanarReflectionDistortion: 0.437
+    - _PlanarReflectionEnabled: 0.544
+    - _PlanarReflectionStrength: 0.96
     - _PomDepth: 0.03
     - _PomSteps: 18
     - _PomStrength: 0.55
-    - _ReflectedHighlightSoftness: 0.18
-    - _ReflectedHighlightThreshold: 0.4
+    - _ReflectedHighlightSoftness: 0.321
+    - _ReflectedHighlightThreshold: 1.202
     - _ReflectionBodySuppression: 0
     - _ReflectionColorSaturation: 0.38
     - _ReflectionContrast: 0
     - _ReflectionDebugMode: 0
-    - _ReflectionHighlightIsolation: 0
+    - _ReflectionHighlightIsolation: 1
     - _ReflectionRippleScale: 0
     - _ReflectionRippleStrength: 0
     - _ReflectionRoughness: 0
@@ -157,7 +157,7 @@ Material:
     - _TintStrength: 0
     - _UseHeightMap: 0
     - _VisibilityBoost: 0.65
-    - _WaterDarkening: 0.85
+    - _WaterDarkening: 1
     m_Colors:
     - _BaseColor: {r: 0, g: 0, b: 0, a: 0}
     - _DeepColor: {r: 0, g: 0, b: 0, a: 0}

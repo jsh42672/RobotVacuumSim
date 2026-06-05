@@ -131,7 +131,8 @@ public class MetaballLiquidVariant : MonoBehaviour
         Vector2 newLocalFootprint,
         float newSourceRadius,
         Vector2 newSettledWorldSize,
-        float newSettledThickness)
+        float newSettledThickness,
+        float newRadiusJitter = -1f)   // -1 = keep existing value
     {
         shapePreset = newShapePreset;
         materialPreset = newMaterialPreset;
@@ -139,6 +140,8 @@ public class MetaballLiquidVariant : MonoBehaviour
         sourceCount = Mathf.Clamp(newSourceCount, 1, 36);
         localFootprint = newLocalFootprint;
         sourceRadius = newSourceRadius;
+        if (newRadiusJitter >= 0f)
+            radiusJitter = Mathf.Clamp01(newRadiusJitter);
         settledWorldSize = newSettledWorldSize;
         settledThickness = newSettledThickness;
         GenerateVariantNow();
@@ -843,13 +846,11 @@ public class MetaballLiquidVariant : MonoBehaviour
 
     private static void DestroySmart(GameObject target)
     {
-        if (Application.isPlaying)
-        {
-            Destroy(target);
-        }
-        else
-        {
-            DestroyImmediate(target);
-        }
+        // Source child GameObjects have disabled colliders and no renderer.
+        // Always use DestroyImmediate so that EnsureSourceCount's subsequent
+        // GetComponentsInChildren call returns the correct count immediately.
+        // Using Destroy() (deferred) causes a count mismatch on the same frame
+        // which leads to wrong source counts when regenerating at runtime.
+        DestroyImmediate(target);
     }
 }
