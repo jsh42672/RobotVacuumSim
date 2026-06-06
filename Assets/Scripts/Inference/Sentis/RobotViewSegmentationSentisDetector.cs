@@ -85,6 +85,9 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public Texture2D LatestResultMaskSnapshot => latestResultMaskSnapshot;
     public bool HasBestMetrics => hasBestMetrics;
     public RobotViewSegmentationMetrics BestMetrics => bestMetrics;
+    public bool HasAccumulatedMetrics => accumulatedMetricsFrameCount > 0;
+    public int AccumulatedMetricsFrameCount => accumulatedMetricsFrameCount;
+    public RobotViewSegmentationMetrics AccumulatedMetrics => BuildAccumulatedMetrics();
     public int NoLiquidFrames => noLiquidFrames;
     public int FalsePositiveFrames => falsePositiveFrames;
     public float FalsePositiveRate => noLiquidFrames > 0 ? falsePositiveFrames / (float)noLiquidFrames : 0f;
@@ -146,6 +149,11 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     private float bestRawLiquidConfidence = -1f;
     private bool hasBestMetrics;
     private RobotViewSegmentationMetrics bestMetrics;
+    // 누적 메트릭 (전체 GT 포함 프레임 합산)
+    private long accumulatedTp;
+    private long accumulatedFp;
+    private long accumulatedFn;
+    private int accumulatedMetricsFrameCount;
     private int noLiquidFrames;
     private int falsePositiveFrames;
     private int gtDetectionEventCount;
@@ -388,6 +396,33 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         return labels;
     }
 
+    /// <summary>
+    /// GT 포함 전체 프레임의 누적 TP/FP/FN으로 계산한 정확한 평균 메트릭.
+    /// BestMetrics(최고 단일 프레임)와 달리 오감지·미감지를 모두 반영합니다.
+    /// </summary>
+    RobotViewSegmentationMetrics BuildAccumulatedMetrics()
+    {
+        var m = new RobotViewSegmentationMetrics();
+        if (accumulatedMetricsFrameCount == 0) return m;
+
+        m.truePositivePixels  = (int)Mathf.Min(accumulatedTp, int.MaxValue);
+        m.falsePositivePixels = (int)Mathf.Min(accumulatedFp, int.MaxValue);
+        m.falseNegativePixels = (int)Mathf.Min(accumulatedFn, int.MaxValue);
+
+        long union = accumulatedTp + accumulatedFp + accumulatedFn;
+        m.meanIou   = union > 0 ? accumulatedTp / (float)union : 0f;
+
+        long precDenom = accumulatedTp + accumulatedFp;
+        m.precision = precDenom > 0 ? accumulatedTp / (float)precDenom : 0f;
+
+        long recallDenom = accumulatedTp + accumulatedFn;
+        m.recall    = recallDenom > 0 ? accumulatedTp / (float)recallDenom : 0f;
+
+        float f1Denom = m.precision + m.recall;
+        m.f1Score   = f1Denom > 0f ? 2f * m.precision * m.recall / f1Denom : 0f;
+        return m;
+    }
+
     public void ResetRuntimeStats()
     {
         totalInferenceCount = 0;
@@ -398,6 +433,10 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         bestRawLiquidConfidence = -1f;
         hasBestMetrics = false;
         bestMetrics = null;
+        accumulatedTp = 0;
+        accumulatedFp = 0;
+        accumulatedFn = 0;
+        accumulatedMetricsFrameCount = 0;
         noLiquidFrames = 0;
         falsePositiveFrames = 0;
         gtDetectionEventCount = 0;
@@ -922,9 +961,17 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
                 bestMetrics = parsed.metrics;
                 hasBestMetrics = true;
             }
+            // 누적 메트릭: GT에 액체가 있는 프레임만 합산
+            // (액체 없는 탐색 프레임은 제외 → 공정한 발표용 수치)
+            bool gtHasLiquid = parsed.metrics.groundTruthLiquidPixelRatio > 0f;
+            if (gtHasLiquid) {
+                accumulatedTp += parsed.metrics.truePositivePixels;
+                accumulatedFp += parsed.metrics.falsePositivePixels;
+                accumulatedFn += parsed.metrics.falseNegativePixels;
+                accumulatedMetricsFrameCount++;
+            }
             // 오탐률 계산: GT가 있는 프레임 중 실제 액체 없는 프레임에서의 탐지 여부
             // groundTruthLiquidPixelRatio == 0 이면 카메라 시야에 액체가 없는 프레임
-            bool gtHasLiquid = parsed.metrics.groundTruthLiquidPixelRatio > 0f;
             if (!gtHasLiquid) {
                 noLiquidFrames++;
                 if (parsed.HasLiquid) falsePositiveFrames++;

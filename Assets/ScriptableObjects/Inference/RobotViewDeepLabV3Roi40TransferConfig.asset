@@ -48,8 +48,8 @@ MonoBehaviour:
   maxLiquidPixelRatio: 0.35
   maxDetectionBoundsArea: 0.6
   maxDetectionAspectRatio: 11
-  detectionEdgeRejectMargin: 0.005
-  detectionBottomRejectMargin: 0.02
+  detectionEdgeRejectMargin: 0
+  detectionBottomRejectMargin: 0
   iouSuccessThreshold: 0.9
   groundTruthAlphaThreshold: 0.02
   requireGroundTruthCoverage: 0

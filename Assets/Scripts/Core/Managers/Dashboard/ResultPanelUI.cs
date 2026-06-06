@@ -253,15 +253,20 @@ public class ResultPanelUI : MonoBehaviour
         s.liquidType = !string.IsNullOrEmpty(detectedLabel) ? detectedLabel
             : !string.IsNullOrEmpty(configuredSummary) ? configuredSummary : "None";
 
-        bool useBest = det != null && det.HasBestMetrics;
-        var bestMetrics = useBest ? det.BestMetrics : metrics;
+        // 누적 메트릭 우선 사용 (전체 GT 프레임 합산 → 오감지/미감지 정확히 반영)
+        // 없으면 단일 최고 프레임(BestMetrics) 폴백
+        bool useAccumulated = det != null && det.HasAccumulatedMetrics;
+        bool useBest        = det != null && det.HasBestMetrics;
+        var evalMetrics = useAccumulated ? det.AccumulatedMetrics
+                        : useBest        ? det.BestMetrics
+                        : metrics;
         s.fps           = det != null && det.LastInferenceFps > 0f ? det.LastInferenceFps
             : metrics != null && metrics.fps > 0f ? metrics.fps : 0f;
-        s.hasEvalMetrics= useBest || (result != null && result.hasGroundTruthMetrics && metrics != null);
-        s.meanIou       = bestMetrics != null ? bestMetrics.meanIou   : 0f;
-        s.precision     = bestMetrics != null ? bestMetrics.precision  : 0f;
-        s.recall        = bestMetrics != null ? bestMetrics.recall     : 0f;
-        s.f1Score       = bestMetrics != null ? bestMetrics.f1Score    : 0f;
+        s.hasEvalMetrics= useAccumulated || useBest || (result != null && result.hasGroundTruthMetrics && metrics != null);
+        s.meanIou       = evalMetrics != null ? evalMetrics.meanIou   : 0f;
+        s.precision     = evalMetrics != null ? evalMetrics.precision  : 0f;
+        s.recall        = evalMetrics != null ? evalMetrics.recall     : 0f;
+        s.f1Score       = evalMetrics != null ? evalMetrics.f1Score    : 0f;
         s.groundTruthCount = ResolveGtCount();
         s.elapsedSeconds   = runStarted ? Time.unscaledTime - runStartedAt : 0f;
         s.onnxStatus   = setupPanel != null ? setupPanel.ResolveOnnxShortStatus() : "-";
