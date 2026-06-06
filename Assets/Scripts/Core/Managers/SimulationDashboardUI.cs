@@ -1311,20 +1311,23 @@ public class SimulationDashboardUI : MonoBehaviour
         snapshot.liquidType = !string.IsNullOrEmpty(detectedLiquidLabel)
             ? detectedLiquidLabel
             : !string.IsNullOrEmpty(configuredLiquidSummary) ? configuredLiquidSummary : "None";
-        // 최고 메트릭 우선 사용 (탐지 발생 순간 중 mIoU 최고값)
+        // 누적 메트릭 우선 사용 (전체 GT 프레임 합산 → 오감지/미감지 정확히 반영)
+        // 없으면 단일 최고 프레임(BestMetrics) 폴백
         RobotViewSegmentationSentisDetector detectorForMetrics = ResolveSegmentationDetector();
+        bool useAccumulatedMetrics = detectorForMetrics != null && detectorForMetrics.HasAccumulatedMetrics;
         bool useBestMetrics = detectorForMetrics != null && detectorForMetrics.HasBestMetrics;
-        RobotViewSegmentationMetrics bestOrLatestMetrics = useBestMetrics
-            ? detectorForMetrics.BestMetrics
+        RobotViewSegmentationMetrics evalMetrics = useAccumulatedMetrics
+            ? detectorForMetrics.AccumulatedMetrics
+            : useBestMetrics ? detectorForMetrics.BestMetrics
             : metrics;
         snapshot.fps = detectorForMetrics != null && detectorForMetrics.LastInferenceFps > 0f
             ? detectorForMetrics.LastInferenceFps
             : (metrics != null && metrics.fps > 0f ? metrics.fps : 0f);
-        snapshot.hasEvalMetrics = useBestMetrics || (result != null && result.hasGroundTruthMetrics && metrics != null);
-        snapshot.meanIou = bestOrLatestMetrics != null ? bestOrLatestMetrics.meanIou : 0f;
-        snapshot.precision = bestOrLatestMetrics != null ? bestOrLatestMetrics.precision : 0f;
-        snapshot.recall = bestOrLatestMetrics != null ? bestOrLatestMetrics.recall : 0f;
-        snapshot.f1Score = bestOrLatestMetrics != null ? bestOrLatestMetrics.f1Score : 0f;
+        snapshot.hasEvalMetrics = useAccumulatedMetrics || useBestMetrics || (result != null && result.hasGroundTruthMetrics && metrics != null);
+        snapshot.meanIou    = evalMetrics != null ? evalMetrics.meanIou    : 0f;
+        snapshot.precision  = evalMetrics != null ? evalMetrics.precision  : 0f;
+        snapshot.recall     = evalMetrics != null ? evalMetrics.recall     : 0f;
+        snapshot.f1Score    = evalMetrics != null ? evalMetrics.f1Score    : 0f;
         snapshot.groundTruthCount = ResolveGroundTruthDetectionCount();
         snapshot.elapsedSeconds = runStarted ? Time.unscaledTime - runStartedAt : 0f;
         snapshot.onnxStatus = ResolveOnnxShortStatus();
