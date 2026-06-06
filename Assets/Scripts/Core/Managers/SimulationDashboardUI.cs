@@ -224,6 +224,8 @@ public class SimulationDashboardUI : MonoBehaviour
     [SerializeField] Text elapsedText;
     [SerializeField] Text captureText;
     [SerializeField] Text seedText;
+    /// <summary>감지 여부 Panel의 Value 텍스트 — 감지 상태/거부 이유 표시</summary>
+    [SerializeField] Text detectionStatusValueText;
 
     // ── Colors ────────────────────────────────────────────────────────
     static readonly Color Active = new Color(0.06f, 0.06f, 0.06f, 1f);
@@ -1213,6 +1215,7 @@ public class SimulationDashboardUI : MonoBehaviour
         if (liquidValueText != null) liquidValueText.text = SelectedLiquidSummaryLabel() + " " + ResolveActiveLiquidCount() + "개";
         if (floorValueText != null) floorValueText.text = ResolveCurrentFloorLabel();
         if (onnxValueText != null) onnxValueText.text = BuildOnnxConditionLine();
+        if (detectionStatusValueText != null) detectionStatusValueText.text = BuildDetectionStatusText();
 
         if (progressFill != null) progressFill.rectTransform.anchorMax = new Vector2(coverage01, 1f);
         if (progressText != null) progressText.text = Mathf.RoundToInt(coverage01 * 100f) + "%";
@@ -1997,6 +2000,32 @@ public class SimulationDashboardUI : MonoBehaviour
 
         return "추론량 " + inferenceRate + "  |  임계값 " + threshold
              + "  |  민감도 " + minPixel + "  |  근접정지 " + proxStop;
+    }
+
+    /// <summary>
+    /// 감지 여부 Panel에 표시할 상태 텍스트.
+    /// - 감지 성공: "감지됨 (신뢰도 XX%)"
+    /// - 후보 있음(거부): "후보 감지 — 거부: REASON  rawRatio=X.XX%"
+    /// - 감지 없음: "미감지"
+    /// </summary>
+    string BuildDetectionStatusText()
+    {
+        var det = ResolveSegmentationDetector();
+        var result = det != null ? det.LatestResult : ResolveSegmentationResult();
+        if (result == null) return "추론 대기";
+
+        if (result.isDetected) {
+            return $"감지됨 ({result.confidence * 100f:F0}%)";
+        }
+
+        if (result.hasRawCandidate) {
+            string reason = string.IsNullOrEmpty(result.rawRejectionReason)
+                ? "알 수 없음"
+                : result.rawRejectionReason;
+            return $"후보 감지 — 거부: {reason}\nrawRatio={result.rawLiquidPixelRatio * 100f:F2}%  conf={result.rawConfidence * 100f:F0}%";
+        }
+
+        return "미감지";
     }
 
     string SelectedLiquidLabel()
