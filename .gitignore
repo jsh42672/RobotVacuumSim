@@ -25,3 +25,5 @@ unity_onnx_package/
 *.VC.db
 .vsconfig
 UpgradeLog.htm
+Build.zip 
+Build/ 
