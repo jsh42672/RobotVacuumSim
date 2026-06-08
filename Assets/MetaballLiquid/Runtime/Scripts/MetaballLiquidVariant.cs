@@ -25,10 +25,6 @@ public class MetaballLiquidVariant : MonoBehaviour
     public enum LiquidMaterialPreset
     {
         ClearWater,
-        PaleBlueWater,
-        MilkyWater,
-        OilyWater,
-        DarkWater,
         Cola
     }
 
@@ -51,27 +47,48 @@ public class MetaballLiquidVariant : MonoBehaviour
     [SerializeField] private bool applyMaterialOnEnable = true;
     [SerializeField] private bool generateOnPlay = false;
 
-    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
-    private static readonly int DeepColorId = Shader.PropertyToID("_DeepColor");
-    private static readonly int FresnelColorId = Shader.PropertyToID("_FresnelColor");
-    private static readonly int AlphaId = Shader.PropertyToID("_Alpha");
-    private static readonly int ColorAbsorptionId = Shader.PropertyToID("_ColorAbsorption");
-    private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
-    private static readonly int SpecularStrengthId = Shader.PropertyToID("_SpecularStrength");
-    private static readonly int EnvironmentReflectionStrengthId = Shader.PropertyToID("_EnvironmentReflectionStrength");
-    private static readonly int ReflectionContrastId = Shader.PropertyToID("_ReflectionContrast");
-    private static readonly int ReflectionRoughnessId = Shader.PropertyToID("_ReflectionRoughness");
-    private static readonly int ReflectionRippleStrengthId = Shader.PropertyToID("_ReflectionRippleStrength");
-    private static readonly int ReflectionRippleScaleId = Shader.PropertyToID("_ReflectionRippleScale");
-    private static readonly int BrightReflectionBoostId = Shader.PropertyToID("_BrightReflectionBoost");
-    private static readonly int SkyReflectionColorId = Shader.PropertyToID("_SkyReflectionColor");
-    private static readonly int DarkReflectionLiftId = Shader.PropertyToID("_DarkReflectionLift");
-    private static readonly int ReflectionDebugModeId = Shader.PropertyToID("_ReflectionDebugMode");
-    private static readonly int FresnelPowerId = Shader.PropertyToID("_FresnelPower");
-    private static readonly int FresnelStrengthId = Shader.PropertyToID("_FresnelStrength");
-    private static readonly int RefractionStrengthId = Shader.PropertyToID("_RefractionStrength");
-    private static readonly int NormalStrengthId = Shader.PropertyToID("_NormalStrength");
-    private static readonly int MicroNormalStrengthId = Shader.PropertyToID("_MicroNormalStrength");
+    // ── Cola 색상 / 외형 직접 조정 (materialPreset = Cola 일 때 적용) ──
+    [Header("Cola Override")]
+    [ColorUsage(false, false)]
+    [SerializeField] private Color colaWaterColor       = new Color(0.12f, 0.04f, 0.01f);  // 바디 깊은색
+    [ColorUsage(false, false)]
+    [SerializeField] private Color colaShallowTint      = new Color(0.38f, 0.14f, 0.03f);  // 엣지/얕은 색
+    [SerializeField, Range(0f,   1f  )] private float colaBodyAlpha          = 0.42f;  // 불투명도
+    [SerializeField, Range(0f,   1f  )] private float colaFresnelMin         = 0.45f;  // 엣지 반사 시작
+    [SerializeField, Range(0f,   1f  )] private float colaFresnelMax         = 0.88f;  // 엣지 반사 최대
+    [SerializeField, Range(1f,   8f  )] private float colaFresnelPower       = 2.4f;   // 엣지 반사 폭
+    [SerializeField, Range(0f,   1f  )] private float colaSmoothness         = 0.94f;  // 광택
+    [SerializeField, Range(0f,  20f  )] private float colaSpecularStrength   = 4.8f;   // 스페큘러 강도
+    [SerializeField, Range(0f,   2f  )] private float colaReflectionStr      = 0.6f;   // 반사 강도
+    [SerializeField, Range(0f,   0.3f)] private float colaRefractionStr      = 0.02f;  // 굴절 강도
+    [SerializeField, Range(0f,   1f  )] private float colaAbsorptionStrength = 0.5f;   // 빛 흡수
+    [SerializeField, Range(0f,   1f  )] private float colaContactAlpha       = 0.70f;  // 바닥 접촉 알파
+    [SerializeField, Range(0f,   1f  )] private float colaContactDarkening   = 0.70f;  // 바닥 접촉 어두움
+
+    // MetaballCheapWater_URP 셰이더 실제 프로퍼티명과 일치
+    private static readonly int WaterColorId             = Shader.PropertyToID("_WaterColor");
+    private static readonly int ShallowBodyTintId        = Shader.PropertyToID("_ShallowBodyTint");
+    private static readonly int SmoothnessId             = Shader.PropertyToID("_Smoothness");
+    private static readonly int SpecularStrengthId       = Shader.PropertyToID("_SpecularStrength");
+    private static readonly int FresnelPowerId           = Shader.PropertyToID("_FresnelPower");
+    private static readonly int FresnelMinId             = Shader.PropertyToID("_FresnelMin");
+    private static readonly int FresnelMaxId             = Shader.PropertyToID("_FresnelMax");
+    private static readonly int RefractionStrId          = Shader.PropertyToID("_RefractionStr");
+    private static readonly int RefractionLensStrengthId = Shader.PropertyToID("_RefractionLensStrength");
+    private static readonly int ReflectionStrId          = Shader.PropertyToID("_ReflectionStr");
+    private static readonly int BodyAlphaId              = Shader.PropertyToID("_BodyAlpha");
+    private static readonly int AbsorptionStrengthId     = Shader.PropertyToID("_AbsorptionStrength");
+    private static readonly int ContactAlphaId           = Shader.PropertyToID("_ContactAlpha");
+    private static readonly int ContactDarkeningId       = Shader.PropertyToID("_ContactDarkening");
+    private static readonly int NormalNoiseStrId         = Shader.PropertyToID("_NormalNoiseStr");
+    private static readonly int MicroRippleStrId         = Shader.PropertyToID("_MicroRippleStr");
+    // 색상 가시성을 결정하는 추가 프로퍼티
+    // 기본 material(Metaball_CheapWater.mat)에서 모두 0으로 설정되어 있어
+    // PropertyBlock에서 명시적으로 덮어쓰지 않으면 색이 보이지 않음
+    private static readonly int TintStrengthId           = Shader.PropertyToID("_TintStrength");
+    private static readonly int BodyTintStrengthId       = Shader.PropertyToID("_BodyTintStrength");
+    private static readonly int BodyColorOverlayId       = Shader.PropertyToID("_BodyColorOverlay");
+    private static readonly int ShallowBodyPresenceId    = Shader.PropertyToID("_ShallowBodyPresence");
 
     private MaterialPropertyBlock propertyBlock;
 
@@ -87,6 +104,11 @@ public class MetaballLiquidVariant : MonoBehaviour
         {
             ApplyMaterialPreset();
         }
+
+        // 씬에 추가될 때 LightingManager의 현재 조명 상태를 즉시 반영
+        var lm = UnityEngine.Object.FindAnyObjectByType<LightingManager>();
+        if (lm != null && TryGetComponent(out MeshRenderer mr))
+            lm.RefreshSingleLiquidObject(mr);
     }
 
     private void OnValidate()
@@ -101,9 +123,15 @@ public class MetaballLiquidVariant : MonoBehaviour
         settledThickness = Mathf.Clamp(settledThickness, 0.03f, 0.45f);
         startHeight = Mathf.Max(0.5f, startHeight);
 
-        if (!Application.isPlaying && applyMaterialOnEnable)
+        if (!Application.isPlaying)
         {
-            ApplyMaterialPreset();
+            GenerateSources();
+            ApplyDropSize(false);
+            RefreshSurface();
+            if (applyMaterialOnEnable)
+            {
+                ApplyMaterialPreset();
+            }
         }
     }
 
@@ -754,6 +782,16 @@ public class MetaballLiquidVariant : MonoBehaviour
             resetDropTransform);
     }
 
+    /// <summary>런타임에서 매티리얼 프리셋을 변경하고 즉시 적용합니다.</summary>
+    public void SetPreset(LiquidMaterialPreset preset)
+    {
+        materialPreset = preset;
+        ApplyMaterialPreset();
+    }
+
+    /// <summary>현재 설정된 materialPreset을 반환합니다.</summary>
+    public LiquidMaterialPreset GetPreset() => materialPreset;
+
     private void ApplyMaterialPreset()
     {
         if (!TryGetComponent(out MeshRenderer meshRenderer))
@@ -767,22 +805,46 @@ public class MetaballLiquidVariant : MonoBehaviour
         switch (materialPreset)
         {
             case LiquidMaterialPreset.ClearWater:
-                SetWaterProperties(new Color(0.72f, 0.95f, 1f, 1f), new Color(0.05f, 0.38f, 0.48f, 1f), 0.30f, 0.18f, 0.98f, 5.8f, 3.0f, 1.45f, 0.018f, 0.075f, 0.018f);
-                break;
-            case LiquidMaterialPreset.PaleBlueWater:
-                SetWaterProperties(new Color(0.45f, 0.82f, 1f, 1f), new Color(0.02f, 0.20f, 0.58f, 1f), 0.38f, 0.30f, 0.97f, 6.2f, 2.8f, 1.65f, 0.022f, 0.09f, 0.022f);
-                break;
-            case LiquidMaterialPreset.MilkyWater:
-                SetWaterProperties(new Color(0.86f, 0.96f, 1f, 1f), new Color(0.48f, 0.68f, 0.76f, 1f), 0.58f, 0.48f, 0.88f, 2.4f, 3.8f, 1.0f, 0.010f, 0.035f, 0.012f);
-                break;
-            case LiquidMaterialPreset.OilyWater:
-                SetWaterProperties(new Color(0.78f, 0.94f, 0.74f, 1f), new Color(0.20f, 0.30f, 0.12f, 1f), 0.34f, 0.40f, 0.99f, 7.0f, 2.2f, 2.1f, 0.026f, 0.12f, 0.04f);
-                break;
-            case LiquidMaterialPreset.DarkWater:
-                SetWaterProperties(new Color(0.18f, 0.34f, 0.38f, 1f), new Color(0.02f, 0.05f, 0.06f, 1f), 0.62f, 0.70f, 0.92f, 3.2f, 3.2f, 1.1f, 0.012f, 0.055f, 0.018f);
+                SetWaterProperties(
+                    waterColor:            new Color(0.72f, 0.95f, 1.00f, 1f),
+                    shallowTint:           new Color(0.85f, 0.97f, 1.00f, 1f),
+                    fresnelMin:            0.012f,
+                    fresnelMax:            0.39f,
+                    fresnelPower:          3.4f,
+                    smoothness:            0.995f,
+                    specularStrength:      9f,
+                    refractionStr:         0.105f,
+                    refractionLensStr:     0.76f,
+                    reflectionStr:         1.16f,
+                    bodyAlpha:             0.026f,
+                    absorptionStrength:    0f,
+                    contactAlpha:          0.16f,
+                    contactDarkening:      0.45f,
+                    normalNoiseStr:        0.016f,
+                    microRippleStr:        0.015f);
                 break;
             case LiquidMaterialPreset.Cola:
-                SetWaterProperties(new Color(0.38f, 0.16f, 0.045f, 1f), new Color(0.035f, 0.012f, 0.004f, 1f), 0.72f, 0.88f, 0.94f, 4.8f, 2.4f, 1.8f, 0.018f, 0.060f, 0.030f);
+                SetWaterProperties(
+                    waterColor:            new Color(colaWaterColor.r,  colaWaterColor.g,  colaWaterColor.b,  1f),
+                    shallowTint:           new Color(colaShallowTint.r, colaShallowTint.g, colaShallowTint.b, 1f),
+                    fresnelMin:            colaFresnelMin,
+                    fresnelMax:            colaFresnelMax,
+                    fresnelPower:          colaFresnelPower,
+                    smoothness:            colaSmoothness,
+                    specularStrength:      colaSpecularStrength,
+                    refractionStr:         colaRefractionStr,
+                    refractionLensStr:     0.20f,
+                    reflectionStr:         colaReflectionStr,
+                    bodyAlpha:             colaBodyAlpha,
+                    absorptionStrength:    colaAbsorptionStrength,
+                    contactAlpha:          colaContactAlpha,
+                    contactDarkening:      colaContactDarkening,
+                    normalNoiseStr:        0.008f,
+                    microRippleStr:        0.005f,
+                    tintStrength:          1f,    // 색 가시성 활성화 (기본 mat에서 0)
+                    bodyTintStrength:      1f,    // 바디 틴트 활성화  (기본 mat에서 0)
+                    bodyColorOverlay:      0.88f, // 바디 색상 오버레이 (Liquid_Cola_URP.mat 기준)
+                    shallowBodyPresence:   1f);   // 얕은 부분 색 활성화 (기본 mat에서 0)
                 break;
         }
 
@@ -790,40 +852,48 @@ public class MetaballLiquidVariant : MonoBehaviour
     }
 
     private void SetWaterProperties(
-        Color baseColor,
-        Color deepColor,
-        float alpha,
-        float absorption,
-        float smoothness,
-        float specular,
+        Color waterColor,
+        Color shallowTint,
+        float fresnelMin,
+        float fresnelMax,
         float fresnelPower,
-        float fresnelStrength,
-        float refraction,
-        float normalStrength,
-        float microNormalStrength)
+        float smoothness,
+        float specularStrength,
+        float refractionStr,
+        float refractionLensStr,
+        float reflectionStr,
+        float bodyAlpha,
+        float absorptionStrength,
+        float contactAlpha,
+        float contactDarkening,
+        float normalNoiseStr,
+        float microRippleStr,
+        float tintStrength      = 0f,
+        float bodyTintStrength  = 0f,
+        float bodyColorOverlay  = 0f,
+        float shallowBodyPresence = 0f)
     {
-        propertyBlock.SetColor(BaseColorId, baseColor);
-        propertyBlock.SetColor(DeepColorId, deepColor);
-        propertyBlock.SetColor(FresnelColorId, Color.white);
-        propertyBlock.SetFloat(AlphaId, alpha);
-        propertyBlock.SetFloat(ColorAbsorptionId, absorption);
-        propertyBlock.SetFloat(SmoothnessId, smoothness);
-        propertyBlock.SetFloat(SpecularStrengthId, specular);
-        float reflectionClarity = Mathf.InverseLerp(0.88f, 0.99f, smoothness);
-        propertyBlock.SetFloat(EnvironmentReflectionStrengthId, Mathf.Lerp(2.5f, 7.0f, reflectionClarity));
-        propertyBlock.SetFloat(ReflectionContrastId, Mathf.Lerp(1.15f, 1.6f, reflectionClarity));
-        propertyBlock.SetFloat(ReflectionRoughnessId, Mathf.Lerp(0.08f, 0.0f, reflectionClarity));
-        propertyBlock.SetFloat(ReflectionRippleStrengthId, Mathf.Lerp(0.025f, 0.075f, reflectionClarity));
-        propertyBlock.SetFloat(ReflectionRippleScaleId, 7.5f);
-        propertyBlock.SetFloat(BrightReflectionBoostId, Mathf.Lerp(0.6f, 2.1f, reflectionClarity));
-        propertyBlock.SetColor(SkyReflectionColorId, new Color(0.72f, 0.9f, 1f, 1f));
-        propertyBlock.SetFloat(DarkReflectionLiftId, Mathf.Lerp(0.22f, 0.55f, reflectionClarity));
-        propertyBlock.SetFloat(ReflectionDebugModeId, 0f);
-        propertyBlock.SetFloat(FresnelPowerId, fresnelPower);
-        propertyBlock.SetFloat(FresnelStrengthId, fresnelStrength);
-        propertyBlock.SetFloat(RefractionStrengthId, refraction);
-        propertyBlock.SetFloat(NormalStrengthId, normalStrength);
-        propertyBlock.SetFloat(MicroNormalStrengthId, microNormalStrength);
+        propertyBlock.SetColor(WaterColorId,             waterColor);
+        propertyBlock.SetColor(ShallowBodyTintId,        shallowTint);
+        propertyBlock.SetFloat(FresnelMinId,             fresnelMin);
+        propertyBlock.SetFloat(FresnelMaxId,             fresnelMax);
+        propertyBlock.SetFloat(FresnelPowerId,           fresnelPower);
+        propertyBlock.SetFloat(SmoothnessId,             smoothness);
+        propertyBlock.SetFloat(SpecularStrengthId,       specularStrength);
+        propertyBlock.SetFloat(RefractionStrId,          refractionStr);
+        propertyBlock.SetFloat(RefractionLensStrengthId, refractionLensStr);
+        propertyBlock.SetFloat(ReflectionStrId,          reflectionStr);
+        propertyBlock.SetFloat(BodyAlphaId,              bodyAlpha);
+        propertyBlock.SetFloat(AbsorptionStrengthId,     absorptionStrength);
+        propertyBlock.SetFloat(ContactAlphaId,           contactAlpha);
+        propertyBlock.SetFloat(ContactDarkeningId,       contactDarkening);
+        propertyBlock.SetFloat(NormalNoiseStrId,         normalNoiseStr);
+        propertyBlock.SetFloat(MicroRippleStrId,         microRippleStr);
+        // 색상 가시성 제어 — 기본값 0이면 _WaterColor 등이 보이지 않음
+        propertyBlock.SetFloat(TintStrengthId,           tintStrength);
+        propertyBlock.SetFloat(BodyTintStrengthId,       bodyTintStrength);
+        propertyBlock.SetFloat(BodyColorOverlayId,       bodyColorOverlay);
+        propertyBlock.SetFloat(ShallowBodyPresenceId,    shallowBodyPresence);
     }
 
     private void RefreshSurface()

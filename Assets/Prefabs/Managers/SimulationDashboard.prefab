@@ -9,7 +9,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 3489620046768148591}
-  - component: {fileID: 3996610188671012478}
   m_Layer: 0
   m_Name: SimulationDashboard
   m_TagString: Untagged
@@ -32,86 +31,3 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &3996610188671012478
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1393731682765061700}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 82f626dcf3d44a2ab3919f928d7ec102, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::SimulationDashboardUI
-  autoBindSceneReferences: 1
-  visibleOnStart: 1
-  startOnSetupPage: 1
-  disableLegacyPresentationWireframeUi: 1
-  autoStartConfiguredSimulationOnPlay: 0
-  toggleOverlayKey: 291
-  setupPageKey: 49
-  simulationPageKey: 50
-  resultPageKey: 51
-  cycleViewKey: 285
-  startSimulationKey: 13
-  continueAfterDetectionKey: 32
-  simulationManager: {fileID: 0}
-  robotMovement: {fileID: 0}
-  coverageTracker: {fileID: 0}
-  lightingManager: {fileID: 0}
-  liquidRandomizer: {fileID: 0}
-  furnitureRandomizer: {fileID: 0}
-  floorRandomizer: {fileID: 0}
-  robotDownCamera: {fileID: 0}
-  segmentationDetector: {fileID: 0}
-  environmentLabel: "\uB9F5 A (\uAC70\uC2E4\uD615)"
-  floorSurfaceLabel: "\uD0C0\uC77C"
-  floorLabels:
-  - "\uB79C\uB364"
-  - "\uC2E4\uB0B4 \uD0C0\uC77C"
-  - "\uB77C\uBBF8\uB124\uC774\uD2B8"
-  - "\uBAA9\uC7AC \uD50C\uB7AD\uD06C"
-  - "\uAE30\uBCF8 \uBC14\uB2E5"
-  liquidLabels:
-  - "\uB79C\uB364"
-  - "\uC6B0\uC720"
-  - "\uAFC0"
-  - "\uBB3C"
-  selectedFloorIndex: 0
-  selectedLiquidIndex: 0
-  configuredLiquidCount: 7
-  configuredFurnitureCount: 4
-  lightIntensity01: 0.5
-  lightIntensityRange: {x: 0, y: 3.2}
-  ambientIntensityRange: {x: 0, y: 1.35}
-  reflectionIntensityRange: {x: 0, y: 0.75}
-  darkAmbientColor: {r: 0.003, g: 0.004, b: 0.006, a: 1}
-  brightAmbientColor: {r: 1, g: 1, b: 1, a: 1}
-  nightModeLightMultiplier: 0.18
-  nightModeAmbientMultiplier: 0.06
-  nightModeReflectionMultiplier: 0.05
-  liquidExposureRange: {x: 0.32, y: 1}
-  nightModeLiquidExposureMultiplier: 0.18
-  lightingTemperatureMode: 2
-  selectedSimulationSpeedIndex: 0
-  randomLiquidPlacement: 1
-  randomLiquidShape: 1
-  nightModeEnabled: 0
-  requireManualContinueAfterDetection: 1
-  stopRobotWhenOnnxDetectsLiquid: 0
-  pauseSimulationWhenOpeningResult: 1
-  batchModeEnabled: 0
-  configuredIterations: 10
-  robotCameraPreviewBottomCrop: 0
-  debugPlaceLiquidAheadOfRobotOnStart: 1
-  overrideFloorSelectionOnAutoStart: 1
-  autoStartFloorIndexOverride: 0
-  debugLiquidForwardDistance: 1.5
-  debugLiquidLateralOffset: 0
-  debugLiquidMinimumScale: 1.2
-  fallbackMiou: 0.82
-  fallbackPrecision: 0.87
-  fallbackRecall: 0.79
-  fallbackF1: 0.83
-  fallbackFps: 24

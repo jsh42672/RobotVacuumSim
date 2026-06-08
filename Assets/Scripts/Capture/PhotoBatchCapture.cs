@@ -174,7 +174,7 @@ public class PhotoBatchCapture : MonoBehaviour
 
         // ── UI Canvas 비활성화 ────────────────────────────────────────────
         var canvasObjects = new System.Collections.Generic.List<GameObject>();
-        foreach (var canvas in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+        foreach (var canvas in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Exclude))
         {
             if (canvas.gameObject.activeSelf && canvas.renderMode == RenderMode.ScreenSpaceOverlay)
             {

@@ -3,6 +3,12 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.AI;
 
+public enum RobotCoveragePattern
+{
+    Spiral,
+    WallZigzag
+}
+
 /// <summary>
 /// 중앙에서 바깥으로 나선형으로 확장하며 방을 커버하는 내비게이터.
 /// 웨이포인트를 그리드 셀로 생성한 뒤 중심 거리 기준으로 정렬해
@@ -13,11 +19,16 @@ public class BoustrophedonNavigator : MonoBehaviour
     [Header("Debug Visualization")]
     [SerializeField] private bool showGizmos = false;
 
-    [SerializeField] private float rowSpacing = 0.5f;
+    [Header("Coverage Pattern")]
+    [SerializeField] private RobotCoveragePattern coveragePattern = RobotCoveragePattern.Spiral;
+    [SerializeField] private float rowSpacing = 0.35f;
     [SerializeField] private float marginFromWall = 0.3f;
+    [SerializeField] private bool zigzagSweepAlongLongerAxis = true;
 
     // legacy field — not used in spiral mode, kept for inspector compatibility
+#pragma warning disable CS0414
     [SerializeField] private bool enableWallFollowFirst = false;
+#pragma warning restore CS0414
 
     private Vector3 _roomCenter;
     private Vector2 _roomSize;
@@ -25,10 +36,26 @@ public class BoustrophedonNavigator : MonoBehaviour
 
     // Spiral waypoints: flat list sorted from spiral origin outward
     private List<Vector3> _waypoints = new List<Vector3>();
+    private List<int> _waypointRows = new List<int>();
     private int _currentIndex;
     private bool _planComplete;
 
     public bool IsPlanComplete => _planComplete;
+    public RobotCoveragePattern CoveragePattern
+    {
+        get => coveragePattern;
+        set => coveragePattern = value;
+    }
+
+    /// <summary>
+    /// 현재 빌드된 웨이포인트 목록을 반환합니다. (읽기 전용)
+    /// Initialize() 호출 전에는 빈 목록을 반환합니다.
+    /// </summary>
+    public IReadOnlyList<Vector3> GetWaypoints() => _waypoints;
+
+    /// <summary>경로 행 간격 (LiquidManager가 독립적으로 격자 생성할 때 참조)</summary>
+    public float RowSpacing    => rowSpacing;
+    public float MarginFromWall => marginFromWall;
 
     // ── Public API ────────────────────────────────────────────────────────────
 
@@ -72,6 +99,20 @@ public class BoustrophedonNavigator : MonoBehaviour
     {
         if (_planComplete) return;
 
+        if (coveragePattern == RobotCoveragePattern.WallZigzag
+            && _waypointRows != null
+            && _currentIndex >= 0
+            && _currentIndex < _waypointRows.Count)
+        {
+            int row = _waypointRows[_currentIndex];
+            while (_currentIndex < _waypoints.Count && _waypointRows[_currentIndex] == row)
+                _currentIndex++;
+
+            if (_currentIndex >= _waypoints.Count)
+                _planComplete = true;
+            return;
+        }
+
         _currentIndex++;
         if (_currentIndex >= _waypoints.Count)
             _planComplete = true;
@@ -82,6 +123,7 @@ public class BoustrophedonNavigator : MonoBehaviour
     private void BuildWaypoints()
     {
         _waypoints.Clear();
+        _waypointRows.Clear();
 
         float safeSpacing = Mathf.Max(0.05f, rowSpacing);
         float safeMargin  = Mathf.Max(0f, marginFromWall);
@@ -89,6 +131,12 @@ public class BoustrophedonNavigator : MonoBehaviour
         float usableD     = _roomSize.y - safeMargin * 2f;
 
         if (usableW <= 0f || usableD <= 0f) return;
+
+        if (coveragePattern == RobotCoveragePattern.WallZigzag)
+        {
+            BuildWallZigzagWaypoints(safeSpacing, safeMargin, usableW, usableD);
+            return;
+        }
 
         float minX = _roomCenter.x - _roomSize.x * 0.5f + safeMargin;
         float minZ = _roomCenter.z - _roomSize.y * 0.5f + safeMargin;
@@ -129,29 +177,137 @@ public class BoustrophedonNavigator : MonoBehaviour
                 : b.angle.CompareTo(a.angle);  // 반시계방향
         });
 
-        foreach (var (col, row, _, _) in cells)
+        foreach (var (col, row, ring, _) in cells)
         {
             float x = minX + col * safeSpacing;
             float z = minZ + row * safeSpacing;
             Vector3 world = new Vector3(x, _roomCenter.y, z);
             _waypoints.Add(SampleValidNavMeshPoint(world));
+            _waypointRows.Add(ring);
         }
+    }
+
+    private void BuildWallZigzagWaypoints(float safeSpacing, float safeMargin, float usableW, float usableD)
+    {
+        bool sweepAlongX = !zigzagSweepAlongLongerAxis || usableW >= usableD;
+
+        // ── 방 전체 경계 ──────────────────────────────────────────────────────
+        float fullMinX = _roomCenter.x - _roomSize.x * 0.5f;
+        float fullMaxX = _roomCenter.x + _roomSize.x * 0.5f;
+        float fullMinZ = _roomCenter.z - _roomSize.y * 0.5f;
+        float fullMaxZ = _roomCenter.z + _roomSize.y * 0.5f;
+
+        // 스윕 방향 끝점: 벽 경계까지 최대한 접근
+        //   → NavMesh Agent 반경만큼만 자동 제한되므로 별도 margin 불필요
+        // 레인 방향:  safeMargin 적용 (첫·마지막 레인이 벽에서 margin만큼 안쪽)
+        float sweepA, sweepB, laneMin, laneMax;
+        if (sweepAlongX)
+        {
+            sweepA  = fullMinX;                    // 스윕: 좌 벽
+            sweepB  = fullMaxX;                    // 스윕: 우 벽
+            laneMin = fullMinZ + safeMargin;       // 레인: 하단 여백
+            laneMax = fullMaxZ - safeMargin;       // 레인: 상단 여백
+        }
+        else
+        {
+            sweepA  = fullMinZ;                    // 스윕: 하 벽
+            sweepB  = fullMaxZ;                    // 스윕: 상 벽
+            laneMin = fullMinX + safeMargin;       // 레인: 좌 여백
+            laneMax = fullMaxX - safeMargin;       // 레인: 우 여백
+        }
+
+        float laneLength = laneMax - laneMin;
+        if (laneLength <= 0f) return;
+
+        // FloorToInt + 1: lane 0 = laneMin, lane n-1 = laneMax를 보장
+        int lanes = Mathf.Max(1, Mathf.FloorToInt(laneLength / safeSpacing) + 1);
+
+        // 시작 레인: 로봇 현재 위치에서 가장 가까운 레인
+        float robotLaneCoord = sweepAlongX ? _spiralOrigin.z : _spiralOrigin.x;
+        int startLane = Mathf.Clamp(
+            Mathf.RoundToInt((robotLaneCoord - laneMin) / safeSpacing),
+            0, lanes - 1);
+
+        List<int> orderedLanes = BuildLaneOrder(startLane, lanes);
+
+        // 로봇이 스윕A(한쪽 벽)에 더 가까운지 판단 → 첫 레인 진입 방향 결정
+        float robotSweepCoord = sweepAlongX ? _spiralOrigin.x : _spiralOrigin.z;
+        bool enterFromA = Mathf.Abs(robotSweepCoord - sweepA)
+                       <= Mathf.Abs(robotSweepCoord - sweepB);
+
+        for (int i = 0; i < orderedLanes.Count; i++)
+        {
+            int lane = orderedLanes[i];
+            float t = lanes <= 1 ? 0f : (float)lane / (lanes - 1);
+            float laneCoord = Mathf.Lerp(laneMin, laneMax, t);
+            bool aToB = (i % 2 == 0) == enterFromA;
+
+            Vector3 first, second;
+            if (sweepAlongX)
+            {
+                first  = new Vector3(aToB ? sweepA : sweepB, _roomCenter.y, laneCoord);
+                second = new Vector3(aToB ? sweepB : sweepA, _roomCenter.y, laneCoord);
+            }
+            else
+            {
+                first  = new Vector3(laneCoord, _roomCenter.y, aToB ? sweepA : sweepB);
+                second = new Vector3(laneCoord, _roomCenter.y, aToB ? sweepB : sweepA);
+            }
+
+            AddSampledWaypoint(first, lane);
+            AddSampledWaypoint(second, lane);
+        }
+    }
+
+    private List<int> BuildLaneOrder(int startLane, int laneCount)
+    {
+        // 시작 레인에서 가까운 쪽 끝→먼 쪽 끝으로 순서 생성
+        // 예) startLane=3, laneCount=7 → [3,2,1,0, 4,5,6]
+        List<int> order = new List<int>(laneCount);
+        int distanceToMin = startLane;
+        int distanceToMax = laneCount - 1 - startLane;
+        int direction = distanceToMin <= distanceToMax ? -1 : 1;  // 짧은 쪽 먼저
+
+        for (int lane = startLane; lane >= 0 && lane < laneCount; lane += direction)
+            order.Add(lane);
+
+        int restartLane = startLane - direction;
+        for (int lane = restartLane; lane >= 0 && lane < laneCount; lane -= direction)
+            order.Add(lane);
+
+        return order;
+    }
+
+    private void AddSampledWaypoint(Vector3 target, int row)
+    {
+        Vector3 sampled = SampleValidNavMeshPoint(target);
+        if (_waypoints.Count > 0 && Vector3.Distance(_waypoints[_waypoints.Count - 1], sampled) < 0.05f)
+            return;
+
+        _waypoints.Add(sampled);
+        _waypointRows.Add(row);
     }
 
     // ── NavMesh Sampling ──────────────────────────────────────────────────────
 
     private Vector3 SampleValidNavMeshPoint(Vector3 target)
     {
-        if (NavMesh.SamplePosition(target, out NavMeshHit hit, 1.0f, NavMesh.AllAreas))
+        // 작은 반경으로 먼저 시도: 벽 끝점이 NavMesh 경계에서 크게 끌리지 않도록
+        if (NavMesh.SamplePosition(target, out NavMeshHit hit, 0.3f, NavMesh.AllAreas))
             return hit.position;
 
+        // 조금 넓게
+        if (NavMesh.SamplePosition(target, out hit, 1.0f, NavMesh.AllAreas))
+            return hit.position;
+
+        // 주변 12방향으로 확장 탐색
         for (float radius = 0.5f; radius <= 4.0f; radius += 0.5f)
         {
             for (int i = 0; i < 12; i++)
             {
                 float   angle     = i * 30f;
                 Vector3 candidate = target + Quaternion.Euler(0f, angle, 0f) * Vector3.forward * radius;
-                if (NavMesh.SamplePosition(candidate, out hit, 1.0f, NavMesh.AllAreas))
+                if (NavMesh.SamplePosition(candidate, out hit, 0.5f, NavMesh.AllAreas))
                     return hit.position;
             }
         }
@@ -170,7 +326,7 @@ public class BoustrophedonNavigator : MonoBehaviour
         try   { floor = GameObject.FindGameObjectWithTag("Floor"); }
         catch (UnityEngine.UnityException) { floor = null; }
 
-        if (floor == null) floor = GameObject.Find("Plane");
+        if (floor == null) floor = SceneSearchUtils.Find("Plane");
         if (floor == null) return false;
 
         Renderer renderer = floor.GetComponent<Renderer>();

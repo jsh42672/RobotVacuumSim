@@ -29,7 +29,7 @@ public class SimulationVideoRecorder : MonoBehaviour
 
         string id = sessionId ?? DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
         CurrentSessionPath = Path.Combine(
-            Application.dataPath, "StreamingAssets", "Logs", recordingFolderName, id);
+            Application.persistentDataPath, "Logs", recordingFolderName, id);
         Directory.CreateDirectory(CurrentSessionPath);
 
         CapturedFrameCount = 0;

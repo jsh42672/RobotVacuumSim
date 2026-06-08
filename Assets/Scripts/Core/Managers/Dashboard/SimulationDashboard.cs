@@ -32,9 +32,9 @@ public class SimulationDashboard : MonoBehaviour
     public BasicRobotNavMovement                    robotMovement;
     public ExplorationCoverageTracker               coverageTracker;
     public LightingManager                          lightingManager;
-    public LiquidRandomizer                         liquidRandomizer;
-    public FurnitureRandomizer                      furnitureRandomizer;
-    public FloorRandomizer                          floorRandomizer;
+    public LiquidManager                         liquidRandomizer;
+    public FurnitureManager                      furnitureRandomizer;
+    public FloorManager                          floorRandomizer;
     public RobotDownCameraController                robotDownCamera;
     public RobotViewSegmentationSentisDetector      segmentationDetector;
 
@@ -43,6 +43,11 @@ public class SimulationDashboard : MonoBehaviour
     public SetupPanelUI      setupPanel;
     public SimulationPanelUI simulationPanel;
     public ResultPanelUI     resultPanel;
+
+    // ── Result ─────────────────────────────────────────────────────────
+    [Header("Result")]
+    public bool autoSaveCsvOnComplete  = true;
+    public bool autoSaveJsonOnComplete = true;
 
     // ── Canvas Root ────────────────────────────────────────────────────
     [Header("UI — Canvas / Frame")]
@@ -54,7 +59,6 @@ public class SimulationDashboard : MonoBehaviour
     bool  runStarted;
     float runStartedAt;
     int   currentSeed;
-    bool  hasResultSnapshot;
     DashboardStage previousStage = DashboardStage.Exploring;
 
     BasicRobotNavMovement subscribedRobotMovement;
@@ -76,10 +80,56 @@ public class SimulationDashboard : MonoBehaviour
         EnsureEventSystem();
         BindReferences();
         PushReferencesToPanels();
+        // Refresh() 이전에 슬라이더 초기화 필요 — 미초기화 슬라이더(value=0)가
+        // ApplyGlobalBrightness(0)를 발생시켜 globalBrightnessScale=0이 되는 것을 방지
+        setupPanel?.BindSceneReferences();
+        WireViewButtons();
+        WireSpeedChips();
 
         page = startOnSetupPage ? DashboardPage.Setup : DashboardPage.Simulation;
         SetVisible(visibleOnStart);
         RefreshAll();
+    }
+
+    /// <summary>배속 칩 버튼을 런타임에 SetSimulationSpeed에 연결합니다.</summary>
+    void WireSpeedChips()
+    {
+        if (setupPanel == null) return;
+        var chips = setupPanel.speedChipsArray;
+        for (int i = 0; i < chips.Length; i++) {
+            if (chips[i] == null) continue;
+            var btn = chips[i].GetComponent<UnityEngine.UI.Button>();
+            if (btn == null) continue;
+            int idx = i;
+            btn.onClick.RemoveAllListeners();
+            btn.onClick.AddListener(() => SetSimulationSpeed(idx));
+        }
+    }
+
+    /// <summary>시뮬레이션 페이지 버튼 onClick을 런타임에 연결합니다.</summary>
+    void WireViewButtons()
+    {
+        WireButton("Button_탑뷰",                    SetTopView);
+        WireButton("Button_로봇 카메라",              SetRobotView);
+        WireButton("Button_설정페이지로 돌아가기 ",   AbortAndGoToSetup);  // 후행 공백 포함
+        WireButton("Button_설정페이지로 돌아가기",    AbortAndGoToSetup);  // 후행 공백 없는 버전도 대비
+        WireButton("Button_다시 실행",               StartConfiguredSimulation);  // 결과 페이지 재실행 버튼
+        WireButton("Button_결과",                    GoToResultPage);             // 결과 페이지 이동 버튼
+        WireButton("Button_3인칭",                   SetSceneView);               // 3인칭 뷰 버튼
+        // 계속 탐색 / 일시정지 / 재개 버튼 — Inspector SerializeField로 연결되어 있으나
+        // 구 컴포넌트(SimulationDashboardUI) 삭제로 onClick이 끊어진 경우 런타임 재연결
+        simulationPanel?.WireActionButton(HandleSimulationActionButton);
+    }
+
+    static void WireButton(string goName, UnityEngine.Events.UnityAction action)
+    {
+        // SceneSearchUtils: 비활성 페이지의 버튼도 탐색 (빌드 대응)
+        var go = SceneSearchUtils.Find(goName);
+        if (go == null) return;
+        var btn = go.GetComponent<UnityEngine.UI.Button>();
+        if (btn == null) return;
+        btn.onClick.RemoveListener(action);
+        btn.onClick.AddListener(action);
     }
 
     void OnDestroy() => UnbindRobotEvents();
@@ -109,7 +159,6 @@ public class SimulationDashboard : MonoBehaviour
         currentSeed = UnityEngine.Random.Range(0, int.MaxValue);
         UnityEngine.Random.InitState(currentSeed);
         setupPanel.ApplySetupToSystems();
-        hasResultSnapshot = false;
         if (coverageTracker != null) coverageTracker.ResetCoverage();
         Debug.Log($"[Dashboard] StartConfiguredSimulation seed={currentSeed}");
         StartCoroutine(StartSimulationAsync());
@@ -149,7 +198,12 @@ public class SimulationDashboard : MonoBehaviour
             simulationManager.SetRobotViewSegmentationInferenceEnabled(true);
             simulationManager.RefreshRobotViewAnalysisNow();
         }
-        simulationPanel?.AddLog("ONNX " + (setupPanel != null ? setupPanel.ResolveOnnxShortStatus() : "-"));
+        // 모델명 표시
+        var startDet = segmentationDetector ?? simulationManager?.robotViewSegmentationDetector;
+        string modelName = startDet?.config?.modelAsset != null
+            ? startDet.config.modelAsset.name
+            : (startDet?.config != null ? startDet.config.modelType.ToString() : "미연결");
+        simulationPanel?.SetDiagnostic("모델: " + modelName);
 
         if (robotMovement == null) robotMovement = FindAnyObjectByType<BasicRobotNavMovement>();
         if (robotMovement != null) {
@@ -176,6 +230,8 @@ public class SimulationDashboard : MonoBehaviour
         if (robotMovement == null) { Debug.LogWarning("[Dashboard] robotMovement 참조 없음"); return; }
         robotMovement.ContinueAfterLiquidDetection();
         SetOnnxInferenceEnabled(true);
+        int detCount = robotMovement.DetectionEventCount;
+        simulationPanel?.AddLog("탐색 재개 (누적 감지 " + detCount + "회)");
     }
 
     public void HandleSimulationActionButton()
@@ -187,6 +243,37 @@ public class SimulationDashboard : MonoBehaviour
     // ── Page Navigation ────────────────────────────────────────────────
     public void GoToSetupPage()      => SetPage(DashboardPage.Setup);
     public void GoToSimulationPage() => SetPage(DashboardPage.Simulation);
+
+    /// <summary>
+    /// 진행 중인 시뮬레이션을 즉시 중단하고 설정 페이지로 돌아갑니다.
+    /// 현재 실행 결과는 반영하지 않습니다 (스탯 초기화).
+    /// </summary>
+    public void AbortAndGoToSetup()
+    {
+        // 시간 스케일 복원
+        Time.timeScale = 1f;
+
+        // 로봇 즉시 정지
+        if (robotMovement != null)
+            robotMovement.ForceStop();
+
+        // 커버리지 초기화
+        if (coverageTracker != null) coverageTracker.ResetCoverage();
+
+        // SimulationManager 정지 + 이전 시뮬레이션 탐지/추론 누적 완전 초기화
+        if (simulationManager != null) {
+            if (simulationManager.IsSimulationRunning)
+                simulationManager.StopSimulation();
+            simulationManager.ResetForNextSimulation();
+        }
+
+        // 탐지 로그 UI 초기화 — 이전 세션 로그가 다음 시뮬레이션에 혼입되지 않도록
+        simulationPanel?.ClearLog();
+
+        runStarted = false;
+        Debug.Log("[Dashboard] 시뮬레이션 중단 → 설정 페이지");
+        SetPage(DashboardPage.Setup);
+    }
     public void GoToResultPage()
     {
         if (!CanOpenResultPage()) { simulationPanel?.AddLog("결과는 순회 완료 후 확인 가능"); return; }
@@ -250,7 +337,6 @@ public class SimulationDashboard : MonoBehaviour
     public void SelectSpeedX16() => SetSimulationSpeed(4);
 
     // Result delegates
-    public void SaveDetectionCsv()    => resultPanel?.SaveDetectionCsv();
     public void SaveFinalSummaryCsv() => resultPanel?.SaveFinalSummaryCsv();
     public void SaveExperimentJson()  => resultPanel?.SaveExperimentJson();
 
@@ -299,9 +385,8 @@ public class SimulationDashboard : MonoBehaviour
             SetOnnxInferenceEnabled(false);
             bool pause = setupPanel == null || setupPanel.pauseSimulationWhenOpeningResult;
             if (pause) Time.timeScale = 0f;
-            hasResultSnapshot = true;
         } else if (nextPage == DashboardPage.Setup) {
-            hasResultSnapshot = false;
+            resultPanel?.UnfreezeSnapshot();
             SetOnnxInferenceEnabled(false);
             ResetOnnxStats();
             runStarted = false;
@@ -328,6 +413,7 @@ public class SimulationDashboard : MonoBehaviour
         int  speedIndex   = setupPanel != null ? setupPanel.selectedSimulationSpeedIndex : 0;
 
         setupPanel?.Refresh();
+        RefreshSimulationPanelDiagnostic();
         simulationPanel?.Refresh(stage, disableSpeed, speedIndex);
         if (page == DashboardPage.Result) resultPanel?.Refresh();
         RefreshPageVisibility();
@@ -407,9 +493,9 @@ public class SimulationDashboard : MonoBehaviour
         if (robotMovement        == null) robotMovement        = FindAnyObjectByType<BasicRobotNavMovement>();
         if (coverageTracker      == null) coverageTracker      = FindAnyObjectByType<ExplorationCoverageTracker>();
         if (lightingManager      == null) lightingManager      = FindAnyObjectByType<LightingManager>();
-        if (liquidRandomizer     == null) liquidRandomizer     = FindAnyObjectByType<LiquidRandomizer>();
-        if (furnitureRandomizer  == null) furnitureRandomizer  = FindAnyObjectByType<FurnitureRandomizer>();
-        if (floorRandomizer      == null) floorRandomizer      = FindAnyObjectByType<FloorRandomizer>();
+        if (liquidRandomizer     == null) liquidRandomizer     = FindAnyObjectByType<LiquidManager>();
+        if (furnitureRandomizer  == null) furnitureRandomizer  = FindAnyObjectByType<FurnitureManager>();
+        if (floorRandomizer      == null) floorRandomizer      = FindAnyObjectByType<FloorManager>();
         if (robotDownCamera      == null) robotDownCamera      = FindAnyObjectByType<RobotDownCameraController>();
         if (segmentationDetector == null) segmentationDetector = FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
         if (roomSizeManager      == null) roomSizeManager      = FindAnyObjectByType<RoomSizeManager>();
@@ -506,16 +592,16 @@ public class SimulationDashboard : MonoBehaviour
 
         if (detected) {
             float conf = result.confidence;
-            string confStr = conf > 0f ? " (" + (conf * 100f).ToString("F0") + "%)" : "";
-            simulationPanel?.AddLog("ONNX 감지" + confStr);
+            string confStr = conf > 0f ? " (신뢰도 " + (conf * 100f).ToString("F0") + "%)" : "";
+            simulationPanel?.SetStatus("액체 후보 감지" + confStr);
         } else {
-            simulationPanel?.AddLog("ONNX 미감지");
+            simulationPanel?.SetStatus("미감지");
         }
     }
 
     void HandleFailureCaptured(int count)
     {
-        simulationPanel?.AddLog("실패 캡처 #" + count + " 저장");
+        simulationPanel?.SetDiagnostic("미감지 캡처 #" + count + " 저장");
     }
 
     // ── Internal: visibility ───────────────────────────────────────────
@@ -523,6 +609,17 @@ public class SimulationDashboard : MonoBehaviour
     {
         isVisible = visible;
         if (canvasRoot != null) canvasRoot.SetActive(visible);
+    }
+
+    // ── Internal: Diagnostic line ──────────────────────────────────────
+    void RefreshSimulationPanelDiagnostic()
+    {
+        if (simulationPanel == null || !runStarted) return;
+        var det = segmentationDetector ?? simulationManager?.robotViewSegmentationDetector;
+        int  onnxRuns  = det != null ? det.SuccessfulInferenceCount : 0;
+        int  gtEvents  = det != null ? det.GtDetectionEventCount    : 0;
+        float fps      = det != null ? det.LastInferenceFps          : 0f;
+        simulationPanel.SetDiagnostic($"ONNX {onnxRuns}회  GT {gtEvents}건  {fps:F1} fps");
     }
 
     // ── Internal: Stage tracking ────────────────────────────────────────
@@ -545,6 +642,26 @@ public class SimulationDashboard : MonoBehaviour
         if (stage == DashboardStage.Complete && prev != DashboardStage.Complete) {
             simulationPanel?.AddLog("순회 완료");
             Debug.Log("[Dashboard] 순회 완료 → 결과창 자동 전환");
+
+            // 완료 시점에 elapsed·fps 고정 후 스냅샷 동결 (결과창에서 live 재계산 방지)
+            float completedElapsed = runStarted ? Time.unscaledTime - runStartedAt : 0f;
+            var   det = segmentationDetector ?? simulationManager?.robotViewSegmentationDetector;
+            float completedFps = 0f;
+            if (det != null && det.SuccessfulInferenceCount > 0 && completedElapsed > 0f)
+                completedFps = det.SuccessfulInferenceCount / completedElapsed;
+            else if (det != null && det.LastInferenceFps > 0f)
+                completedFps = det.LastInferenceFps;
+            // mapLabel: 방 크기 선택 인덱스 기반 (고정 프리셋 폐기 후 대체)
+            string mapLabel = setupPanel != null ? setupPanel.ResolveMapLabel() : "-";
+            resultPanel?.FreezeSnapshot(mapLabel, completedElapsed, completedFps);
+
+            // 세션 폴더를 ResultPanel에 전달 (저장 경로 통일)
+            if (simulationManager != null && !string.IsNullOrEmpty(simulationManager.SimSessionDir))
+                resultPanel?.SetSessionDirectory(simulationManager.SimSessionDir);
+
+            if (autoSaveCsvOnComplete)  resultPanel?.SaveFinalSummaryCsv();
+            if (autoSaveJsonOnComplete) resultPanel?.SaveExperimentJson();
+
             GoToResultPage();
         }
     }

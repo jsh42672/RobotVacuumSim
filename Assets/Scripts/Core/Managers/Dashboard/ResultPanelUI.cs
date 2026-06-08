@@ -18,6 +18,9 @@ public class ResultPanelUI : MonoBehaviour
     [SerializeField] Text precisionText;
     [SerializeField] Text recallText;
     [SerializeField] Text f1Text;
+    [SerializeField] Text fpsText;
+    [Tooltip("fpsText의 부모 카드 레이블 (자동탐색). '게임 FPS'로 표시.")]
+    [SerializeField] Text fpsLabelText;
     [SerializeField] Text onnxConditionText;
     [SerializeField] Text resultCoverageText;
 
@@ -28,6 +31,10 @@ public class ResultPanelUI : MonoBehaviour
     [SerializeField] Text elapsedText;
     [SerializeField] Text captureText;
     [SerializeField] Text seedText;
+
+    // ── Frozen snapshot state ────────────────────────────────────────────
+    bool   snapshotFrozen;
+    ResultSnapshot frozenSnapshot;
 
     // ── Internal snapshot ────────────────────────────────────────────────
     struct ResultSnapshot
@@ -45,6 +52,7 @@ public class ResultPanelUI : MonoBehaviour
         public bool   hasEvalMetrics;
         public float  meanIou, precision, recall, f1Score;
         public int    groundTruthCount;
+        public int    seed;
     }
 
     // Scene refs — set by coordinator
@@ -57,6 +65,7 @@ public class ResultPanelUI : MonoBehaviour
     int    currentSeed;
     float  runStartedAt;
     bool   runStarted;
+    string _sessionDir = "";
 
     public void SetReferences(SimulationManager sm, BasicRobotNavMovement rm,
         ExplorationCoverageTracker ct, RobotViewSegmentationSentisDetector sd,
@@ -69,6 +78,8 @@ public class ResultPanelUI : MonoBehaviour
         setupPanel           = sp;
     }
 
+    public void SetSessionDirectory(string dir) { _sessionDir = dir ?? ""; }
+
     public void SetRunContext(int seed, float startTime, bool started)
     {
         currentSeed  = seed;
@@ -76,16 +87,53 @@ public class ResultPanelUI : MonoBehaviour
         runStarted   = started;
     }
 
+    /// <summary>
+    /// 시뮬레이션 완료 시점에 스냅샷을 고정.
+    /// 이후 Refresh()는 live 재계산 없이 이 스냅샷을 사용.
+    /// </summary>
+    public void FreezeSnapshot(string mapLabel = null, float elapsedOverride = -1f, float fpsOverride = -1f)
+    {
+        frozenSnapshot = BuildSnapshot();
+        // 완료 시점에 전달된 값으로 덮어씀 (live 증가 방지)
+        if (elapsedOverride >= 0f) frozenSnapshot.elapsedSeconds = elapsedOverride;
+        if (fpsOverride > 0f) frozenSnapshot.fps = fpsOverride;
+        if (!string.IsNullOrEmpty(mapLabel)) frozenSnapshot.mapLabel = mapLabel;
+        snapshotFrozen = true;
+        Debug.Log($"[ResultPanelUI] Snapshot frozen — elapsed={frozenSnapshot.elapsedSeconds:F1}s  fps={frozenSnapshot.fps:F2}  map={frozenSnapshot.mapLabel}");
+    }
+
+    /// <summary>스냅샷 동결 해제 (Setup 화면으로 돌아갈 때 호출)</summary>
+    public void UnfreezeSnapshot()
+    {
+        snapshotFrozen = false;
+    }
+
     // ── Public Refresh ───────────────────────────────────────────────────
     public void Refresh()
     {
-        var snap = BuildSnapshot();
+        // FPS 카드 레이블 자동 설정 (한 번만)
+        if (fpsLabelText == null && fpsText != null)
+        {
+            // fpsText의 부모(Metric_FPS) 하위에서 MetricLabel 탐색
+            var parent = fpsText.transform.parent;
+            if (parent != null)
+            {
+                var labelT = parent.Find("MetricLabel");
+                if (labelT != null) fpsLabelText = labelT.GetComponent<Text>();
+            }
+        }
+        if (fpsLabelText != null && fpsLabelText.text != "게임 FPS")
+            fpsLabelText.text = "게임 FPS";
+
+        // 스냅샷이 동결된 경우 live 재계산 없이 고정값 사용
+        var snap = snapshotFrozen ? frozenSnapshot : BuildSnapshot();
 
         if (conditionText       != null) conditionText.text       = BuildConditionLine(snap);
         if (miouText            != null) miouText.text            = snap.hasEvalMetrics ? (snap.meanIou  * 100f).ToString("0.0") + "%" : "-";
         if (precisionText       != null) precisionText.text       = snap.hasEvalMetrics ? (snap.precision* 100f).ToString("0.0") + "%" : "-";
         if (recallText          != null) recallText.text          = snap.hasEvalMetrics ? (snap.recall   * 100f).ToString("0.0") + "%" : "-";
         if (f1Text              != null) f1Text.text              = snap.hasEvalMetrics ? (snap.f1Score  * 100f).ToString("0.0") + "%" : "-";
+        if (fpsText             != null) fpsText.text             = snap.fps > 0f ? snap.fps.ToString("0.0") : "-";
         if (onnxConditionText   != null) onnxConditionText.text   = BuildOnnxConditionLine();
         if (resultCoverageText  != null) resultCoverageText.text  = snap.coveragePercent > 0f ? snap.coveragePercent.ToString("0.0") + "%" : "0%";
 
@@ -102,33 +150,9 @@ public class ResultPanelUI : MonoBehaviour
     }
 
     // ── Export ───────────────────────────────────────────────────────────
-    public void SaveDetectionCsv()
-    {
-        var snap = BuildSnapshot();
-        var sb   = new StringBuilder();
-        sb.AppendLine("field,value");
-        sb.AppendLine("onnx_runs,"        + snap.onnxRuns + "/" + snap.onnxAttempts);
-        sb.AppendLine("raw_detects,"      + snap.rawLiquidFrames);
-        sb.AppendLine("accepted,"         + snap.acceptedDetections);
-        sb.AppendLine("fps,"              + snap.fps.ToString("F1"));
-        sb.AppendLine("elapsed,"          + FormatElapsed(snap.elapsedSeconds));
-        sb.AppendLine("seed,"             + currentSeed);
-        sb.AppendLine("map,"              + CsvEscape(snap.mapLabel));
-        sb.AppendLine("floor,"            + CsvEscape(snap.floorLabel));
-        sb.AppendLine("lighting,"         + CsvEscape(snap.lightingLabel));
-        sb.AppendLine("coverage_percent," + snap.coveragePercent.ToString("F1"));
-        if (snap.hasEvalMetrics) {
-            sb.AppendLine("mean_iou,"  + snap.meanIou.ToString("F4"));
-            sb.AppendLine("precision," + snap.precision.ToString("F4"));
-            sb.AppendLine("recall,"    + snap.recall.ToString("F4"));
-            sb.AppendLine("f1_score,"  + snap.f1Score.ToString("F4"));
-        }
-        WriteToFile("detection_", ".csv", sb.ToString());
-    }
-
     public void SaveFinalSummaryCsv()
     {
-        var snap   = BuildSnapshot();
+        var snap   = snapshotFrozen ? frozenSnapshot : BuildSnapshot();
         var config = segmentationDetector != null ? segmentationDetector.config : null;
         var det    = segmentationDetector;
 
@@ -140,7 +164,7 @@ public class ResultPanelUI : MonoBehaviour
                       "mean_iou,precision,recall,f1_score,fps,elapsed_seconds,model_type,model_file,input_resolution");
         sb.AppendLine(string.Join(",",
             CsvEscape(System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")),
-            currentSeed.ToString(),
+            snap.seed.ToString(),
             CsvEscape(snap.mapLabel),
             CsvEscape(snap.floorLabel),
             CsvEscape(snap.lightingLabel),
@@ -171,24 +195,24 @@ public class ResultPanelUI : MonoBehaviour
             CsvEscape(config != null && config.modelAsset != null ? config.modelAsset.name : "none"),
             CsvEscape(det != null ? $"{det.RuntimeInputResolution.x}x{det.RuntimeInputResolution.y}" : "unknown")));
 
-        WriteToFile("summary_", ".csv", sb.ToString());
+        WriteToFile("summary.csv", sb.ToString());
     }
 
     public void SaveExperimentJson()
     {
-        var snap   = BuildSnapshot();
+        var snap   = snapshotFrozen ? frozenSnapshot : BuildSnapshot();
         var config = segmentationDetector != null ? segmentationDetector.config : null;
         var sb     = new StringBuilder();
 
         sb.AppendLine("{");
         sb.AppendLine("  \"timestamp\": \"" + System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\",");
-        sb.AppendLine("  \"seed\": " + currentSeed + ",");
+        sb.AppendLine("  \"seed\": " + snap.seed + ",");
         sb.AppendLine("  \"environment\": {");
         sb.AppendLine("    \"mapLayout\": \""  + snap.mapLabel   + "\",");
         sb.AppendLine("    \"floor\": \""      + snap.floorLabel + "\",");
         sb.AppendLine("    \"lighting\": \""   + snap.lightingLabel + "\",");
         sb.AppendLine("    \"liquidType\": \"" + (setupPanel != null ? setupPanel.SelectedLiquidSummaryLabel() : "-") + "\",");
-        sb.AppendLine("    \"liquidCount\": "  + (setupPanel != null ? setupPanel.configuredLiquidCount : 0) + ",");
+        sb.AppendLine("    \"liquidCount\": "  + (setupPanel != null ? setupPanel.ResolveActiveLiquidCount() : 0) + ",");
         sb.AppendLine("    \"furnitureCount\": "  + (setupPanel != null ? setupPanel.configuredFurnitureCount : 0) + ",");
         sb.AppendLine("    \"nightMode\": false,");
         sb.AppendLine("    \"batchMode\": "    + (setupPanel != null && setupPanel.batchModeEnabled  ? "true" : "false") + ",");
@@ -222,7 +246,7 @@ public class ResultPanelUI : MonoBehaviour
         sb.AppendLine("  }");
         sb.AppendLine("}");
 
-        WriteToFile("experiment_", ".json", sb.ToString());
+        WriteToFile("experiment.json", sb.ToString());
     }
 
     // ── Snapshot builder ─────────────────────────────────────────────────
@@ -260,17 +284,26 @@ public class ResultPanelUI : MonoBehaviour
         var evalMetrics = useAccumulated ? det.AccumulatedMetrics
                         : useBest        ? det.BestMetrics
                         : metrics;
-        s.fps           = det != null && det.LastInferenceFps > 0f ? det.LastInferenceFps
-            : metrics != null && metrics.fps > 0f ? metrics.fps : 0f;
+        // FPS: 실제 추론 속도 (횟수/경과시간) 우선 → lastInferenceFps 폴백
+        float liveElapsed = runStarted ? Time.unscaledTime - runStartedAt : 0f;
+        if (det != null && det.SuccessfulInferenceCount > 0 && liveElapsed > 0f)
+            s.fps = det.SuccessfulInferenceCount / liveElapsed;
+        else if (det != null && det.LastInferenceFps > 0f)
+            s.fps = det.LastInferenceFps;
+        else
+            s.fps = metrics != null && metrics.fps > 0f ? metrics.fps : 0f;
+
         s.hasEvalMetrics= useAccumulated || useBest || (result != null && result.hasGroundTruthMetrics && metrics != null);
         s.meanIou       = evalMetrics != null ? evalMetrics.meanIou   : 0f;
         s.precision     = evalMetrics != null ? evalMetrics.precision  : 0f;
         s.recall        = evalMetrics != null ? evalMetrics.recall     : 0f;
         s.f1Score       = evalMetrics != null ? evalMetrics.f1Score    : 0f;
         s.groundTruthCount = ResolveGtCount();
-        s.elapsedSeconds   = runStarted ? Time.unscaledTime - runStartedAt : 0f;
+        s.elapsedSeconds   = liveElapsed;
+        s.seed             = currentSeed;
         s.onnxStatus   = setupPanel != null ? setupPanel.ResolveOnnxShortStatus() : "-";
-        s.mapLabel     = "-";
+        // mapLabel: 방 크기 선택 인덱스 기반 (고정 프리셋 폐기 후 대체)
+        s.mapLabel     = setupPanel != null ? setupPanel.ResolveMapLabel() : "-";
         s.floorLabel   = setupPanel != null ? setupPanel.ResolveCurrentFloorLabel() : "-";
         s.lightingLabel= setupPanel != null ? setupPanel.ResolveLightingLabel()     : "-";
         s.coveragePercent = ResolveCoveragePercent();
@@ -292,14 +325,22 @@ public class ResultPanelUI : MonoBehaviour
         var config = det != null ? det.config : null;
         var rm     = robotMovement;
 
+        string modelName     = "-";
         string inferenceRate = "-";
         string threshold     = "-";
         string minPixel      = "-";
         string proxStop      = "-";
 
+        if (config != null) {
+            if (config.modelAsset != null) {
+                string n = config.modelAsset.name;
+                modelName = n.Length > 22 ? n.Substring(0, 22) + "…" : n;
+            } else {
+                modelName = config.modelType.ToString();
+            }
+        }
         if (det != null) {
-            float interval = det.inferenceInterval;
-            int rateHz = Mathf.RoundToInt(1f / Mathf.Max(0.01f, interval));
+            int rateHz = Mathf.RoundToInt(1f / Mathf.Max(0.01f, det.inferenceInterval));
             inferenceRate = rateHz + "/s";
         }
         if (config != null) {
@@ -309,7 +350,8 @@ public class ResultPanelUI : MonoBehaviour
         if (rm != null)
             proxStop = rm.enableProximityLiquidStop ? "ON" : "OFF";
 
-        return "추론량 " + inferenceRate
+        return modelName
+            + "  |  추론량 " + inferenceRate
             + "  |  임계값 " + threshold
             + "  |  민감도 " + minPixel
             + "  |  근접정지 " + proxStop;
@@ -317,10 +359,22 @@ public class ResultPanelUI : MonoBehaviour
 
     string BuildConditionLine(ResultSnapshot s)
     {
-        string map   = !string.IsNullOrEmpty(s.mapLabel) ? s.mapLabel : "-";
-        string floor = !string.IsNullOrEmpty(s.floorLabel)    ? s.floorLabel    : setupPanel != null ? setupPanel.ResolveCurrentFloorLabel() : "-";
-        string light = !string.IsNullOrEmpty(s.lightingLabel) ? s.lightingLabel : setupPanel != null ? setupPanel.ResolveLightingLabel()     : "-";
-        return map + " | " + floor + " | " + light + " | ONNX " + s.onnxStatus;
+        // 스냅샷 값 우선, live fallback 없음 (frozen 상태에서 변동 방지)
+        string map   = !string.IsNullOrEmpty(s.mapLabel)     ? s.mapLabel    : "-";
+        string floor = !string.IsNullOrEmpty(s.floorLabel)   ? s.floorLabel  : "-";
+        string light = !string.IsNullOrEmpty(s.lightingLabel)? s.lightingLabel: "-";
+        var det    = segmentationDetector;
+        var config = det != null ? det.config : null;
+        string model = config != null && config.modelAsset != null ? config.modelAsset.name : (config != null ? config.modelType.ToString() : "-");
+        if (model.Length > 22) model = model.Substring(0, 22) + "…";
+
+        // 임계값·민감도·추론량 (FPS는 하단 게임FPS 카드와 혼동 방지를 위해 헤더에서 제외)
+        string thr      = config != null ? "thr=" + config.probabilityThreshold.ToString("F2") : "thr=-";
+        string sens     = config != null ? "sens=" + config.minLiquidPixelRatio.ToString("F4") : "sens=-";
+        string count    = s.onnxRuns > 0 ? s.onnxRuns + "회" : "-";
+        string onnxPart = thr + " " + sens + " " + count;
+
+        return model + " | " + map + " | " + floor + " | " + light + " | " + onnxPart;
     }
 
     string ResolveResultLiquidDisplay(ResultSnapshot s)
@@ -347,15 +401,18 @@ public class ResultPanelUI : MonoBehaviour
 
     int ResolveGtCount()
     {
+        if (setupPanel != null) return setupPanel.ResolveActiveLiquidCount();
         var analysis = simulationManager != null ? simulationManager.LatestRobotViewAnalysis : null;
         return analysis != null && analysis.detections != null ? analysis.detections.Count : 0;
     }
 
-    void WriteToFile(string prefix, string ext, string content)
+    void WriteToFile(string filename, string content)
     {
-        string dir  = Path.Combine(Application.persistentDataPath, "Logs");
+        string dir = !string.IsNullOrEmpty(_sessionDir)
+            ? _sessionDir
+            : Path.Combine(Application.persistentDataPath, "Logs");
         Directory.CreateDirectory(dir);
-        string path = Path.Combine(dir, prefix + System.DateTime.Now.ToString("yyyyMMdd_HHmmss") + ext);
+        string path = Path.Combine(dir, filename);
         File.WriteAllText(path, content, System.Text.Encoding.UTF8);
         Debug.Log("[ResultPanelUI] 저장 완료: " + path);
     }

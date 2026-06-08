@@ -104,6 +104,12 @@ public sealed class MetaballPlanarReflection : MonoBehaviour
             return false;
         }
 
+        // Orthographic 카메라(탑뷰 등)는 평면 반사 계산 시 뷰 프러스텀 밖 좌표를 생성하므로 제외
+        if (camera.orthographic)
+        {
+            return false;
+        }
+
         if (sourceCamera != null)
         {
             if (camera == sourceCamera)

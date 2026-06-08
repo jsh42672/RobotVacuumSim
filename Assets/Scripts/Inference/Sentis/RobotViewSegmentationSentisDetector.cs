@@ -38,23 +38,31 @@ public struct RobotViewSegmentationModelSlot
 {
     public string label;
     public RobotViewSegmentationSentisConfig config;
+    [Tooltip("모델 선택 시 초기화할 추론 간격(초). 0이면 현재 값 유지.")]
+    public float defaultInferenceInterval;
 }
 
 [DisallowMultipleComponent]
 public class RobotViewSegmentationSentisDetector : MonoBehaviour
 {
     public RobotDownCameraController robotDownCamera;
+
+    // Model Slots 사용 시 Initialize()에서 activeSlot.config로 덮어쓰임 — Inspector 노출 불필요
+    [HideInInspector]
     public RobotViewSegmentationSentisConfig config;
 
     [Header("Model Slots")]
     public RobotViewSegmentationModelSlot[] modelSlots = new RobotViewSegmentationModelSlot[0];
     public int activeSlotIndex = -1;
 
+    [Header("Inference Settings")]
     public bool runOnStart = true;
     public bool runContinuously = true;
     public bool inferenceEnabled;
     public float inferenceInterval = 0.5f;
     public bool fallbackToCpuWhenGpuComputeFails = true;
+
+    [Header("Debug")]
     public bool verboseLogging;
     public bool collectInputDebugStats;
     public bool logInputDebugStats;
@@ -305,7 +313,11 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             totalInferenceCount++;
             Camera sourceCamera = robotDownCamera != null ? robotDownCamera.CaptureCamera : null;
             if (sourceCamera != null && sourceCamera.targetTexture == sourceTexture) {
-                sourceCamera.Render();
+                if (robotDownCamera != null) {
+                    robotDownCamera.RenderNow();
+                } else {
+                    sourceCamera.Render();
+                }
             }
             PrepareInputTexture(sourceTexture);
             bool needsCpuLensPath = config != null && config.applyLensDistortion;
@@ -374,9 +386,12 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         activeSlotIndex = index;
         config = slotConfig;
+        // 슬롯에 defaultInferenceInterval이 지정된 경우 추론 간격 초기화 (0이면 현재 값 유지)
+        if (modelSlots[index].defaultInferenceInterval > 0f)
+            inferenceInterval = modelSlots[index].defaultInferenceInterval;
         DisposeRuntimeObjects();
         Initialize();
-        Debug.Log($"[Detector] 모델 슬롯 변경 → [{index}] {modelSlots[index].label} | model={slotConfig.modelAsset?.name ?? "NULL"} | threshold={slotConfig.probabilityThreshold:F2}");
+        Debug.Log($"[Detector] 모델 슬롯 변경 → [{index}] {modelSlots[index].label} | model={slotConfig.modelAsset?.name ?? "NULL"} | threshold={slotConfig.probabilityThreshold:F2} | interval={inferenceInterval:F2}s");
         return true;
     }
 

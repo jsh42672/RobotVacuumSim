@@ -38,7 +38,7 @@ public static class BatchLiquidCapture
 
     static void PrepareAndPlay()
     {
-        var rig = Object.FindFirstObjectByType<PhotoLightingPresetRig>(FindObjectsInactive.Include);
+        var rig = Object.FindAnyObjectByType<PhotoLightingPresetRig>(FindObjectsInactive.Include);
         if (rig == null) { Debug.LogError("[Batch] PhotoLightingPresetRig not found. Aborting."); Cleanup(); return; }
 
         var (a, b, c) = Lights[_li];

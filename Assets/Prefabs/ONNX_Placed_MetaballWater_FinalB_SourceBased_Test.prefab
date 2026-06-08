@@ -181,7 +181,7 @@ Transform:
   m_GameObject: {fileID: 4743297755881265956}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -0.2244, y: 0.00944092, z: -0.45}
+  m_LocalPosition: {x: -0.2244, y: 0, z: -0.45}
   m_LocalScale: {x: 0.58, y: 0.15488367, z: 0.58}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -262,7 +262,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MetaballLiquidFloorContact
   floorRenderer: {fileID: 0}
   autoFindFloor: 1
-  floorContactOffset: -0.012
+  floorContactOffset: 0
   constrainWorldThickness: 1
   targetWorldThickness: 0.045
   applyInEditMode: 1

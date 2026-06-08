@@ -60,7 +60,7 @@ public sealed class LiquidShapeEditorWindow : EditorWindow
     static void GenerateAllPrefabsMenu()
     {
         const string folder = "Assets/Prefabs/LiquidPhotoShapes_v2";
-        var variant = FindFirstObjectByType<MetaballLiquidVariant>(FindObjectsInactive.Include);
+        var variant = FindAnyObjectByType<MetaballLiquidVariant>(FindObjectsInactive.Include);
         if (variant == null) { Debug.LogError("[LiquidShape] No MetaballLiquidVariant in scene."); return; }
 
         EnsureFolder(folder);
@@ -85,7 +85,7 @@ public sealed class LiquidShapeEditorWindow : EditorWindow
     [MenuItem("RobotVacuumSim/Liquid/Randomize Current Shape")]
     static void RandomizeMenu()
     {
-        var variant = FindFirstObjectByType<MetaballLiquidVariant>(FindObjectsInactive.Include);
+        var variant = FindAnyObjectByType<MetaballLiquidVariant>(FindObjectsInactive.Include);
         if (variant == null) { Debug.LogError("[LiquidShape] No MetaballLiquidVariant in scene."); return; }
         Undo.RecordObject(variant.gameObject, "Randomize Liquid Shape");
         variant.RandomizeSeedAndGenerate();
@@ -119,7 +119,7 @@ public sealed class LiquidShapeEditorWindow : EditorWindow
         foreach (var v in Variants)
         {
             if (v.name != name) continue;
-            var variant = FindFirstObjectByType<MetaballLiquidVariant>(FindObjectsInactive.Include);
+            var variant = FindAnyObjectByType<MetaballLiquidVariant>(FindObjectsInactive.Include);
             if (variant == null) { Debug.LogError("[LiquidShape] No MetaballLiquidVariant."); return; }
             float origY = variant.transform.localScale.y;
             Undo.RecordObject(variant.gameObject, $"Apply {name}");
@@ -216,7 +216,7 @@ public sealed class LiquidShapeEditorWindow : EditorWindow
     {
         if (GUILayout.Button("Auto-Find Liquid in Scene"))
         {
-            var found = FindFirstObjectByType<MetaballLiquidVariant>(FindObjectsInactive.Include);
+            var found = FindAnyObjectByType<MetaballLiquidVariant>(FindObjectsInactive.Include);
             if (found != null)
             {
                 _target = found.gameObject;

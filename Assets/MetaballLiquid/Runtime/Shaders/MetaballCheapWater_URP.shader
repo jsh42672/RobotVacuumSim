@@ -63,6 +63,11 @@ Shader "MetaballLiquid/Cheap Water URP"
         _PlanarReflectionEnabled  ("Planar Reflection Enabled",  Range(0,1)) = 0
         _PlanarReflectionStrength ("Planar Reflection Strength", Range(0,5)) = 0.82
         _PlanarReflectionDistortion ("Planar Reflection Distortion", Range(0,1)) = 0.012
+        _MeniscusLineStrength ("Meniscus Line Strength",   Range(0,3)) = 0.7
+        [HideInInspector] _LiquidLightingTint ("Lighting Tint (runtime)", Color) = (1,1,1,1)
+        [HideInInspector] _LiquidLightingBrightness ("Lighting Brightness (runtime)", Float) = 1
+        [HideInInspector] _LiquidLightingOpacityMultiplier ("Lighting Opacity (runtime)", Float) = 1
+        [HideInInspector] _LiquidLightingSpecularBoost ("Lighting Specular Boost (runtime)", Float) = 1
     }
 
     SubShader
@@ -160,6 +165,11 @@ Shader "MetaballLiquid/Cheap Water URP"
                 float _PlanarReflectionEnabled;
                 float _PlanarReflectionStrength;
                 float _PlanarReflectionDistortion;
+                float _MeniscusLineStrength;
+                float4 _LiquidLightingTint;
+                float _LiquidLightingBrightness;
+                float _LiquidLightingOpacityMultiplier;
+                float _LiquidLightingSpecularBoost;
             CBUFFER_END
 
             struct Attributes
@@ -238,7 +248,7 @@ Shader "MetaballLiquid/Cheap Water URP"
                 float NdotH = saturate(dot(N, H));
                 float broadSpecPow = max(8.0, specPow * 0.055);
                 float spec = (pow(NdotH, specPow) + pow(NdotH, broadSpecPow) * 0.22) * _SpecularStrength;
-                float3 specularColor = spec * mainLightColor;
+                float3 specularColor = spec * mainLightColor * _LiquidLightingSpecularBoost;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint additionalLightCount = GetAdditionalLightsCount();
@@ -313,11 +323,16 @@ Shader "MetaballLiquid/Cheap Water URP"
                     sin(i.positionWS.z * 9.7 + i.positionWS.x * 2.1),
                     cos(i.positionWS.x * 8.3 - i.positionWS.z * 1.7));
                 proceduralLens *= shallowThickness * (0.12 + rimMask * 0.46 + contactMask * 0.18);
+                // 얕은 카메라 각도에서 N.xz가 커져 UV가 화면 밖을 샘플링하는 현상 방지.
+                // 기하 법선(세계 위쪽)과 시선 벡터 내적으로 앙각 페이드를 적용한다.
+                float geomNdotV = saturate(dot(float3(0, 1, 0), V));
+                float refractionAngleFade = smoothstep(0.0, 0.35, geomNdotV);
                 float2 refractOffset = (N.xz + proceduralLens * _RefractionLensStrength)
                     * _RefractionStr
                     * refractionVisibility
-                    * floorRefractionMask;
-                float2 refractedUV = screenUV + refractOffset;
+                    * floorRefractionMask
+                    * refractionAngleFade;
+                float2 refractedUV = clamp(screenUV + refractOffset, 0.001, 0.999);
                 float3 sceneCenter = SampleSceneColor(refractedUV).rgb;
                 // A shallow water film slightly softens high-frequency stone/wood detail
                 // below it. This keeps transparent water legible without adding gray opacity.
@@ -507,6 +522,17 @@ Shader "MetaballLiquid/Cheap Water URP"
                     * surfaceTensionRim
                     * (_MeniscusHighlight + directionalRimLight * 0.55)
                     * visibilityGate;
+                // Sharp surface tension ridge: ring at the outer boundary using proceduralEdge.
+                // proceduralEdge max is ~0.83 at mesh boundary (smoothstep 0.11→0.30, mesh r≤0.27).
+                // smoothstep(0.40, 0.95) isolates the outer ~35% of radius; thinEdge boosts where
+                // liquid is shallow. fresnel weight floored at 0.6 so effect is visible top-down.
+                float outerRing = smoothstep(0.40, 0.95, proceduralEdge);
+                float thinEdge = saturate(1.0 - shallowThickness * 1.5);
+                float sharpRim = outerRing * (0.5 + thinEdge * 0.5);
+                float3 meniscusLineLighting = mainLightColor * sharpRim
+                    * _MeniscusLineStrength
+                    * (0.6 + fresnel * 0.4)
+                    * lerp(0.5, 1.0, visibilityGate);
                 float3 lowLightEdgeLight = lowLightEdgeBase
                     * lowLightEdge
                     * _LowLightEdgeVisibility
@@ -537,12 +563,11 @@ Shader "MetaballLiquid/Cheap Water URP"
                 float bodyColorOverlay = _BodyColorOverlay * saturate(shallowThickness + visibleAlpha);
                 float3 bodyOverlayColor = _WaterColor.rgb * lerp(0.24, 0.55, sceneBrightness);
                 reflectedScene = lerp(reflectedScene, bodyOverlayColor, bodyColorOverlay);
+                // Separate light-driven additive contributions so brightness can be applied
+                // only to them, not to scene-sampled reflections (which already capture brightness).
+                float3 lightAdditive = tint + meniscusLight + meniscusLineLighting + lowLightEdgeLight + smallGlints + specularColor;
                 float3 finalColor = reflectedScene
-                    + tint
-                    + meniscusLight
-                    + lowLightEdgeLight
-                    + smallGlints
-                    + specularColor
+                    + lightAdditive
                     + envRefl * (1.0 - planarBlend * 0.70);
                 visibleAlpha = max(visibleAlpha, glintMask * _GlintStrength * 0.12);
 
@@ -572,6 +597,13 @@ Shader "MetaballLiquid/Cheap Water URP"
                 finalColor += (darkenedScene - undisturbedScene) * transmissionCompensation;
                 finalColor = lerp(finalColor, finalColor * (1.0 - _SilhouetteStrength * sceneBrightness * silhouette), visibleAlpha);
 
+                // _LiquidLightingTint: color temperature cast — applies to full output.
+                // _LiquidLightingBrightness: scales only light-driven contributions (specular,
+                // highlights, tint). Scene reflections already capture scene brightness and must
+                // not be amplified again, or the liquid turns white/opaque at high brightness.
+                finalColor = (finalColor - lightAdditive) * _LiquidLightingTint.rgb
+                           + lightAdditive * _LiquidLightingTint.rgb * _LiquidLightingBrightness;
+                visibleAlpha = visibleAlpha * _LiquidLightingOpacityMultiplier;
                 return float4(finalColor, visibleAlpha);
             }
             ENDHLSL

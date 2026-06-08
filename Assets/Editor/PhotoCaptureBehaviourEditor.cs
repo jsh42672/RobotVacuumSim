@@ -78,7 +78,7 @@ public static class PhotoCaptureMenuTools
             if (waitFrames < 5) return;  // 5프레임 대기
 
             EditorApplication.update -= WaitAndCapture;
-            var comp = Object.FindFirstObjectByType<PhotoCaptureBehaviour>();
+            var comp = Object.FindAnyObjectByType<PhotoCaptureBehaviour>();
             if (comp != null)
             {
                 string path = comp.CaptureNow();
@@ -100,7 +100,7 @@ public static class PhotoCaptureMenuTools
             Debug.LogWarning("[PhotoCapture] Play Mode로 먼저 진입하세요.");
             return;
         }
-        var comp = Object.FindFirstObjectByType<PhotoCaptureBehaviour>();
+        var comp = Object.FindAnyObjectByType<PhotoCaptureBehaviour>();
         if (comp == null) { Debug.LogError("[PhotoCapture] PhotoCaptureBehaviour not found."); return; }
         string saved = comp.CaptureNow();
         if (saved != null)
@@ -122,7 +122,7 @@ public static class PhotoCaptureMenuTools
     static void CaptureEditMode()
     {
         // Edit Mode 전용: 카메라를 직접 렌더링해 저장
-        var captureComp = Object.FindFirstObjectByType<PhotoCaptureBehaviour>(FindObjectsInactive.Include);
+        var captureComp = Object.FindAnyObjectByType<PhotoCaptureBehaviour>(FindObjectsInactive.Include);
 
         Camera cam = captureComp != null && captureComp.captureCamera != null
             ? captureComp.captureCamera
@@ -170,7 +170,7 @@ public static class PhotoCaptureMenuTools
     [MenuItem("RobotVacuumSim/Capture/Open Save Folder")]
     static void OpenSaveFolder()
     {
-        var captureComp = Object.FindFirstObjectByType<PhotoCaptureBehaviour>(FindObjectsInactive.Include);
+        var captureComp = Object.FindAnyObjectByType<PhotoCaptureBehaviour>(FindObjectsInactive.Include);
         string folder = ResolveSaveFolder(captureComp);
         if (!Directory.Exists(folder)) Directory.CreateDirectory(folder);
         EditorUtility.RevealInFinder(folder);

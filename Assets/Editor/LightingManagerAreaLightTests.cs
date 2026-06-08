@@ -100,6 +100,18 @@ public sealed class LightingManagerAreaLightTests
     }
 
     [Test]
+    public void ApplyManualBrightness_CapsRealtimeSpotIntensityWhenPrimaryAreaLightIsVeryBright()
+    {
+        LightingManager manager = CreateManagerWithAreaAndDisabledDirectional(out _, out _);
+        CreateRealtimeSpots(out Light keyLight, out Light fillLight);
+
+        manager.ApplyManualBrightness(56f, 0.6f, 0.4f, Color.gray, false);
+
+        Assert.AreEqual(2f, keyLight.intensity, 0.001f);
+        Assert.AreEqual(1f, fillLight.intensity, 0.001f);
+    }
+
+    [Test]
     public void ApplyFixedColorTemperature_AppliesTemperatureToNamedRealtimeSpots()
     {
         LightingManager manager = CreateManagerWithAreaAndDisabledDirectional(out _, out _);

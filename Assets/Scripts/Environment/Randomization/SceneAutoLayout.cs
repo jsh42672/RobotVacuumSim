@@ -100,7 +100,7 @@ public class SceneAutoLayout : MonoBehaviour
 
     void Set(string name, Vector3 pos, Vector3 rot, Vector3 scale)
     {
-        GameObject obj = GameObject.Find(name);
+        GameObject obj = SceneSearchUtils.Find(name);
         if (obj == null) {
             return;
         }

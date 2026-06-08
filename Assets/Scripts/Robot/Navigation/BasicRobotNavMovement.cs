@@ -24,8 +24,8 @@ public struct RobotLiquidDetectionInfo
     public string ToLogString()
     {
         string type = string.IsNullOrEmpty(liquidType) ? "액체" : liquidType;
-        string confidenceText = confidence >= 0f ? $", 신뢰도: {confidence * 100f:F0}%" : "";
-        return $"탐지됨 (X: {worldPosition.x:F2}, Z: {worldPosition.z:F2}, 액체: {type}{confidenceText})";
+        string confText = confidence >= 0f ? $" (신뢰도 {confidence * 100f:F0}%)" : "";
+        return $"탐지 확정: {type}{confText} @ ({worldPosition.x:F1}, {worldPosition.z:F1})";
     }
 }
 
@@ -44,6 +44,7 @@ public class BasicRobotNavMovement : MonoBehaviour
     [Header("Boustrophedon Navigation")]
     [SerializeField] private BoustrophedonNavigator _boustrophedonNav;
     [SerializeField] private bool _useBoustrophedon = true;
+    [SerializeField] private RobotCoveragePattern _coveragePattern = RobotCoveragePattern.Spiral;
 
     [Header("Wall Detection")]
     public float frontRayLength = 0.7f;
@@ -72,27 +73,49 @@ public class BasicRobotNavMovement : MonoBehaviour
 
     [Header("Proximity Stop")]
     [Tooltip("true: 카메라 화면 중앙에 Liquid 태그 오브젝트가 잡히면 정지. Setup UI '감지 시 정지' 버튼으로 제어.")]
-    public bool enableProximityLiquidStop = false;
+    public bool enableProximityLiquidStop = true;  // 기본값 ON — UI '감지 시 정지' 버튼과 동기화
     [SerializeField, Tooltip("로봇 다운카메라 레퍼런스. 비어있으면 자동 탐색.")]
     private RobotDownCameraController _proximityCameraController;
     [Tooltip("수평(X축) 허용 편차. |viewportX - 0.5| < 이 값. 0.30 = 화면 중앙 60% 영역.")]
-    public float proximityViewportThreshold = 0.30f;
+    public float proximityViewportThreshold = 0.32f;
     [Tooltip("뷰포트 Y 상한 (0=하단, 1=상단). ROI 상단 크롭 영역 제외. 0.60 = 하위 60% 영역만 감지.")]
-    public float proximityMaxViewportY = 0.60f;
+    public float proximityMaxViewportY = 0.75f;
     [Tooltip("뷰포트 Y 하한. 너무 가까운(화면 맨 아래) 오브젝트 무시.")]
     public float proximityMinViewportY = 0.05f;
     [Tooltip("카메라 기준 최소 감지 거리 (m). 바로 아래 오브젝트 무시.")]
     public float proximityMinCameraDistance = 0.2f;
     [Tooltip("카메라 기준 최대 감지 거리 (m).")]
-    public float proximityMaxCameraDistance = 1.5f;
+    public float proximityMaxCameraDistance = 1.8f;
     [Tooltip("카메라 없을 때 fallback 수평 감지 거리 (m)")]
     public float proximityStopDistance = 1.5f;
     [Tooltip("카메라 없을 때 fallback 전방 각도 (±도)")]
     public float proximityStopAngle = 60f;
+    [Tooltip("true: Liquid center plus projected renderer bounds must be visible enough before proximity pause.")]
+    public bool proximityRequireProjectedBounds = true;
+    [Tooltip("Minimum normalized screen area for the projected liquid bounds.")]
+    [Range(0f, 0.01f)] public float proximityMinProjectedArea = 0.0003f;
+    [Tooltip("Require the same camera-view liquid candidate to stay valid briefly before pausing. Prevents edge flickers during rotation.")]
+    [Range(0f, 0.5f)] public float proximityRequiredStableTime = 0.05f;
+    [Tooltip("Force one robot-view analysis pass after proximity slowdown starts so slow ONNX FPS still sees the frame.")]
+    public bool forceRobotViewAnalysisOnProximityPause = true;
+    [Tooltip("Delay after slowdown start before forcing robot-view analysis, allowing camera/RT to settle.")]
+    [Range(0f, 0.5f)] public float proximityAnalysisDelay = 0.05f;
+    [Tooltip("액체 근접 시 moveSpeed 에 곱할 감속 배율 (0=정지, 1=변화없음).")]
+    [Range(0f, 1f)] public float proximitySlowdownFactor = 0.25f;
+    [Tooltip("감속 후 이 시간(초) 동안 계속 감지되면 완전 정지로 전환.")]
+    [Range(0f, 5f)] public float proximitySlowdownBeforePause = 0.45f;
 
     [Header("Action Pause")]
     public float actionPauseDuration = 4.0f;
     public bool autoResumeAfterLiquidDetection = true;
+
+    [Header("Detection Marker")]
+    [Tooltip("감지된 액체 위에 표시할 마커 프리팹. 비어있으면 기본 화살표를 자동 생성.")]
+    public GameObject detectionMarkerPrefab;
+    [Tooltip("마커 높이 오프셋 (m)")]
+    public float detectionMarkerHeight = 0.5f;
+    [Tooltip("마커 크기")]
+    public float detectionMarkerScale = 0.15f;
 
     [Header("State (Read Only)")]
     [SerializeField] private RobotState state = RobotState.Idle;
@@ -100,7 +123,9 @@ public class BasicRobotNavMovement : MonoBehaviour
     private NavMeshAgent agent;
     private float stuckTimer;
     private float _stateTimer;
-    private float _proximityPauseTimer;
+    private float _proximityPauseTimer;    // 2단계: 완전 정지 타이머
+    private bool  _isProximitySlowdown;   // 1단계: 감속 중
+    private float _proximitySlowdownTimer; // 감속 → 완전 정지 전환 카운트다운
     private float detectionCooldown;
     private float lastObstacleLogTime;
     private float sameDestinationTimer;
@@ -109,10 +134,15 @@ public class BasicRobotNavMovement : MonoBehaviour
     private bool liquidCurrentlyDetected;
     private GameObject[] _liquidObjects = new GameObject[0];
     private readonly HashSet<GameObject> _handledLiquids = new HashSet<GameObject>();
+    private readonly Dictionary<GameObject, GameObject> _liquidMarkers = new Dictionary<GameObject, GameObject>();
     private GameObject _currentDetectedLiquid;
     private bool _isBackingUp;
     private float _backupTimer;
     private Coroutine _resumeAfterLiquidDetectionRoutine;
+    private Coroutine _proximityAnalysisRoutine;
+    private GameObject _proximityStableCandidate;
+    private float _proximityStableTimer;
+    private float _proximityDebugLogTimer;   // 진단 로그 throttle (1초 간격)
     private bool _isResumePending;
     private float _watchdogStuckTimer;
     private int _skipCount;
@@ -138,6 +168,8 @@ public class BasicRobotNavMovement : MonoBehaviour
     public bool IsManualControlEnabled => false;
     public bool IsLiquidCurrentlyDetected => liquidCurrentlyDetected;
     public bool IsDebugSpeedBoostEnabled => false;
+    /// <summary>카메라 뷰포트 기반 Proximity 정지 중(조용한 일시정지)인지 여부.</summary>
+    public bool IsInProximityPause => _isProximitySlowdown || _proximityPauseTimer > 0f;
     public bool HasCompletedExploration => _boustrophedonCompleteReported && state == RobotState.Idle && !liquidCurrentlyDetected;
     public string CurrentStateLabel => state.ToString();
     public bool IsWaitingForDetectionContinue => liquidCurrentlyDetected && (state == RobotState.Detection || state == RobotState.Action);
@@ -147,6 +179,37 @@ public class BasicRobotNavMovement : MonoBehaviour
     public event System.Action<RobotLiquidDetectionInfo> LiquidDetected;
     public event System.Action<float> ExplorationCompleted;
 
+    public void SetCoveragePattern(RobotCoveragePattern pattern)
+    {
+        _coveragePattern = pattern;
+        EnsureBoustrophedonNavigator();
+        if (_boustrophedonNav == null) return;
+
+        _boustrophedonNav.CoveragePattern = _coveragePattern;
+        _boustrophedonInitialized = false;
+        _boustrophedonCompleteReported = false;
+
+        if (state == RobotState.Exploring) {
+            InitializeBoustrophedonNavigation(resetPlan: true);
+            if (!TrySetCurrentBoustrophedonWaypoint()) {
+                SetRandomDestination();
+            }
+        }
+    }
+
+    void OnValidate()
+    {
+        NormalizeProximitySettings();
+
+        if (_boustrophedonNav == null) {
+            _boustrophedonNav = GetComponent<BoustrophedonNavigator>();
+        }
+
+        if (_boustrophedonNav != null) {
+            _boustrophedonNav.CoveragePattern = _coveragePattern;
+        }
+    }
+
     public void InitializeRobot()
     {
         Debug.Log("[Robot] InitializeRobot() called.");
@@ -154,6 +217,21 @@ public class BasicRobotNavMovement : MonoBehaviour
         InitializeBoustrophedonNavigation(resetPlan: true);
         ResetLiquidDetectionHistory();
         StartExploring();
+    }
+
+    /// <summary>로봇을 즉시 정지시킵니다 (시뮬레이션 중단 시 호출).</summary>
+    public void ForceStop()
+    {
+        state = RobotState.Idle;
+        liquidCurrentlyDetected = false;
+        _proximityPauseTimer = 0f;
+        if (agent != null && agent.enabled && agent.isOnNavMesh)
+        {
+            agent.speed = moveSpeed;
+            agent.isStopped = true;
+            agent.ResetPath();
+        }
+        Debug.Log("[Robot] ForceStop() called.");
     }
 
     [ContextMenu("Start Moving")]
@@ -186,6 +264,8 @@ public class BasicRobotNavMovement : MonoBehaviour
 
     void Awake()
     {
+        NormalizeProximitySettings();
+
         agent = GetComponent<NavMeshAgent>();
         if (coverageTracker == null) {
             coverageTracker = GetComponent<ExplorationCoverageTracker>();
@@ -197,6 +277,17 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         EnsureBoustrophedonNavigator();
         ConfigureAgent();
+    }
+
+    void NormalizeProximitySettings()
+    {
+        proximityViewportThreshold   = Mathf.Max(proximityViewportThreshold, 0.32f);
+        proximityMaxCameraDistance   = Mathf.Max(proximityMaxCameraDistance, 1.8f);
+        proximityStopDistance        = Mathf.Max(proximityStopDistance, 1.5f);
+        proximityStopAngle           = Mathf.Max(proximityStopAngle, 60f);
+        proximityMinProjectedArea    = Mathf.Min(proximityMinProjectedArea, 0.0003f);
+        proximityRequiredStableTime  = Mathf.Min(proximityRequiredStableTime, 0.05f);
+        proximitySlowdownBeforePause = Mathf.Min(proximitySlowdownBeforePause, 0.45f);
     }
 
     void Start()
@@ -219,6 +310,10 @@ public class BasicRobotNavMovement : MonoBehaviour
     public void ResetLiquidDetectionHistory()
     {
         _handledLiquids.Clear();
+        foreach (var marker in _liquidMarkers.Values) {
+            if (marker != null) Destroy(marker);
+        }
+        _liquidMarkers.Clear();
         _currentDetectedLiquid = null;
         DetectionEventCount = 0;
         LastLiquidDetectionInfo = default;
@@ -261,7 +356,7 @@ public class BasicRobotNavMovement : MonoBehaviour
         }
 
         if (floor == null && !string.IsNullOrEmpty(floorName)) {
-            floor = GameObject.Find(floorName);
+            floor = SceneSearchUtils.Find(floorName);
         }
 
         return floor;
@@ -307,6 +402,10 @@ public class BasicRobotNavMovement : MonoBehaviour
         if (_useBoustrophedon && _boustrophedonNav == null) {
             _boustrophedonNav = gameObject.AddComponent<BoustrophedonNavigator>();
         }
+
+        if (_boustrophedonNav != null) {
+            _boustrophedonNav.CoveragePattern = _coveragePattern;
+        }
     }
 
     void InitializeBoustrophedonNavigation(bool resetPlan)
@@ -319,6 +418,8 @@ public class BasicRobotNavMovement : MonoBehaviour
         if (_boustrophedonNav == null) {
             return;
         }
+
+        _boustrophedonNav.CoveragePattern = _coveragePattern;
 
         if (!resetPlan && _boustrophedonInitialized) {
             return;
@@ -366,7 +467,7 @@ public class BasicRobotNavMovement : MonoBehaviour
 
     void UpdateExploringWatchdog()
     {
-        if (_isBackingUp || _isObstacleCooldown || _proximityPauseTimer > 0f) {
+        if (_isBackingUp || _isObstacleCooldown || _isProximitySlowdown || _proximityPauseTimer > 0f) {
             _watchdogStuckTimer = 0f;
             stuckTimer = 0f;
             return;
@@ -414,6 +515,10 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         state = RobotState.Exploring;
         liquidCurrentlyDetected = false;
+        _proximityPauseTimer = 0f;
+        _isProximitySlowdown = false;
+        _proximitySlowdownTimer = 0f;
+        agent.speed = moveSpeed;
         agent.isStopped = false;
         detectionCooldown = DetectionCooldownDuration;
         stuckTimer = 0f;
@@ -435,14 +540,34 @@ public class BasicRobotNavMovement : MonoBehaviour
             return;
         }
 
-        // Proximity 조용한 일시정지 타이머
+        // Proximity 2단계: 1단계=감속, 2단계=완전 정지
+        // 2단계(완전 정지) 진행 중
         if (_proximityPauseTimer > 0f) {
             _proximityPauseTimer -= Time.deltaTime;
             if (_proximityPauseTimer <= 0f) {
                 _proximityPauseTimer = 0f;
-                ResumeAfterProximityPause();
+                ExitProximityFullStop();
             }
             return;
+        }
+
+        // 1단계(감속) 및 2단계 전환 체크
+        if (!debugDisableAllStops && enableProximityLiquidStop) {
+            bool liquidNearby = TryFindLiquidInFront(out GameObject proximityLiquid);
+            if (liquidNearby) {
+                if (!_isProximitySlowdown) {
+                    EnterProximitySlowdown(proximityLiquid);
+                } else {
+                    // 감속 중 — 전환 타이머 카운트다운
+                    _proximitySlowdownTimer -= Time.deltaTime;
+                    if (_proximitySlowdownTimer <= 0f) {
+                        EnterProximityFullStop(proximityLiquid);
+                        return;
+                    }
+                }
+            } else if (_isProximitySlowdown) {
+                ExitProximitySlowdown();
+            }
         }
 
         if (detectionCooldown > 0f) {
@@ -451,11 +576,6 @@ public class BasicRobotNavMovement : MonoBehaviour
         else if (!debugDisableAllStops && enablePhysicalLiquidContactDetection && TryFindLiquidInRange(out GameObject detectedLiquid)) {
             detectionCooldown = DetectionCooldownDuration;
             EnterDetection(detectedLiquid, null, -1f, false, Vector3.zero);
-            return;
-        }
-        else if (!debugDisableAllStops && enableProximityLiquidStop && detectionCooldown <= 0f && TryFindLiquidInFront(out GameObject proximityLiquid)) {
-            detectionCooldown = DetectionCooldownDuration;
-            EnterProximityPause();
             return;
         }
 
@@ -1016,75 +1136,306 @@ public class BasicRobotNavMovement : MonoBehaviour
         }
     }
 
-    void EnterProximityPause()
+    void EnterProximitySlowdown(GameObject proximityLiquid)
     {
+        ResetProximityStableCandidate();
+        _isProximitySlowdown = true;
+        _proximitySlowdownTimer = proximitySlowdownBeforePause;
+        if (agent != null && agent.enabled && agent.isOnNavMesh) {
+            agent.speed = moveSpeed * proximitySlowdownFactor;
+        }
+
+        if (_proximityAnalysisRoutine != null) StopCoroutine(_proximityAnalysisRoutine);
+        if (forceRobotViewAnalysisOnProximityPause) {
+            _proximityAnalysisRoutine = StartCoroutine(ForceRobotViewAnalysisAfterProximityPause(proximityLiquid));
+        }
+
+        Debug.Log($"[Robot] Proximity 1단계(감속): {moveSpeed:F2} → {moveSpeed * proximitySlowdownFactor:F2}, {proximitySlowdownBeforePause:F1}초 후 정지");
+    }
+
+    void EnterProximityFullStop(GameObject proximityLiquid)
+    {
+        _isProximitySlowdown = false;
+        _proximitySlowdownTimer = 0f;
         _proximityPauseTimer = actionPauseDuration;
         if (agent != null && agent.enabled && agent.isOnNavMesh) {
+            agent.speed = moveSpeed;
             agent.isStopped = true;
             agent.ResetPath();
         }
-        Debug.Log("[Robot] Proximity pause: " + actionPauseDuration + "s (UI 변경 없음)");
+
+        // 정지 후 ONNX 재분석 (카메라가 안정된 상태에서 재촬영)
+        if (_proximityAnalysisRoutine != null) StopCoroutine(_proximityAnalysisRoutine);
+        if (forceRobotViewAnalysisOnProximityPause) {
+            _proximityAnalysisRoutine = StartCoroutine(ForceRobotViewAnalysisAfterProximityPause(proximityLiquid));
+        }
+
+        Debug.Log($"[Robot] Proximity 2단계(완전 정지): {actionPauseDuration:F1}s");
     }
 
-    void ResumeAfterProximityPause()
+    void ExitProximityFullStop()
     {
+        ResetProximityStableCandidate();
         if (state != RobotState.Exploring) return;
         detectionCooldown = DetectionCooldownDuration;
-        if (agent != null && agent.enabled && agent.isOnNavMesh)
+        if (agent != null && agent.enabled && agent.isOnNavMesh) {
             agent.isStopped = false;
-        if (!TrySetCurrentBoustrophedonWaypoint())
-            SetRandomDestination();
-        Debug.Log("[Robot] Proximity pause ended, resuming.");
+            agent.speed = moveSpeed;
+        }
+        if (!TrySetCurrentBoustrophedonWaypoint()) SetRandomDestination();
+        Debug.Log("[Robot] Proximity 2단계 종료: 정상 주행 복귀");
     }
+
+    void ExitProximitySlowdown()
+    {
+        _isProximitySlowdown = false;
+        _proximitySlowdownTimer = 0f;
+        ResetProximityStableCandidate();
+        if (state != RobotState.Exploring) return;
+        detectionCooldown = DetectionCooldownDuration;
+        if (agent != null && agent.enabled && agent.isOnNavMesh) {
+            agent.speed = moveSpeed;
+        }
+        Debug.Log("[Robot] Proximity 1단계 취소: 액체 범위 이탈, 속도 복귀");
+    }
+
+    // 하위호환용 — 외부에서 직접 호출될 경우 대비
+    void EnterProximityPause(GameObject proximityLiquid) => EnterProximitySlowdown(proximityLiquid);
+
+    IEnumerator ForceRobotViewAnalysisAfterProximityPause(GameObject proximityLiquid)
+    {
+        if (proximityAnalysisDelay > 0f) {
+            yield return new WaitForSeconds(proximityAnalysisDelay);
+        }
+
+        yield return new WaitForEndOfFrame();
+
+        if ((!_isProximitySlowdown && _proximityPauseTimer <= 0f) || state != RobotState.Exploring) {
+            _proximityAnalysisRoutine = null;
+            yield break;
+        }
+
+        SimulationManager simulationManager = FindAnyObjectByType<SimulationManager>();
+        if (simulationManager != null) {
+            simulationManager.SetRobotViewSegmentationInferenceEnabled(true);
+            simulationManager.RefreshRobotViewAnalysisNow();
+            string liquidName = proximityLiquid != null ? proximityLiquid.name : "unknown";
+            Debug.Log($"[Robot] Proximity pause forced robot-view analysis for {liquidName}.");
+        }
+
+        _proximityAnalysisRoutine = null;
+    }
+
+    // 하위호환용 — ExitProximityFullStop 으로 위임
+    void ResumeAfterProximityPause() => ExitProximityFullStop();
 
     bool TryFindLiquidInFront(out GameObject liquid)
     {
         liquid = null;
         if (_liquidObjects == null || _liquidObjects.Length == 0) CacheLiquidObjects();
-        if (_liquidObjects == null || _liquidObjects.Length == 0) return false;
 
-        // 카메라가 있으면 뷰포트 기반 감지 (화면 중앙에 보이는 액체 감지)
-        Camera cam = _proximityCameraController != null ? _proximityCameraController.CaptureCamera : null;
-        if (cam != null) {
-            return TryFindLiquidInCameraView(cam, out liquid);
+        bool doLog = (_proximityDebugLogTimer <= 0f);
+        if (doLog) _proximityDebugLogTimer = 1f;
+        else        _proximityDebugLogTimer -= Time.deltaTime;
+
+        if (_liquidObjects == null || _liquidObjects.Length == 0) {
+            if (doLog) Debug.Log("[ProxDebug] _liquidObjects 없음 — CacheLiquidObjects 미탐색");
+            return false;
         }
 
-        // 카메라 없을 때 fallback: 수평 거리 + 전방 각도
+        Camera cam = _proximityCameraController != null ? _proximityCameraController.CaptureCamera : null;
+        if (doLog)
+            Debug.Log($"[ProxDebug] enableProximityLiquidStop={enableProximityLiquidStop} | 액체 총={_liquidObjects.Length} handled={_handledLiquids.Count} | cam={(cam != null ? cam.name : "NULL(fallback)")} | state={state} | cooldown={detectionCooldown:F2}");
+
+        if (cam != null) {
+            return TryFindLiquidInCameraView(cam, out liquid, doLog);
+        }
+        if (doLog) Debug.Log("[ProxDebug] cam 없음 → fallback 사용");
         return TryFindLiquidInFrontFallback(out liquid);
     }
 
-    bool TryFindLiquidInCameraView(Camera cam, out GameObject liquid)
+    bool TryFindLiquidInCameraView(Camera cam, out GameObject liquid, bool doLog = false)
     {
         liquid = null;
-        float closestCamDist = float.MaxValue;
+        float bestScore = float.NegativeInfinity;
         Vector3 camPos = cam.transform.position;
+        int candidateCount = 0;
 
         foreach (GameObject obj in _liquidObjects) {
             if (obj == null) continue;
+            string objName = obj.name;
+
+            if (_handledLiquids.Contains(obj)) {
+                // 이미 처리된 액체 — 과도한 로그 방지를 위해 생략
+                continue;
+            }
+            float projectedArea = 1f;
             Vector3 liquidPos   = ResolveLiquidWorldPosition(obj);
+            Vector2 projectedCenter = Vector2.zero;
+            bool hasProjectedCenter = false;
+            if (proximityRequireProjectedBounds) {
+                if (!TryGetLiquidRendererBounds(obj, out Bounds bounds)) {
+                    if (doLog) Debug.Log($"[ProxDebug] {objName}: Renderer bounds 없음 → skip");
+                    continue;
+                }
+                liquidPos = bounds.center;
+                if (!TryProjectBoundsToViewportRect(cam, bounds, out Rect viewportRect)) {
+                    if (doLog) Debug.Log($"[ProxDebug] {objName}: ProjectBoundsToViewport 실패(카메라 뒤?) → skip");
+                    continue;
+                }
+                projectedArea = Mathf.Max(0f, viewportRect.width) * Mathf.Max(0f, viewportRect.height);
+                if (projectedArea < proximityMinProjectedArea) {
+                    if (doLog) Debug.Log($"[ProxDebug] {objName}: projectedArea={projectedArea:F4} < min={proximityMinProjectedArea:F4} → skip");
+                    continue;
+                }
+                projectedCenter = viewportRect.center;
+                hasProjectedCenter = true;
+            }
             Vector3 viewportPos = cam.WorldToViewportPoint(liquidPos);
 
             // 카메라 뒤, 너무 가깝거나 너무 먼 오브젝트 제외
-            if (viewportPos.z <= proximityMinCameraDistance) continue;
-            if (viewportPos.z >  proximityMaxCameraDistance) continue;
+            if (viewportPos.z <= proximityMinCameraDistance) {
+                if (doLog) Debug.Log($"[ProxDebug] {objName}: z={viewportPos.z:F2} <= minDist={proximityMinCameraDistance:F2} → skip");
+                continue;
+            }
+            if (viewportPos.z > proximityMaxCameraDistance) {
+                if (doLog) Debug.Log($"[ProxDebug] {objName}: z={viewportPos.z:F2} > maxDist={proximityMaxCameraDistance:F2} → skip");
+                continue;
+            }
 
             // 28° 하향 카메라에서 바닥 오브젝트는 항상 뷰포트 하단(Y<0.5)에 나타나므로
             // 2D 거리 대신 X축 중앙 정렬만 체크 + Y 범위 체크
-            float xDeviation = Mathf.Abs(viewportPos.x - 0.5f);
-            if (xDeviation > proximityViewportThreshold) continue;
-            if (viewportPos.y > proximityMaxViewportY) continue;  // ROI 크롭 영역 제외
-            if (viewportPos.y < proximityMinViewportY) continue;  // 바로 아래 너무 가까운 오브젝트 제외
+            float viewportX = hasProjectedCenter ? projectedCenter.x : viewportPos.x;
+            float viewportY = hasProjectedCenter ? projectedCenter.y : viewportPos.y;
+            float xDeviation = Mathf.Abs(viewportX - 0.5f);
+            if (xDeviation > proximityViewportThreshold) {
+                if (doLog) Debug.Log($"[ProxDebug] {objName}: xDeviation={xDeviation:F3} > threshold={proximityViewportThreshold:F3} (viewportX={viewportX:F3}) → skip");
+                continue;
+            }
+            if (viewportY > proximityMaxViewportY) {
+                if (doLog) Debug.Log($"[ProxDebug] {objName}: viewportY={viewportY:F3} > max={proximityMaxViewportY:F3} → skip(ROI 크롭 초과)");
+                continue;
+            }
+            if (viewportY < proximityMinViewportY) {
+                if (doLog) Debug.Log($"[ProxDebug] {objName}: viewportY={viewportY:F3} < min={proximityMinViewportY:F3} → skip(너무 가까움)");
+                continue;
+            }
 
             // 오클루전 체크: 카메라 → 액체 경로에 장애물(벽/가구)이 있으면 제외
             // (WorldToViewportPoint는 가림 여부를 판단하지 않으므로 필수)
-            if (IsOccludedFromCamera(camPos, liquidPos, obj)) continue;
+            if (IsOccludedFromCamera(camPos, liquidPos, obj)) {
+                if (doLog) Debug.Log($"[ProxDebug] {objName}: 오클루전 → skip");
+                continue;
+            }
 
-            if (viewportPos.z < closestCamDist) {
-                closestCamDist = viewportPos.z;
-                liquid         = obj;
+            float distance01 = Mathf.InverseLerp(proximityMinCameraDistance, proximityMaxCameraDistance, viewportPos.z);
+            float score = projectedArea * 4f - xDeviation - distance01 * 0.25f;
+            if (doLog) Debug.Log($"[ProxDebug] {objName}: PASS ✓ area={projectedArea:F4} xDev={xDeviation:F3} z={viewportPos.z:F2} viewY={viewportY:F3} score={score:F3}");
+            candidateCount++;
+            if (score > bestScore) {
+                bestScore = score;
+                liquid    = obj;
             }
         }
-        return liquid != null;
+
+        if (doLog && candidateCount == 0 && liquid == null)
+            Debug.Log("[ProxDebug] 카메라 뷰에서 통과한 액체 없음");
+
+        return ConfirmStableProximityCandidate(ref liquid, doLog);
+    }
+
+    bool ConfirmStableProximityCandidate(ref GameObject liquid, bool doLog = false)
+    {
+        if (liquid == null) {
+            if (doLog && _proximityStableCandidate != null)
+                Debug.Log($"[ProxDebug] StableCandidate: 후보 없음 → 안정 후보 초기화 (was={_proximityStableCandidate.name})");
+            ResetProximityStableCandidate();
+            return false;
+        }
+
+        if (proximityRequiredStableTime <= 0f) {
+            if (doLog) Debug.Log($"[ProxDebug] StableCandidate: {liquid.name} — stableTime=0 → 즉시 확정");
+            return true;
+        }
+
+        if (_proximityStableCandidate != liquid) {
+            if (doLog) Debug.Log($"[ProxDebug] StableCandidate: 후보 변경 {(_proximityStableCandidate != null ? _proximityStableCandidate.name : "null")} → {liquid.name} — 타이머 리셋");
+            _proximityStableCandidate = liquid;
+            _proximityStableTimer = 0f;
+            liquid = null;
+            return false;
+        }
+
+        _proximityStableTimer += Time.deltaTime;
+        if (doLog) Debug.Log($"[ProxDebug] StableCandidate: {liquid.name} — 안정={_proximityStableTimer:F2}s / {proximityRequiredStableTime:F2}s");
+        if (_proximityStableTimer < proximityRequiredStableTime) {
+            liquid = null;
+            return false;
+        }
+
+        if (doLog) Debug.Log($"[ProxDebug] StableCandidate: {liquid.name} — 안정 시간 충족 → 감지 확정!");
+        return true;
+    }
+
+    void ResetProximityStableCandidate()
+    {
+        _proximityStableCandidate = null;
+        _proximityStableTimer = 0f;
+    }
+
+    bool TryGetLiquidRendererBounds(GameObject root, out Bounds bounds)
+    {
+        bounds = default;
+        if (root == null) return false;
+
+        Renderer[] renderers = root.GetComponentsInChildren<Renderer>(false);
+        bool hasBounds = false;
+        for (int i = 0; i < renderers.Length; i++) {
+            Renderer renderer = renderers[i];
+            if (renderer == null || !renderer.enabled) continue;
+
+            if (!hasBounds) {
+                bounds = renderer.bounds;
+                hasBounds = true;
+            }
+            else {
+                bounds.Encapsulate(renderer.bounds);
+            }
+        }
+
+        return hasBounds;
+    }
+
+    bool TryProjectBoundsToViewportRect(Camera cam, Bounds bounds, out Rect viewportRect)
+    {
+        Vector3 min = bounds.min;
+        Vector3 max = bounds.max;
+        Vector3[] corners = {
+            new Vector3(min.x, min.y, min.z), new Vector3(min.x, min.y, max.z),
+            new Vector3(min.x, max.y, min.z), new Vector3(min.x, max.y, max.z),
+            new Vector3(max.x, min.y, min.z), new Vector3(max.x, min.y, max.z),
+            new Vector3(max.x, max.y, min.z), new Vector3(max.x, max.y, max.z)
+        };
+
+        float minX = 1f;
+        float minY = 1f;
+        float maxX = 0f;
+        float maxY = 0f;
+        bool hasVisiblePoint = false;
+
+        for (int i = 0; i < corners.Length; i++) {
+            Vector3 viewport = cam.WorldToViewportPoint(corners[i]);
+            if (viewport.z <= 0f) continue;
+
+            hasVisiblePoint = true;
+            minX = Mathf.Min(minX, Mathf.Clamp01(viewport.x));
+            minY = Mathf.Min(minY, Mathf.Clamp01(viewport.y));
+            maxX = Mathf.Max(maxX, Mathf.Clamp01(viewport.x));
+            maxY = Mathf.Max(maxY, Mathf.Clamp01(viewport.y));
+        }
+
+        viewportRect = hasVisiblePoint ? Rect.MinMaxRect(minX, minY, maxX, maxY) : Rect.zero;
+        return hasVisiblePoint && viewportRect.width > 0f && viewportRect.height > 0f;
     }
 
     bool IsOccludedFromCamera(Vector3 camPos, Vector3 targetPos, GameObject targetObj)
@@ -1116,6 +1467,7 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         foreach (GameObject obj in _liquidObjects) {
             if (obj == null) continue;
+            if (_handledLiquids.Contains(obj)) continue;
             Vector3 liquidPos = ResolveLiquidWorldPosition(obj);
             Vector3 toObj     = liquidPos - robotPos;
             float   horizDist = new Vector3(toObj.x, 0f, toObj.z).magnitude;
@@ -1311,6 +1663,53 @@ public class BasicRobotNavMovement : MonoBehaviour
         LastLiquidDetectionInfo = info;
         LastLiquidDetectionSummary = info.ToLogString();
         LiquidDetected?.Invoke(info);
+
+        SpawnDetectionMarker(liquid, worldPosition);
+    }
+
+    void SpawnDetectionMarker(GameObject liquid, Vector3 worldPosition)
+    {
+        if (liquid == null) return;
+        if (_liquidMarkers.ContainsKey(liquid)) return;
+
+        Vector3 markerPos = worldPosition + Vector3.up * detectionMarkerHeight;
+        GameObject marker;
+
+        if (detectionMarkerPrefab != null) {
+            marker = Instantiate(detectionMarkerPrefab, markerPos, Quaternion.identity);
+        } else {
+            marker = CreateDefaultMarker(markerPos);
+        }
+
+        if (marker != null) {
+            _liquidMarkers[liquid] = marker;
+        }
+    }
+
+    GameObject CreateDefaultMarker(Vector3 position)
+    {
+        GameObject root = new GameObject("DetectionMarker");
+        root.transform.position = position;
+
+        // 아래를 가리키는 화살표: 원기둥(shaft) + 구(head)
+        GameObject shaft = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        shaft.transform.SetParent(root.transform, false);
+        shaft.transform.localPosition = new Vector3(0f, 0f, 0f);
+        shaft.transform.localScale = new Vector3(detectionMarkerScale * 0.3f, detectionMarkerScale * 0.7f, detectionMarkerScale * 0.3f);
+        Destroy(shaft.GetComponent<Collider>());
+
+        GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        head.transform.SetParent(root.transform, false);
+        head.transform.localPosition = new Vector3(0f, -(detectionMarkerScale * 0.7f + detectionMarkerScale * 0.4f), 0f);
+        head.transform.localScale = Vector3.one * detectionMarkerScale * 0.8f;
+        Destroy(head.GetComponent<Collider>());
+
+        Material mat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+        mat.color = new Color(1f, 0.4f, 0f); // 주황색
+        shaft.GetComponent<Renderer>().material = mat;
+        head.GetComponent<Renderer>().material = mat;
+
+        return root;
     }
 
     Vector3 ResolveLiquidWorldPosition(GameObject liquid)

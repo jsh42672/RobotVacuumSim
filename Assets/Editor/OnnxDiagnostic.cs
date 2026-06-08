@@ -9,7 +9,7 @@ public static class OnnxDiagnostic
     [MenuItem("RobotVacuum/ONNX Diagnostic/1. Log Detector Status")]
     static void LogDetectorStatus()
     {
-        var detector = Object.FindObjectOfType<RobotViewSegmentationSentisDetector>();
+        var detector = Object.FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
         if (detector == null) { Debug.LogError("[ONNX Diag] Detector not found in scene."); return; }
 
         var cfg = detector.config;
@@ -49,7 +49,7 @@ public static class OnnxDiagnostic
     [MenuItem("RobotVacuum/ONNX Diagnostic/2. Save Prepared Input PNG")]
     static void SavePreparedInputPng()
     {
-        var detector = Object.FindObjectOfType<RobotViewSegmentationSentisDetector>();
+        var detector = Object.FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
         if (detector == null) { Debug.LogError("[ONNX Diag] Detector not found."); return; }
 
         RenderTexture debugTex = detector.DebugPreparedInputTexture;
@@ -75,7 +75,7 @@ public static class OnnxDiagnostic
     [MenuItem("RobotVacuum/ONNX Diagnostic/3. Enable Debug Stats + Run Once")]
     static void EnableDebugAndRun()
     {
-        var detector = Object.FindObjectOfType<RobotViewSegmentationSentisDetector>();
+        var detector = Object.FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
         if (detector == null) { Debug.LogError("[ONNX Diag] Detector not found."); return; }
 
         detector.collectInputDebugStats = true;
@@ -88,7 +88,7 @@ public static class OnnxDiagnostic
     [MenuItem("RobotVacuum/ONNX Diagnostic/4. Lower Threshold to 0.05 + Run Once")]
     static void LowerThresholdAndRun()
     {
-        var detector = Object.FindObjectOfType<RobotViewSegmentationSentisDetector>();
+        var detector = Object.FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
         if (detector == null) { Debug.LogError("[ONNX Diag] Detector not found."); return; }
         if (detector.config == null) { Debug.LogError("[ONNX Diag] Config is null."); return; }
 
@@ -101,7 +101,7 @@ public static class OnnxDiagnostic
     [MenuItem("RobotVacuum/ONNX Diagnostic/5. Log Latest Result")]
     static void LogLatestResult()
     {
-        var detector = Object.FindObjectOfType<RobotViewSegmentationSentisDetector>();
+        var detector = Object.FindAnyObjectByType<RobotViewSegmentationSentisDetector>();
         if (detector == null) { Debug.LogError("[ONNX Diag] Detector not found."); return; }
 
         var result = detector.LatestResult;

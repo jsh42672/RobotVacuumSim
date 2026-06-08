@@ -1,4 +1,4 @@
-﻿%YAML 1.1
+%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!21 &2100000
 Material:
@@ -26,8 +26,8 @@ Material:
     m_Ints: []
     m_Floats:
     - _AlphaStrength: 0.55
-    - _EdgeSoftness: 0.1
     - _EdgeHighlight: 0.5
+    - _EdgeSoftness: 0.1
     - _FresnelStrength: 0.3
     - _Irregularity: 0.28
     - _NoiseScale: 2

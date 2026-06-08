@@ -67,7 +67,7 @@ public sealed class PhotoLightingPresetRigEditor : Editor
 
     static PhotoLightingPresetRig GetRig()
     {
-        var rig = FindFirstObjectByType<PhotoLightingPresetRig>();
+        var rig = FindAnyObjectByType<PhotoLightingPresetRig>();
         if (rig == null)
             Debug.LogWarning("[PhotoRig] PhotoLightingPresetRig이 씬에 없습니다.");
         return rig;
@@ -127,7 +127,7 @@ public sealed class PhotoLightingPresetRigEditor : Editor
     [MenuItem("RobotVacuumSim/Lighting/Setup Photo Rig in Scene")]
     static void SetupRigInScene()
     {
-        var rig = FindFirstObjectByType<PhotoLightingPresetRig>(FindObjectsInactive.Include);
+        var rig = FindAnyObjectByType<PhotoLightingPresetRig>(FindObjectsInactive.Include);
         if (rig == null)
         {
             var lightsRoot = FindGameObjectByName("TestScene_Lights");

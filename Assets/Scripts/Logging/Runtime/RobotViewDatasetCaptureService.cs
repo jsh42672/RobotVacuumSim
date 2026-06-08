@@ -16,6 +16,7 @@ public sealed class RobotViewDatasetFrameRecord
     public int width;
     public int height;
     public string capturedAtUtc;
+    public string captureReason;
     public SerializableVector2 cameraEuler;
     public Vector3 cameraPosition;
     public List<RobotViewLiquidDetection> detections = new List<RobotViewLiquidDetection>();
@@ -111,19 +112,24 @@ public sealed class RobotViewDatasetCaptureService
 
     public string SessionDirectory { get; }
     public Vector2Int ExportResolution => exportResolution;
+    public string LastCapturedFrameBasename { get; private set; } = "";
 
     public RobotViewDatasetCaptureService(string rootDirectoryPath, bool captureEnabled = false)
         : this(rootDirectoryPath, captureEnabled, new Vector2Int(DefaultExportResolution, DefaultExportResolution))
     {
     }
 
-    public RobotViewDatasetCaptureService(string rootDirectoryPath, bool captureEnabled, Vector2Int exportResolution)
+    public RobotViewDatasetCaptureService(string rootDirectoryPath, bool captureEnabled, Vector2Int exportResolution, bool useRootAsSessionDirectory = false)
     {
         _captureEnabled = captureEnabled;
         rootDirectory = rootDirectoryPath;
         this.exportResolution = ResolveExportResolution(exportResolution);
-        sessionId = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
-        SessionDirectory = Path.Combine(rootDirectory, sessionId);
+        if (useRootAsSessionDirectory) {
+            SessionDirectory = rootDirectoryPath;
+        } else {
+            sessionId = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+            SessionDirectory = Path.Combine(rootDirectory, sessionId);
+        }
         predictionSummaryCsvPath = Path.Combine(SessionDirectory, "prediction_summary.csv");
         segmentationSummaryCsvPath = Path.Combine(SessionDirectory, "segmentation_summary.csv");
 
@@ -154,13 +160,14 @@ public sealed class RobotViewDatasetCaptureService
         Camera robotCamera,
         RenderTexture sourceTexture,
         RobotViewAnalysisResult analysisResult,
-        IReadOnlyList<YoloDetectionResult> predictionResults)
+        IReadOnlyList<YoloDetectionResult> predictionResults,
+        string captureReason = "")
     {
         if (!_captureEnabled) {
             return;
         }
 
-        Capture(robotCamera, sourceTexture, analysisResult, predictionResults, null);
+        Capture(robotCamera, sourceTexture, analysisResult, predictionResults, null, captureReason);
     }
 
     public void Capture(
@@ -168,7 +175,8 @@ public sealed class RobotViewDatasetCaptureService
         RenderTexture sourceTexture,
         RobotViewAnalysisResult analysisResult,
         IReadOnlyList<YoloDetectionResult> predictionResults,
-        RobotViewSegmentationResult segmentationResult)
+        RobotViewSegmentationResult segmentationResult,
+        string captureReason = "")
     {
         if (!_captureEnabled) {
             return;
@@ -184,6 +192,7 @@ public sealed class RobotViewDatasetCaptureService
         ReadRobotViewRgb(sourceTexture, exportWidth, exportHeight);
 
         string frameName = $"frame_{frameIndex:D5}";
+        LastCapturedFrameBasename = frameName;
         string rgbPath = Path.Combine(SessionDirectory, $"{frameName}_rgb.png");
         string maskPath = Path.Combine(SessionDirectory, $"{frameName}_mask.png");
         string metaPath = Path.Combine(SessionDirectory, $"{frameName}_meta.json");
@@ -274,7 +283,7 @@ public sealed class RobotViewDatasetCaptureService
             };
 
             File.WriteAllText(segmentationPath, JsonUtility.ToJson(segmentationRecord, true));
-            AppendSegmentationSummaryCsv(frameIndex, capturedAtUtc, segmentationRecord);
+            AppendSegmentationSummaryCsv(frameIndex, capturedAtUtc, captureReason, segmentationRecord);
         }
 
         RobotViewDatasetFrameRecord record = new RobotViewDatasetFrameRecord {
@@ -287,6 +296,7 @@ public sealed class RobotViewDatasetCaptureService
             width = exportWidth,
             height = exportHeight,
             capturedAtUtc = capturedAtUtc,
+            captureReason = captureReason,
             cameraPosition = robotCamera.transform.position,
             cameraEuler = new SerializableVector2(new Vector2(robotCamera.transform.eulerAngles.x, robotCamera.transform.eulerAngles.y)),
             detections = BuildExportDetections(analysisResult.detections, analysisResult.width, analysisResult.height, exportWidth, exportHeight)
@@ -601,13 +611,14 @@ public sealed class RobotViewDatasetCaptureService
 
         File.WriteAllText(
             segmentationSummaryCsvPath,
-            "frame_index,captured_at_utc,model_type,model_file,status,confidence,miou,precision,recall,f1_score,fps,predicted_pixel_ratio,gt_pixel_ratio,tp_pixels,fp_pixels,fn_pixels,tn_pixels" + Environment.NewLine
+            "frame_index,captured_at_utc,capture_reason,model_type,model_file,status,confidence,miou,precision,recall,f1_score,fps,predicted_pixel_ratio,gt_pixel_ratio,tp_pixels,fp_pixels,fn_pixels,tn_pixels" + Environment.NewLine
         );
     }
 
     private void AppendSegmentationSummaryCsv(
         int currentFrameIndex,
         string capturedAtUtc,
+        string captureReason,
         RobotViewSegmentationRecord record)
     {
         RobotViewSegmentationMetrics metrics = record.metrics ?? new RobotViewSegmentationMetrics();
@@ -615,6 +626,7 @@ public sealed class RobotViewDatasetCaptureService
             ",",
             currentFrameIndex.ToString(CultureInfo.InvariantCulture),
             capturedAtUtc,
+            EscapeCsv(captureReason),
             EscapeCsv(record.modelType),
             EscapeCsv(record.modelFileName),
             EscapeCsv(record.detectionStatus),

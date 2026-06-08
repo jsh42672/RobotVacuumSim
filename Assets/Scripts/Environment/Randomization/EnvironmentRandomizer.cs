@@ -475,7 +475,7 @@ public class EnvironmentRandomizer : MonoBehaviour
                 continue;
             }
 
-            GameObject floorObject = GameObject.Find(floorName);
+            GameObject floorObject = SceneSearchUtils.Find(floorName);
             if (floorObject == null) {
                 continue;
             }
