@@ -25,6 +25,8 @@ public class LightingManager : MonoBehaviour
     public List<Light> realtimeLights = new List<Light>();
     public bool autoBindNamedRealtimeLights = true;
     public string realtimeLightPrefix = "RealtimeSpot_";
+    [Tooltip("RealtimeSpot_* lights are visual fill lights. Cap them so area-light lux values do not create hotspots.")]
+    [Min(0f)] public float maxRealtimeSpotIntensity = 2f;
 
     [Header("Generated Indoor Lights")]
     public Transform generatedLightsRoot;
@@ -45,10 +47,10 @@ public class LightingManager : MonoBehaviour
     public Vector2 coolTemperatureRange = new Vector2(6500f, 7600f);
 
     [Header("Global Brightness & Color Temperature")]
-    [Range(0f, 1f)] public float globalBrightnessScale = 1f;
+    [Range(0f, 2f)] public float globalBrightnessScale = 1f;
     // 1000K=촛불(진한주황) / 4500K=주백색(중앙) / 10000K=맑은하늘(강한파랑)
     [Range(1000f, 10000f)] public float globalColorTemperature = 4500f;
-    public bool overrideColorTemperature = false;
+    public bool overrideColorTemperature = true;
 
     [Header("Robot Headlight")]
     public Light robotHeadLight;
@@ -59,6 +61,11 @@ public class LightingManager : MonoBehaviour
     [Range(0.5f, 1.5f)] public float randomLiquidBrightnessJitter = 0.08f;
     [Range(0.5f, 1.5f)] public float randomLiquidOpacityJitter = 0.05f;
     [Range(0.5f, 2f)] public float randomLiquidSpecularJitter = 0.18f;
+
+    // 런타임 적용 중인 밝기/색온도 스케일. 직렬화 필드(globalBrightnessScale 등)와 분리하여
+    // ApplyGlobalBrightness(0f) 등의 호출이 씬 파일을 오염시키지 않도록 함.
+    [System.NonSerialized] private float _runtimeBrightnessScale = -1f;   // -1 = 미초기화
+    [System.NonSerialized] private float _runtimeColorTemperature = -1f;  // -1 = 미초기화
 
     private Vector3 appliedPrimaryLightLocalPosition;
     private Vector3 appliedPrimaryLightLocalEulerAngles;
@@ -86,6 +93,13 @@ public class LightingManager : MonoBehaviour
 
     void Start()
     {
+        // 씬에서 0(꺼짐 상태)으로 저장된 경우 기본값 1로 복구
+        if (globalBrightnessScale < 0.01f) globalBrightnessScale = 1f;
+        // 씬에서 1000K(최솟값/리셋 상태)으로 저장된 경우 기본값 5500K로 복구
+        if (globalColorTemperature <= 1000f) globalColorTemperature = 5500f;
+        // 런타임 변수를 직렬화 필드로 초기화 (이후 ApplyGlobalBrightness가 직렬화 필드를 건드리지 않음)
+        _runtimeBrightnessScale = globalBrightnessScale;
+        _runtimeColorTemperature = globalColorTemperature;
         if (applyOnStart) {
             ApplyActiveProfile();
         }
@@ -166,63 +180,157 @@ public class LightingManager : MonoBehaviour
         ClearLiquidPropertyBlocks();
         CaptureBaseIntensities();
         ApplyGlobalBrightness(globalBrightnessScale);
+        // globalColorTemperature override가 활성화된 경우 프로파일 색온도를 즉시 재덮어씀
+        if (overrideColorTemperature)
+            ApplyGlobalColorTemperature(globalColorTemperature);
     }
 
     void CaptureBaseIntensities()
     {
         capturedBaseIntensities.Clear();
-        Light[] allLights = FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        Light[] allLights = FindObjectsByType<Light>(FindObjectsInactive.Include);
         for (int i = 0; i < allLights.Length; i++) {
-            if (allLights[i] != null)
-                capturedBaseIntensities[allLights[i]] = allLights[i].intensity;
+            Light light = allLights[i];
+            if (light == null) {
+                continue;
+            }
+
+            capturedBaseIntensities[light] = light.intensity;
         }
         capturedBaseAmbientIntensity = RenderSettings.ambientIntensity;
         capturedBaseAmbientColor = RenderSettings.ambientLight;
     }
 
+    /// <summary>
+    /// 방 크기 변경 등으로 조명이 재생성된 뒤 호출.
+    /// 새 조명을 기준값으로 캡처하고 현재 brightness/colorTemperature 재적용.
+    /// </summary>
+    public void RecaptureAndApply()
+    {
+        CaptureBaseIntensities();
+        ApplyGlobalBrightness(globalBrightnessScale);
+        if (overrideColorTemperature)
+            ApplyGlobalColorTemperature(globalColorTemperature);
+    }
+
     public void ApplyGlobalBrightness(float scale)
     {
-        globalBrightnessScale = Mathf.Clamp01(scale);
-        foreach (var pair in capturedBaseIntensities) {
-            if (pair.Key != null)
-                pair.Key.intensity = pair.Value * globalBrightnessScale;
+        // 직렬화 필드(globalBrightnessScale)는 Inspector에서 사용자가 설정한 기준값으로 보존.
+        // 런타임 적용 스케일은 _runtimeBrightnessScale 에만 기록하여 씬 파일 오염을 방지.
+        float clamped = Mathf.Clamp(scale, 0f, 2f);
+        _runtimeBrightnessScale = clamped;
+        // 정상 범위(0.01 이상) 호출만 직렬화 필드에 반영 (Inspector 값 보존)
+        if (clamped >= 0.01f) globalBrightnessScale = clamped;
+
+        // scale이 0에 가까울 때 Light.intensity를 0으로 설정하면 씬 파일이 오염될 수 있으므로
+        // 조명 완전 소등은 SetLightsEnabled(false) 를 사용하고, 여기서는 0.01 미만 scale 시
+        // intensity 변경을 건너뜀 (ambient/reflection 스케일은 정상 적용).
+        if (clamped >= 0.01f) {
+            foreach (var pair in capturedBaseIntensities) {
+                if (pair.Key != null)
+                    pair.Key.intensity = pair.Value * clamped;
+            }
         }
-        // 앰비언트는 프로파일 값을 직접 사용 (capturedBase는 Dark 프로파일 등에서 오염될 수 있음)
         SynchronizeProfileAliases();
         LightingProfile p = activeProfile != null ? activeProfile : profile;
-        if (p != null) {
-            RenderSettings.ambientLight = p.ambientLightColor * globalBrightnessScale;
-            RenderSettings.ambientIntensity = p.ambientIntensity * globalBrightnessScale;
+
+        // overrideColorTemperature 활성 시 ambient에도 온도 틴트를 유지.
+        // ApplyGlobalColorTemperature는 개별 라이트 color를 설정하지만, 매 프레임
+        // ApplyGlobalBrightness가 ambientLight를 틴트 없이 덮어쓰는 문제를 방지.
+        float effectiveTemp = _runtimeColorTemperature > 0f ? _runtimeColorTemperature : globalColorTemperature;
+        Color ambientBase = p != null ? p.ambientLightColor : capturedBaseAmbientColor;
+        if (overrideColorTemperature) {
+            Color tint = ComputeOverrideTemperatureTint(effectiveTemp);
+            RenderSettings.ambientLight = MultiplyColors(ambientBase, tint) * clamped;
+            // 개별 라이트 색상도 매 brightness 갱신 시 온도 틴트를 재적용
+            Light[] allLights = FindObjectsByType<Light>(FindObjectsInactive.Include);
+            for (int i = 0; i < allLights.Length; i++) {
+                if (allLights[i] != null) {
+                    allLights[i].useColorTemperature = false;
+                    allLights[i].color = tint;
+                }
+            }
         } else {
-            RenderSettings.ambientLight = capturedBaseAmbientColor * globalBrightnessScale;
-            RenderSettings.ambientIntensity = capturedBaseAmbientIntensity * globalBrightnessScale;
+            RenderSettings.ambientLight = ambientBase * clamped;
         }
-        RenderSettings.reflectionIntensity = globalBrightnessScale;
+
+        float ambientIntensity = p != null ? p.ambientIntensity : capturedBaseAmbientIntensity;
+        RenderSettings.ambientIntensity = ambientIntensity * clamped;
+        RenderSettings.reflectionIntensity = clamped;
         DynamicGI.UpdateEnvironment();
-        ScaleLiquidReflectionStrength(globalBrightnessScale);
+        ScaleLiquidReflectionStrength(clamped);
+        ApplyCurrentLiquidLighting();
     }
 
     public void ApplyGlobalColorTemperature(float kelvin)
     {
-        globalColorTemperature = Mathf.Clamp(kelvin, 1000f, 10000f);
-        Color temperatureTint = TemperatureModeTint(LightingTemperatureMode.Neutral, globalColorTemperature);
-        Light[] allLights = FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        // 직렬화 필드(globalColorTemperature)는 Inspector 기준값으로 보존.
+        // 0 또는 비정상 값으로 호출되면 런타임 변수에만 최솟값을 기록하고 직렬화 필드는 건드리지 않음.
+        float clamped = Mathf.Clamp(kelvin, 1000f, 10000f);
+        _runtimeColorTemperature = clamped;
+        // 정상 범위(1001K 초과) 호출만 직렬화 필드에 반영
+        if (kelvin > 1000f) globalColorTemperature = clamped;
+
+        // Unity의 useColorTemperature(blackbody 곡선)는 저색온도에서 luminance를 ~0.63까지 낮춰
+        // globalBrightnessScale의 유효 범위가 좁아짐 → light.color 직접 제어로 교체.
+        Color temperatureTint = ComputeOverrideTemperatureTint(clamped);
+        Light[] allLights = FindObjectsByType<Light>(FindObjectsInactive.Include);
         for (int i = 0; i < allLights.Length; i++) {
             Light light = allLights[i];
             if (light == null) continue;
-            light.useColorTemperature = true;
-            light.colorTemperature = globalColorTemperature;
+            light.useColorTemperature = false;
             light.color = temperatureTint;
         }
-        ApplyTemperatureToEnvironment(activeProfile != null ? activeProfile : profile, temperatureTint);
+        // ApplyTemperatureToEnvironment는 globalBrightnessScale을 모르므로 직접 적용.
+        // 호출 순서: ApplyGlobalBrightness → 여기(ApplyGlobalColorTemperature) 이므로
+        // ambient도 brightness scale을 반영해야 함.
+        float effectiveBrightness = _runtimeBrightnessScale >= 0f ? _runtimeBrightnessScale : globalBrightnessScale;
+        LightingProfile envProfile = activeProfile != null ? activeProfile : profile;
+        Color baseAmbient = envProfile != null ? envProfile.ambientLightColor : capturedBaseAmbientColor;
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = MultiplyColors(baseAmbient, temperatureTint) * effectiveBrightness;
         DynamicGI.UpdateEnvironment();
+        LightingProfile lp = activeProfile != null ? activeProfile : profile;
+        Color dampedTemperatureTint = Color.Lerp(Color.white, temperatureTint, 0.5f);
+        appliedLiquidTint = lp != null
+            ? MultiplyColors(lp.liquidTint, dampedTemperatureTint)
+            : dampedTemperatureTint;
+        ApplyCurrentLiquidLighting();
+    }
+
+    // overrideColorTemperature 전용 틴트: luminance ≥ 0.88 유지 → 밝기 범위 손실 최소화
+    static Color ComputeOverrideTemperatureTint(float kelvin)
+    {
+        float t = Mathf.InverseLerp(1000f, 10000f, kelvin);
+        Color warm    = new Color(1.00f, 0.76f, 0.52f, 1f); // 2700K 이하: 촛불 주황  lum≈0.88
+        Color neutral = new Color(1.00f, 0.98f, 0.94f, 1f); // 4500K: 주백  lum≈0.99
+        Color cool    = new Color(0.82f, 0.90f, 1.00f, 1f); // 8000K 이상: 맑은 하늘  lum≈0.88
+        return t < 0.5f
+            ? Color.Lerp(warm, neutral, t * 2f)
+            : Color.Lerp(neutral, cool, t * 2f - 1f);
     }
 
     void OnValidate()
     {
-        // 에디터/플레이 모두 작동 — 기준값 없으면 지금 씬 상태로 캡처
-        if (capturedBaseIntensities.Count == 0)
-            CaptureBaseIntensities();
+        // 비정상 sentinel 값(플레이 종료 후 남은 0 / 1000) 방지
+        if (globalBrightnessScale < 0.01f) globalBrightnessScale = 1f;
+        if (globalColorTemperature <= 1000f) globalColorTemperature = 5500f;
+
+        // Inspector에서 직렬화 필드를 바꿀 경우 런타임 변수도 동기화
+        _runtimeBrightnessScale = globalBrightnessScale;
+        _runtimeColorTemperature = globalColorTemperature;
+
+        // capturedBaseIntensities에 유효한 값이 있을 때만 밝기·색온도 적용.
+        float maxCaptured = 0f;
+        foreach (var v in capturedBaseIntensities.Values)
+            if (v > maxCaptured) maxCaptured = v;
+
+        if (maxCaptured < 0.001f) {
+            if (overrideColorTemperature)
+                ApplyGlobalColorTemperature(globalColorTemperature);
+            return;
+        }
+
         ApplyGlobalBrightness(globalBrightnessScale);
         if (overrideColorTemperature)
             ApplyGlobalColorTemperature(globalColorTemperature);
@@ -355,6 +463,8 @@ public class LightingManager : MonoBehaviour
             ApplyGlobalBrightness(globalBrightnessScale);
         }
         else {
+            // ApplyGlobalBrightness(0f)는 직렬화 필드를 보존하므로 안전.
+            // 0f 호출 시 _runtimeBrightnessScale = 0 으로만 기록됨.
             ApplyGlobalBrightness(0f);
         }
     }
@@ -365,7 +475,7 @@ public class LightingManager : MonoBehaviour
     {
         if (robotHeadLight == null) {
             // 씬에서 자동 탐색
-            var robot = UnityEngine.Object.FindObjectOfType<BasicRobotNavMovement>();
+            var robot = UnityEngine.Object.FindAnyObjectByType<BasicRobotNavMovement>();
             if (robot != null) {
                 Transform t = robot.transform.Find("RobotHeadLight");
                 if (t != null) robotHeadLight = t.GetComponent<Light>();
@@ -425,11 +535,8 @@ public class LightingManager : MonoBehaviour
 
     Light FindNamedLight(string lightName)
     {
-        GameObject lightObject = GameObject.Find(lightName);
-        if (lightObject == null) {
-            return null;
-        }
-
+        var lightObject = SceneSearchUtils.Find(lightName);
+        if (lightObject == null) return null;
         return lightObject.GetComponent<Light>();
     }
 
@@ -516,7 +623,8 @@ public class LightingManager : MonoBehaviour
             float ratio = i < realtimeLightBaseIntensities.Count ? realtimeLightBaseIntensities[i] / maxBaseIntensity : 1f;
             lightComponent.gameObject.SetActive(true);
             lightComponent.enabled = true;
-            lightComponent.intensity = Mathf.Max(0f, primaryIntensity) * ratio;
+            float cappedPrimary = Mathf.Min(Mathf.Max(0f, primaryIntensity), maxRealtimeSpotIntensity);
+            lightComponent.intensity = cappedPrimary * ratio;
         }
     }
 
@@ -780,7 +888,12 @@ public class LightingManager : MonoBehaviour
                 rend.GetPropertyBlock(block);
                 // 반사 강도: scale^1.5
                 if (mat.HasProperty("_ReflectionStr"))
-                    block.SetFloat("_ReflectionStr", mat.GetFloat("_ReflectionStr") * Mathf.Pow(scale, 1.5f));
+                {
+                    // Scene-sampled reflections already capture brightness; amplifying beyond base
+                    // value causes white/opaque appearance. Only attenuate in dark scenes.
+                    float reflScale = Mathf.Min(1f, Mathf.Pow(scale, 1.5f));
+                    block.SetFloat("_ReflectionStr", mat.GetFloat("_ReflectionStr") * reflScale);
+                }
                 // 엣지 흰색 floor: scale^2 (어두울수록 mainLightColor로)
                 if (mat.HasProperty("_LowLightEdgeWhiteFloor"))
                     block.SetFloat("_LowLightEdgeWhiteFloor", mat.GetFloat("_LowLightEdgeWhiteFloor") * scale * scale);
@@ -824,6 +937,22 @@ public class LightingManager : MonoBehaviour
         ApplyCurrentLiquidLighting();
     }
 
+    public void RefreshSingleLiquidObject(Renderer renderer)
+    {
+        if (!synchronizeLiquidAppearance || renderer == null) return;
+        LightingProfile effectiveProfile = activeProfile != null ? activeProfile : profile;
+        if (effectiveProfile == null) return;
+        var block = new MaterialPropertyBlock();
+        renderer.GetPropertyBlock(block);
+        block.SetColor("_LiquidLightingTint", effectiveProfile.affectLiquids ? appliedLiquidTint : Color.white);
+        float scaledLiquidBrightness = appliedLiquidBrightness * Mathf.Sqrt(Mathf.Max(0f, globalBrightnessScale));
+        block.SetFloat("_LiquidLightingBrightness", effectiveProfile.affectLiquids ? scaledLiquidBrightness : 1f);
+        block.SetFloat("_LiquidLightingOpacityMultiplier", effectiveProfile.affectLiquids ? appliedLiquidOpacityMultiplier : 1f);
+        block.SetFloat("_LiquidLightingSpecularBoost", effectiveProfile.affectLiquids ? appliedLiquidSpecularBoost : 1f);
+        block.SetFloat("_LiquidSceneExposure", effectiveProfile.affectLiquids ? appliedLiquidSceneExposure : 1f);
+        renderer.SetPropertyBlock(block);
+    }
+
     void ApplyCurrentLiquidLighting()
     {
         if (!synchronizeLiquidAppearance) return;
@@ -854,7 +983,8 @@ public class LightingManager : MonoBehaviour
                 MaterialPropertyBlock block = new MaterialPropertyBlock();
                 renderer.GetPropertyBlock(block);
                 block.SetColor("_LiquidLightingTint", effectiveProfile.affectLiquids ? appliedLiquidTint : Color.white);
-                block.SetFloat("_LiquidLightingBrightness", effectiveProfile.affectLiquids ? appliedLiquidBrightness : 1f);
+                float scaledLiquidBrightness = appliedLiquidBrightness * Mathf.Sqrt(Mathf.Max(0f, globalBrightnessScale));
+                block.SetFloat("_LiquidLightingBrightness", effectiveProfile.affectLiquids ? scaledLiquidBrightness : 1f);
                 block.SetFloat("_LiquidLightingOpacityMultiplier", effectiveProfile.affectLiquids ? appliedLiquidOpacityMultiplier : 1f);
                 block.SetFloat("_LiquidLightingSpecularBoost", effectiveProfile.affectLiquids ? appliedLiquidSpecularBoost : 1f);
                 block.SetFloat("_LiquidSceneExposure", effectiveProfile.affectLiquids ? appliedLiquidSceneExposure : 1f);

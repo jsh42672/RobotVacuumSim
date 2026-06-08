@@ -9,7 +9,9 @@ public class ExplorationCoverageTracker : MonoBehaviour
 
     [Header("Grid Settings")]
     [Tooltip("셀 크기 (m). 작을수록 정밀하지만 메모리 증가")]
-    public float cellSize = 0.25f;
+    public float cellSize = 0.15f;
+    [Tooltip("로봇 위치 기준 마킹 반경 (m). 실제 로봇 크기보다 약간 크게 설정.")]
+    [Range(0.1f, 1f)] public float markRadius = 0.35f;
 
     [Header("Room Bounds")]
     public Vector3 roomCenter = Vector3.zero;
@@ -78,7 +80,7 @@ public class ExplorationCoverageTracker : MonoBehaviour
         }
 
         if (floor == null && !string.IsNullOrEmpty(floorName)) {
-            floor = GameObject.Find(floorName);
+            floor = SceneSearchUtils.Find(floorName);
         }
 
         return floor;
@@ -86,13 +88,19 @@ public class ExplorationCoverageTracker : MonoBehaviour
 
     private void Update()
     {
-        Vector2Int cell = WorldToCell(transform.position);
         if (_validCells.Count == 0) {
             CalculateTotalCells();
         }
 
-        if (_validCells.Contains(cell)) {
-            _visitedCells.Add(cell);
+        Vector2Int center = WorldToCell(transform.position);
+        int radiusCells = Mathf.CeilToInt(markRadius / Mathf.Max(0.01f, cellSize));
+        for (int dx = -radiusCells; dx <= radiusCells; dx++) {
+            for (int dz = -radiusCells; dz <= radiusCells; dz++) {
+                Vector2Int candidate = new Vector2Int(center.x + dx, center.y + dz);
+                if (_validCells.Contains(candidate)) {
+                    _visitedCells.Add(candidate);
+                }
+            }
         }
 
         _logTimer -= Time.deltaTime;

@@ -96,7 +96,7 @@ public sealed class PhotoLightingPresetRig : MonoBehaviour
     /// <summary>씬에서 이름으로 자동 연결. Inspector Reset 또는 메뉴에서 호출.</summary>
     public void AutoFindLights()
     {
-        var allLights = FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        var allLights = FindObjectsByType<Light>(FindObjectsInactive.Include);
 
         string[] ceilNames = { "CeilingFill_00", "CeilingFill_01", "CeilingFill_10", "CeilingFill_11" };
         ceilingFills = new Light[ceilNames.Length];

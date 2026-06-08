@@ -126,7 +126,7 @@ public class RobotStartRandomizer : MonoBehaviour
         }
 
         if (floor == null && !string.IsNullOrEmpty(floorName)) {
-            floor = GameObject.Find(floorName);
+            floor = SceneSearchUtils.Find(floorName);
         }
 
         return floor;

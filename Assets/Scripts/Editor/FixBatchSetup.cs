@@ -19,7 +19,7 @@ public class FixBatchSetup
         UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
 
         // 씬에서 제어되지 않는 다른 라이트 목록 확인
-        var allLights = Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
+        var allLights = Object.FindObjectsByType<Light>(FindObjectsInactive.Exclude);
         string otherLights = "";
         foreach (var l in allLights)
         {

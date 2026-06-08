@@ -184,6 +184,8 @@ MonoBehaviour:
   - Wood Plank
   - Default
   includePlainFloorMaterials: 1
+  floorGameObjects: []
+  floorGameObjectLabels: []
   wallMaterials: []
   wallLabels:
   - Wall
@@ -235,6 +237,7 @@ MonoBehaviour:
   - 1.55
   - 2.1
   liquidYOffset: 0.004
+  liquidXOffset: 0
   liquidScaleMultiplier: 0.35
   liquidThicknessMultiplier: 0.055
   liquidThicknessRange: {x: 0.025, y: 0.16}
@@ -266,7 +269,6 @@ MonoBehaviour:
   collectInputStatsOnInference: 1
   logInputStatsOnInference: 1
   probabilityThresholdStep: 0.05
-  useAdaptiveInputPreprocessPolicy: 1
 --- !u!1 &200000
 GameObject:
   m_ObjectHideFlags: 0
@@ -410,10 +412,6 @@ MonoBehaviour:
   smoothingStrength: 0.18
   surfaceSubdivisionIterations: 1
   surfaceProjectionSteps: 3
-  drawSceneViewPreview: 0
-  sceneViewPreviewColor: {r: 0.3, g: 0.85, b: 1, a: 0.16}
-  sceneViewPreviewOutlineColor: {r: 0.3, g: 0.95, b: 1, a: 0.85}
-  sceneViewPreviewHeight: 0.01
 --- !u!1 &201000
 GameObject:
   m_ObjectHideFlags: 0
@@ -1584,6 +1582,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RobotDownCameraController
   targetTexture: {fileID: 0}
+  displayTextureResolution: 1024
+  autoCreateDisplayTexture: 1
   alignEveryFrame: 0
   driveTransformFromPoseFields: 0
   useCenteredDebugPose: 0
@@ -2326,7 +2326,7 @@ MonoBehaviour:
     m_FontSize: 9
     m_FontStyle: 0
     m_BestFit: 0
-    m_MinSize: 10
+    m_MinSize: 9
     m_MaxSize: 40
     m_Alignment: 4
     m_AlignByGeometry: 0
@@ -3667,19 +3667,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 185230419}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: ToggleNightMode
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &185230418
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -4693,19 +4681,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 270881145}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: StartConfiguredSimulation
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &270881144
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -8011,19 +7987,7 @@ MonoBehaviour:
   m_Value: 0.604
   m_OnValueChanged:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: OnColorTempChanged
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &690514746
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -9307,7 +9271,7 @@ MonoBehaviour:
     m_FontSize: 9
     m_FontStyle: 0
     m_BestFit: 0
-    m_MinSize: 10
+    m_MinSize: 9
     m_MaxSize: 40
     m_Alignment: 4
     m_AlignByGeometry: 0
@@ -9414,19 +9378,7 @@ MonoBehaviour:
   m_Value: 0.045
   m_OnValueChanged:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: OnIterationCountChanged
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &841333207
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -9929,19 +9881,7 @@ MonoBehaviour:
   m_Value: 0.2
   m_OnValueChanged:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: OnFurnitureCountChanged
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &882071234
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -11174,19 +11114,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1030254928}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: SetRobotView
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &1030254928
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -13917,7 +13845,7 @@ MonoBehaviour:
     m_FontSize: 9
     m_FontStyle: 0
     m_BestFit: 0
-    m_MinSize: 10
+    m_MinSize: 9
     m_MaxSize: 40
     m_Alignment: 4
     m_AlignByGeometry: 0
@@ -14307,19 +14235,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1277168500}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: SetTopView
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!1 &1281579046
 GameObject:
   m_ObjectHideFlags: 0
@@ -14482,19 +14398,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1283621300}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: GoToSetupPage
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &1283621299
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -14759,19 +14663,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1284898831}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: SetSceneView
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!1 &1293733130
 GameObject:
   m_ObjectHideFlags: 0
@@ -15046,7 +14938,7 @@ MonoBehaviour:
     m_FontSize: 9
     m_FontStyle: 0
     m_BestFit: 0
-    m_MinSize: 10
+    m_MinSize: 9
     m_MaxSize: 40
     m_Alignment: 4
     m_AlignByGeometry: 0
@@ -17265,19 +17157,7 @@ MonoBehaviour:
   m_Value: 0.5
   m_OnValueChanged:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: OnLightIntensityChanged
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &1616215758
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -17864,7 +17744,7 @@ MonoBehaviour:
     m_FontSize: 9
     m_FontStyle: 0
     m_BestFit: 0
-    m_MinSize: 10
+    m_MinSize: 9
     m_MaxSize: 40
     m_Alignment: 4
     m_AlignByGeometry: 0
@@ -18096,19 +17976,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1682562731}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: HandleSimulationActionButton
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!1 &1701906018
 GameObject:
   m_ObjectHideFlags: 0
@@ -18977,7 +18845,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1767052812}
-  - component: {fileID: 1767052811}
   m_Layer: 0
   m_Name: SimulationDashboard
   m_TagString: Untagged
@@ -18985,179 +18852,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1767052811
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1767052810}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 82f626dcf3d44a2ab3919f928d7ec102, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::SimulationDashboardUI
-  autoBindSceneReferences: 1
-  visibleOnStart: 1
-  startOnSetupPage: 1
-  disableLegacyPresentationWireframeUi: 1
-  autoStartConfiguredSimulationOnPlay: 0
-  toggleOverlayKey: 291
-  setupPageKey: 49
-  simulationPageKey: 50
-  resultPageKey: 51
-  cycleViewKey: 285
-  startSimulationKey: 13
-  continueAfterDetectionKey: 32
-  simulationManager: {fileID: 0}
-  robotMovement: {fileID: 0}
-  coverageTracker: {fileID: 0}
-  lightingManager: {fileID: 0}
-  liquidRandomizer: {fileID: 0}
-  furnitureRandomizer: {fileID: 0}
-  floorRandomizer: {fileID: 0}
-  robotDownCamera: {fileID: 0}
-  segmentationDetector: {fileID: 0}
-  environmentLabel: "\uB9F5 A (\uAC70\uC2E4\uD615)"
-  floorSurfaceLabel: "\uD0C0\uC77C"
-  floorLabels:
-  - "\uB79C\uB364"
-  - "\uC2E4\uB0B4 \uD0C0\uC77C"
-  - "\uB77C\uBBF8\uB124\uC774\uD2B8"
-  - "\uBAA9\uC7AC \uD50C\uB7AD\uD06C"
-  - "\uAE30\uBCF8 \uBC14\uB2E5"
-  liquidLabels:
-  - "\uB79C\uB364"
-  - "\uC6B0\uC720"
-  - "\uAFC0"
-  - "\uBB3C"
-  selectedFloorIndex: 0
-  selectedLiquidIndex: 0
-  configuredLiquidCount: 7
-  configuredFurnitureCount: 4
-  lightIntensity01: 0.5
-  lightIntensityRange: {x: 0, y: 3.2}
-  ambientIntensityRange: {x: 0, y: 1.35}
-  reflectionIntensityRange: {x: 0, y: 0.75}
-  darkAmbientColor: {r: 0.003, g: 0.004, b: 0.006, a: 1}
-  brightAmbientColor: {r: 1, g: 1, b: 1, a: 1}
-  nightModeLightMultiplier: 0.18
-  nightModeAmbientMultiplier: 0.06
-  nightModeReflectionMultiplier: 0.05
-  liquidExposureRange: {x: 0.32, y: 1}
-  nightModeLiquidExposureMultiplier: 0.18
-  lightingTemperatureMode: 2
-  selectedSimulationSpeedIndex: 0
-  randomLiquidPlacement: 1
-  randomLiquidShape: 1
-  nightModeEnabled: 0
-  requireManualContinueAfterDetection: 1
-  stopRobotWhenOnnxDetectsLiquid: 0
-  pauseSimulationWhenOpeningResult: 1
-  batchModeEnabled: 0
-  configuredIterations: 10
-  robotCameraPreviewBottomCrop: 0
-  debugPlaceLiquidAheadOfRobotOnStart: 1
-  overrideFloorSelectionOnAutoStart: 1
-  autoStartFloorIndexOverride: 0
-  debugLiquidForwardDistance: 1.5
-  debugLiquidLateralOffset: 0
-  debugLiquidMinimumScale: 1.2
-  fallbackMiou: 0.82
-  fallbackPrecision: 0.87
-  fallbackRecall: 0.79
-  fallbackF1: 0.83
-  fallbackFps: 24
-  canvasRoot: {fileID: 1720489163}
-  screenFrame: {fileID: 2065188908}
-  sectionTagText: {fileID: 1903706882}
-  sectionTitleText: {fileID: 2004995772}
-  windowTitleText: {fileID: 1949809294}
-  setupRoot: {fileID: 964998349}
-  simulationRoot: {fileID: 1948146726}
-  resultRoot: {fileID: 1597428354}
-  modelFileText: {fileID: 1837863877}
-  inputResolutionText: {fileID: 1906188856}
-  onnxSetupStatusText: {fileID: 1150106572}
-  modelSlotChipsArray:
-  - {fileID: 1493437518}
-  - {fileID: 728617610}
-  lightIntensityText: {fileID: 955211523}
-  furnitureCountText: {fileID: 1797831692}
-  nightModeButtonText: {fileID: 1189837103}
-  colorTempSliderRow: {fileID: 521245903}
-  colorTempKelvinText: {fileID: 921534108}
-  temperatureChipsArray:
-  - {fileID: 266698846}
-  - {fileID: 1542187784}
-  floorChipsArray:
-  - {fileID: 851996523}
-  - {fileID: 792139024}
-  - {fileID: 1171512454}
-  - {fileID: 1750027324}
-  - {fileID: 1960595552}
-  liquidCountText: {fileID: 1211906376}
-  liquidChipsArray:
-  - {fileID: 370541232}
-  - {fileID: 1061541929}
-  - {fileID: 573408410}
-  - {fileID: 463938218}
-  placementChipsArray:
-  - {fileID: 911207264}
-  - {fileID: 693623027}
-  shapeChipsArray:
-  - {fileID: 512323874}
-  - {fileID: 258199700}
-  batchModeChipsArray:
-  - {fileID: 1310336559}
-  - {fileID: 243150797}
-  batchIterationRow: {fileID: 434458438}
-  batchIterationText: {fileID: 1177051689}
-  simulationViewportImage: {fileID: 1457658753}
-  simulationDetectionOverlay: {fileID: 1453149104}
-  simulationCenterTitle: {fileID: 87076596}
-  simulationCenterSub: {fileID: 2074890958}
-  simulationStateText: {fileID: 2103823504}
-  simulationStateBg: {fileID: 200919681}
-  mapValueText: {fileID: 801994258}
-  lightValueText: {fileID: 1469828923}
-  furnitureValueText: {fileID: 612960219}
-  liquidValueText: {fileID: 1097550074}
-  floorValueText: {fileID: 1212407244}
-  onnxValueText: {fileID: 246813087}
-  progressText: {fileID: 1834070636}
-  progressFill: {fileID: 1924084167}
-  topViewButton: {fileID: 1277168502}
-  sceneViewButton: {fileID: 1284898833}
-  robotViewButton: {fileID: 1030254927}
-  simulationActionButton: {fileID: 1682562733}
-  simulationActionButtonText: {fileID: 2099883504}
-  speedChipsArray:
-  - {fileID: 1623401095}
-  - {fileID: 1006861532}
-  - {fileID: 1122487625}
-  - {fileID: 412685524}
-  - {fileID: 55018139}
-  batchProgressText: {fileID: 135413110}
-  logRowTexts:
-  - {fileID: 1622159251}
-  - {fileID: 871588743}
-  - {fileID: 1995170178}
-  - {fileID: 868706781}
-  - {fileID: 1844328688}
-  conditionText: {fileID: 1644678874}
-  miouText: {fileID: 16895211}
-  precisionText: {fileID: 2112283935}
-  recallText: {fileID: 527436582}
-  f1Text: {fileID: 1413765735}
-  fpsText: {fileID: 1898115346}
-  resultCoverageText: {fileID: 220141779}
-  successText: {fileID: 718703216}
-  missedText: {fileID: 1267553867}
-  falsePositiveText: {fileID: 1869976028}
-  elapsedText: {fileID: 924981647}
-  captureText: {fileID: 2080618300}
-  seedText: {fileID: 2116767482}
 --- !u!4 &1767052812
 Transform:
   m_ObjectHideFlags: 0
@@ -19235,7 +18929,7 @@ MonoBehaviour:
     m_FontSize: 9
     m_FontStyle: 0
     m_BestFit: 0
-    m_MinSize: 10
+    m_MinSize: 9
     m_MaxSize: 40
     m_Alignment: 4
     m_AlignByGeometry: 0
@@ -20373,19 +20067,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1855864828}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: GoToResultPage
-        m_Mode: 1
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &1855864827
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -22211,19 +21893,7 @@ MonoBehaviour:
   m_Value: 0.316
   m_OnValueChanged:
     m_PersistentCalls:
-      m_Calls:
-      - m_Target: {fileID: 1767052811}
-        m_TargetAssemblyTypeName: SimulationDashboardUI, Assembly-CSharp
-        m_MethodName: OnLiquidCountChanged
-        m_Mode: 0
-        m_Arguments:
-          m_ObjectArgument: {fileID: 0}
-          m_ObjectArgumentAssemblyTypeName: 
-          m_IntArgument: 0
-          m_FloatArgument: 0
-          m_StringArgument: 
-          m_BoolArgument: 0
-        m_CallState: 2
+      m_Calls: []
 --- !u!114 &2033889801
 MonoBehaviour:
   m_ObjectHideFlags: 0

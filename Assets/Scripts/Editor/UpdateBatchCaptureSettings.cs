@@ -5,10 +5,10 @@ public class UpdateBatchCaptureSettings
 {
     public static string Execute()
     {
-        var batch = Object.FindFirstObjectByType<PhotoBatchCapture>();
+        var batch = Object.FindAnyObjectByType<PhotoBatchCapture>();
         if (batch == null) return "ERROR: PhotoBatchCapture not found";
 
-        var tb = Object.FindFirstObjectByType<RobotViewOnnxTestBench>();
+        var tb = Object.FindAnyObjectByType<RobotViewOnnxTestBench>();
         if (tb == null) return "ERROR: TestBench not found";
 
         // liquidLabels 확인 - Water(0) 와 Cola 인덱스 찾기

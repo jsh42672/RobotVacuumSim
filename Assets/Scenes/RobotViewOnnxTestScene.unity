@@ -1130,7 +1130,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &300001
 Transform:
   m_ObjectHideFlags: 0
@@ -1522,6 +1522,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RobotDownCameraController
   targetTexture: {fileID: 8400000, guid: 150bf597c3367c547b85e5de1acc27bb, type: 2}
+  displayTextureResolution: 1024
+  autoCreateDisplayTexture: 1
+  manualRenderOnlyInPlayMode: 1
   alignEveryFrame: 0
   driveTransformFromPoseFields: 0
   useCenteredDebugPose: 0
@@ -1554,8 +1557,10 @@ MonoBehaviour:
   modelSlots:
   - label: SegFormer
     config: {fileID: 11400000, guid: 8f96f894344046e99775f7fd8655514c, type: 2}
+    defaultInferenceInterval: 0
   - label: DeepLabV3+
     config: {fileID: 11400000, guid: d9879cb4d57d82f419ef9f66660c7375, type: 2}
+    defaultInferenceInterval: 0
   activeSlotIndex: 1
   runOnStart: 1
   runContinuously: 1
@@ -2832,7 +2837,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!4 &216477099
 Transform:
   m_ObjectHideFlags: 0
@@ -8953,7 +8958,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!23 &1427776730
 MeshRenderer:
   m_ObjectHideFlags: 0

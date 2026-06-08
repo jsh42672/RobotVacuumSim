@@ -33,6 +33,10 @@ public class SimulationPanelUI : MonoBehaviour
     [SerializeField] Text liquidValueText;
     [SerializeField] Text floorValueText;
     [SerializeField] Text onnxValueText;
+    /// <summary>감지 여부 Panel의 Value 텍스트 — 감지 상태/거부 이유 실시간 표시</summary>
+    [SerializeField] Text detectionStatusValueText;
+    /// <summary>감지된 액체 Panel의 Value 텍스트 — "X / N" 진행 표시</summary>
+    [SerializeField] Text detectedLiquidCountText;
 
     [Header("UI — Progress")]
     [SerializeField] Text  progressText;
@@ -43,6 +47,7 @@ public class SimulationPanelUI : MonoBehaviour
     [SerializeField] Button topViewButton;
     [SerializeField] Button sceneViewButton;
     [SerializeField] Button robotViewButton;
+    [SerializeField] TopViewCameraController topViewCamera;
     [SerializeField] Button simulationActionButton;
     [SerializeField] Text   simulationActionButtonText;
     [SerializeField] Image[] speedChipsArray = new Image[0];
@@ -66,6 +71,10 @@ public class SimulationPanelUI : MonoBehaviour
     readonly List<Image>  speedChips = new List<Image>();
     readonly List<Text>   logRows    = new List<Text>();
     readonly List<string> eventLog   = new List<string>();
+
+    // 3등급 로그 — 상위 2행 고정, 나머지는 이벤트 FIFO
+    string _statusLine     = "";
+    string _diagnosticLine = "";
     readonly List<GameObject> detectionBoxes = new List<GameObject>();
     readonly float[] speedOptions = { 1f, 2f, 4f, 8f, 16f };
 
@@ -84,8 +93,64 @@ public class SimulationPanelUI : MonoBehaviour
     {
         _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         CopyToList(speedChipsArray, speedChips);
+        BuildLogRows();
+        SyncTopViewCamera(); // 초기 모드(RobotCamera)에서 TopView 카메라 비활성화
+    }
+
+    /// <summary>
+    /// Inspector 배열(logRowTexts)과 씬에서 이름으로 탐색한 LogRow를 합쳐
+    /// 최대 8개의 로그 행을 구성합니다.
+    /// </summary>
+    void BuildLogRows()
+    {
         logRows.Clear();
-        if (logRowTexts != null) logRows.AddRange(logRowTexts);
+
+        // 1) Inspector에 연결된 항목 먼저 추가 (null 제외)
+        if (logRowTexts != null)
+        {
+            foreach (var t in logRowTexts)
+                if (t != null) logRows.Add(t);
+        }
+
+        // 2) 이름으로 자동 탐색 — Inspector에 없는 LogRow0~7 보충
+        for (int i = 0; i < 8; i++)
+        {
+            string goName = "LogRow" + i;
+            // 이미 같은 이름의 행이 있으면 건너뜀
+            bool alreadyAdded = false;
+            foreach (var existing in logRows)
+            {
+                if (existing != null && existing.gameObject.name == goName)
+                {
+                    alreadyAdded = true;
+                    break;
+                }
+            }
+            if (alreadyAdded) continue;
+
+            var go = GameObject.Find(goName);
+            if (go == null) continue;
+            var txt = go.GetComponent<Text>();
+            if (txt != null) logRows.Add(txt);
+        }
+
+        // 3) 순서 보장: LogRow0, LogRow1, ..., LogRow7
+        logRows.Sort((a, b) =>
+        {
+            int ia = ExtractRowIndex(a);
+            int ib = ExtractRowIndex(b);
+            return ia.CompareTo(ib);
+        });
+    }
+
+    static int ExtractRowIndex(Text t)
+    {
+        if (t == null) return 99;
+        string name = t.gameObject.name;
+        // "LogRow5" → 5
+        if (name.StartsWith("LogRow") && int.TryParse(name.Substring(6), out int idx))
+            return idx;
+        return 99;
     }
 
     /// <summary>코디네이터가 씬 레퍼런스를 주입합니다.</summary>
@@ -99,6 +164,16 @@ public class SimulationPanelUI : MonoBehaviour
         segmentationDetector = sd;
         robotDownCamera      = rdc;
         setupPanel           = sp;
+        // detectionStatusValueText — Inspector 미연결 시 이름으로 자동 탐색
+        if (detectionStatusValueText == null) {
+            var go = UnityEngine.GameObject.Find("Value_감지여부");
+            if (go != null) detectionStatusValueText = go.GetComponent<Text>();
+        }
+        // detectedLiquidCountText — Inspector 미연결 시 이름으로 자동 탐색
+        if (detectedLiquidCountText == null) {
+            var go = UnityEngine.GameObject.Find("Value_감지");
+            if (go != null) detectedLiquidCountText = go.GetComponent<Text>();
+        }
     }
 
     // ── Public Refresh ───────────────────────────────────────────────────
@@ -114,33 +189,54 @@ public class SimulationPanelUI : MonoBehaviour
         if (simulationStateBg != null)
             simulationStateBg.color = stage == SimulationDashboard.DashboardStage.Exploring && rawOnnxDetected ? InfoBg : StageBgColor(stage);
 
-        Texture robotTexture   = ResolveRobotTexture();
-        bool showRobotTexture  = viewMode == SimulationViewMode.RobotCamera && robotTexture != null;
-        float bottomCrop       = 0f;
+        // ── 뷰포트 텍스처 ──────────────────────────────────────────────
+        // 추론은 RobotCamera에서 항상 독립 동작 — 뷰 전환과 무관
+        Texture robotTexture  = ResolveRobotTexture();
+        Texture topTexture    = topViewCamera != null ? topViewCamera.TargetTexture : null;
+        bool showRobotTexture = viewMode == SimulationViewMode.RobotCamera && robotTexture != null;
+        bool showTopTexture   = viewMode == SimulationViewMode.TopView      && topTexture  != null;
+        Texture activeTexture = showRobotTexture ? robotTexture : showTopTexture ? (Texture)topTexture : null;
+        bool showTexture      = activeTexture != null;
+        float bottomCrop      = showRobotTexture ? Mathf.Clamp01(robotCameraPreviewBottomCrop) : 0f;
         if (simulationViewportImage != null) {
-            simulationViewportImage.enabled = showRobotTexture;
-            simulationViewportImage.texture = showRobotTexture ? robotTexture : null;
-            bottomCrop = showRobotTexture ? Mathf.Clamp01(robotCameraPreviewBottomCrop) : 0f;
-            simulationViewportImage.uvRect = new Rect(0f, bottomCrop, 1f, 1f - bottomCrop);
+            simulationViewportImage.enabled = showTexture;
+            simulationViewportImage.texture = showTexture ? activeTexture : null;
+            simulationViewportImage.uvRect  = new Rect(0f, bottomCrop, 1f, 1f - bottomCrop);
         }
 
+        // 감지 오버레이는 로봇 카메라 뷰에서만 표시 (탑뷰에서는 숨김)
         var uvRect = new Rect(0f, bottomCrop, 1f, 1f - bottomCrop);
         RefreshDetectionOverlay(stage, showRobotTexture, uvRect);
 
         if (simulationCenterTitle != null) simulationCenterTitle.text = ViewModeLabel(viewMode);
         if (simulationCenterSub   != null) {
-            simulationCenterSub.text = showRobotTexture
-                ? (stage == SimulationDashboard.DashboardStage.Detection ? "감지 결과 확인 중 - 계속 탐색을 누르면 재개" : "로봇 시점 RenderTexture 표시 중")
-                : viewMode == SimulationViewMode.RobotCamera ? "로봇 카메라 RenderTexture 없음" : "씬 렌더링 연결은 다음 단계에서 확장";
+            if (showRobotTexture)
+                simulationCenterSub.text = stage == SimulationDashboard.DashboardStage.Detection
+                    ? "감지 결과 확인 중 - 계속 탐색을 누르면 재개" : "";
+            else if (showTopTexture)
+                simulationCenterSub.text = "";
+            else if (viewMode == SimulationViewMode.RobotCamera)
+                simulationCenterSub.text = "로봇 카메라 RenderTexture 없음";
+            else if (viewMode == SimulationViewMode.TopView)
+                simulationCenterSub.text = topViewCamera == null ? "TopViewCamera 없음" : "";
+            else
+                simulationCenterSub.text = "";
         }
 
         if (setupPanel != null) {
-            if (mapValueText       != null) mapValueText.text       = "-";
+            if (mapValueText       != null) mapValueText.text       = setupPanel.ResolveMapLabel();
             if (lightValueText     != null) lightValueText.text     = setupPanel.ResolveLightingLabel();
             if (furnitureValueText != null) furnitureValueText.text = setupPanel.configuredFurnitureCount + "개";
             if (liquidValueText    != null) liquidValueText.text    = setupPanel.SelectedLiquidSummaryLabel() + " " + setupPanel.ResolveActiveLiquidCount() + "개";
             if (floorValueText     != null) floorValueText.text     = setupPanel.ResolveCurrentFloorLabel();
             if (onnxValueText      != null) onnxValueText.text      = setupPanel.BuildOnnxConditionLine();
+        }
+        if (detectionStatusValueText != null)
+            detectionStatusValueText.text = BuildDetectionStatusText();
+        if (detectedLiquidCountText != null && setupPanel != null) {
+            int detected = robotMovement != null ? robotMovement.DetectionEventCount : 0;
+            int total    = setupPanel.ResolveActiveLiquidCount();
+            detectedLiquidCountText.text = detected + " / " + total;
         }
 
         float coverage01 = ResolveCoverage01();
@@ -167,16 +263,37 @@ public class SimulationPanelUI : MonoBehaviour
     }
 
     // ── View Mode ─────────────────────────────────────────────────────────
-    public void SetTopView()   => viewMode = SimulationViewMode.TopView;
-    public void SetSceneView() => viewMode = SimulationViewMode.Scene3D;
-    public void SetRobotView() => viewMode = SimulationViewMode.RobotCamera;
-    public void CycleView()    => viewMode = (SimulationViewMode)(((int)viewMode + 1) % 3);
+    public void SetTopView()   { viewMode = SimulationViewMode.TopView;    SyncTopViewCamera(); }
+    public void SetSceneView() { viewMode = SimulationViewMode.Scene3D;    SyncTopViewCamera(); }
+    public void SetRobotView() { viewMode = SimulationViewMode.RobotCamera; SyncTopViewCamera(); }
+    public void CycleView()    { viewMode = (SimulationViewMode)(((int)viewMode + 1) % 3); SyncTopViewCamera(); }
 
-    // ── Logging ──────────────────────────────────────────────────────────
+    void SyncTopViewCamera()
+    {
+        if (topViewCamera != null)
+            topViewCamera.SetRenderingActive(viewMode == SimulationViewMode.TopView);
+    }
+
+    // ── Logging — 3등급 ──────────────────────────────────────────────────
+    /// <summary>Tier 1: 중요 이벤트. 타임스탬프와 함께 FIFO에 추가.</summary>
     public void AddLog(string message)
     {
+        int maxEvents = Mathf.Max(1, logRows.Count - 2);
         eventLog.Insert(0, "[" + System.DateTime.Now.ToString("HH:mm:ss") + "] " + message);
-        while (eventLog.Count > 8) eventLog.RemoveAt(eventLog.Count - 1);
+        while (eventLog.Count > maxEvents) eventLog.RemoveAt(eventLog.Count - 1);
+    }
+
+    /// <summary>Tier 2: 현재 상태 한 줄. 매 호출마다 덮어씀.</summary>
+    public void SetStatus(string message) => _statusLine = message ?? "";
+
+    /// <summary>Tier 3: 진단 카운터 한 줄. 매 호출마다 덮어씀.</summary>
+    public void SetDiagnostic(string message) => _diagnosticLine = message ?? "";
+
+    public void ClearLog()
+    {
+        eventLog.Clear();
+        _statusLine     = "";
+        _diagnosticLine = "";
     }
 
     // ── Detection overlay ─────────────────────────────────────────────────
@@ -385,6 +502,17 @@ public class SimulationPanelUI : MonoBehaviour
         if (txt != null) txt.color = active ? TextPrimary : TextSecondary;
     }
 
+    /// <summary>
+    /// 구 컴포넌트(SimulationDashboardUI) 삭제로 Inspector onClick이 끊어진 경우
+    /// Dashboard가 Awake에서 런타임으로 재연결합니다.
+    /// </summary>
+    public void WireActionButton(UnityEngine.Events.UnityAction action)
+    {
+        if (simulationActionButton == null) return;
+        simulationActionButton.onClick.RemoveListener(action);
+        simulationActionButton.onClick.AddListener(action);
+    }
+
     void RefreshActionButton(SimulationDashboard.DashboardStage stage)
     {
         if (simulationActionButtonText != null)
@@ -406,6 +534,9 @@ public class SimulationPanelUI : MonoBehaviour
             chip.color = active ? Active : Surface;
             var txt = chip.GetComponentInChildren<Text>(true);
             if (txt != null) txt.color = active ? Color.white : TextSecondary;
+            // 비활성화 복원 (RefreshDisabledChips가 덮어쓰기 전 기본값 보장)
+            var btn = chip.GetComponent<Button>();
+            if (btn != null) btn.interactable = true;
         }
     }
 
@@ -416,14 +547,36 @@ public class SimulationPanelUI : MonoBehaviour
             if (chip == null) continue;
             chip.color = Chrome;
             var txt = chip.GetComponentInChildren<Text>(true);
-            if (txt != null) txt.color = TextSecondary;
+            // 텍스트를 반투명하게 처리해 비활성 상태를 시각적으로 명확히 표현
+            if (txt != null) txt.color = new Color(TextSecondary.r, TextSecondary.g, TextSecondary.b, 0.38f);
+            // 클릭 완전 차단 — hover 효과도 사라짐
+            var btn = chip.GetComponent<Button>();
+            if (btn != null) btn.interactable = false;
         }
     }
 
     void RefreshLogs()
     {
-        for (int i = 0; i < logRows.Count; i++)
-            logRows[i].text = i < eventLog.Count ? eventLog[i] : "";
+        if (logRows.Count == 0) return;
+
+        // Row 0: Status (Tier 2)
+        if (logRows.Count > 0) {
+            logRows[0].text  = _statusLine;
+            logRows[0].color = string.IsNullOrEmpty(_statusLine) ? TextSecondary : Info;
+        }
+
+        // Row 1: Diagnostic (Tier 3)
+        if (logRows.Count > 1) {
+            logRows[1].text  = _diagnosticLine;
+            logRows[1].color = TextSecondary;
+        }
+
+        // Row 2+: Events FIFO (Tier 1)
+        for (int i = 2; i < logRows.Count; i++) {
+            int ei = i - 2;
+            logRows[i].text  = ei < eventLog.Count ? eventLog[ei] : "";
+            logRows[i].color = TextPrimary;
+        }
     }
 
     // ── Resolve helpers ───────────────────────────────────────────────────
@@ -435,8 +588,11 @@ public class SimulationPanelUI : MonoBehaviour
 
     Texture ResolveRobotTexture()
     {
-        if (simulationManager != null && simulationManager.robotViewDebugTexture != null) return simulationManager.robotViewDebugTexture;
-        if (robotDownCamera   != null && robotDownCamera.targetTexture            != null) return robotDownCamera.targetTexture;
+        // 카메라 고해상도 Display 텍스처 우선; robotViewDebugTexture는 ONNX 디버그 fallback
+        if (robotDownCamera != null && robotDownCamera.targetTexture != null)
+            return robotDownCamera.targetTexture;
+        if (simulationManager != null && simulationManager.robotViewDebugTexture != null)
+            return simulationManager.robotViewDebugTexture;
         return null;
     }
 
@@ -464,6 +620,24 @@ public class SimulationPanelUI : MonoBehaviour
     bool IsOverlayBox()  => setupPanel != null && setupPanel.selectedOverlayModeIndex == 0;
     bool IsOverlayMask() => setupPanel != null && setupPanel.selectedOverlayModeIndex == 1;
     bool IsOverlayNone() => setupPanel != null && setupPanel.selectedOverlayModeIndex == 2;
+
+    // ── Detection status text ─────────────────────────────────────────────
+    string BuildDetectionStatusText()
+    {
+        var det    = segmentationDetector ?? (simulationManager != null ? simulationManager.robotViewSegmentationDetector : null);
+        var result = det != null ? det.LatestResult : ResolveSegmentationResult();
+        if (result == null) return "추론 대기";
+
+        if (result.isDetected)
+            return $"감지됨 ({result.confidence * 100f:F0}%)";
+
+        if (result.hasRawCandidate) {
+            string reason = string.IsNullOrEmpty(result.rawRejectionReason) ? "알 수 없음" : result.rawRejectionReason;
+            return $"후보 감지 — 거부: {reason}\nrawRatio={result.rawLiquidPixelRatio * 100f:F2}%  conf={result.rawConfidence * 100f:F0}%";
+        }
+
+        return "미감지";
+    }
 
     // ── Stage labels ──────────────────────────────────────────────────────
     static string StageLabel(SimulationDashboard.DashboardStage s)

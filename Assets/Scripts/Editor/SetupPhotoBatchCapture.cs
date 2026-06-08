@@ -6,7 +6,7 @@ public class SetupPhotoBatchCapture
     public static string Execute()
     {
         // PhotoBatchCapture 이미 있는지 확인
-        var existing = Object.FindFirstObjectByType<PhotoBatchCapture>();
+        var existing = Object.FindAnyObjectByType<PhotoBatchCapture>();
         if (existing != null)
             return $"PhotoBatchCapture already exists on: {existing.gameObject.name}";
 
@@ -18,7 +18,7 @@ public class SetupPhotoBatchCapture
         if (tb == null) return "ERROR: RobotViewOnnxTestBench component not found";
 
         // PhotoLightingPresetRig 찾기
-        var rig = Object.FindFirstObjectByType<PhotoLightingPresetRig>();
+        var rig = Object.FindAnyObjectByType<PhotoLightingPresetRig>();
 
         // BatchCapture GameObject 생성 및 컴포넌트 추가
         var batchGo = new GameObject("PhotoBatchCapture");

@@ -59,6 +59,9 @@ MonoBehaviour:
   autoCollectChildLights: 0
   applyOnStart: 1
   randomizeOnApply: 0
+  realtimeLights: []
+  autoBindNamedRealtimeLights: 1
+  realtimeLightPrefix: RealtimeSpot_
   generatedLightsRoot: {fileID: 0}
   generatedLightPrefix: ScenarioLight_
   clearGeneratedLightsBeforeApply: 1
@@ -71,6 +74,11 @@ MonoBehaviour:
   warmTemperatureRange: {x: 2800, y: 3600}
   neutralTemperatureRange: {x: 5000, y: 5700}
   coolTemperatureRange: {x: 6500, y: 7600}
+  globalBrightnessScale: 1
+  globalColorTemperature: 4500
+  overrideColorTemperature: 1
+  robotHeadLight: {fileID: 0}
+  robotHeadLightIntensity: 1.8
   synchronizeLiquidAppearance: 1
   randomLiquidBrightnessJitter: 0.5
   randomLiquidOpacityJitter: 0.5
@@ -89,6 +97,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SimulationManager
   totalIterations: 100
   waitBetweenIterations: 0.5
+  targetCoveragePercent: 95
+  maxIterationDurationSeconds: 90
+  postIterationCooldownSeconds: 0.5
+  useBatchLightIntensityOverride: 0
+  batchLightPrimaryIntensityMin: 0
+  batchLightPrimaryIntensityMax: 3.2
   useFixedIndoorTestbed: 1
   rebuildEnvironmentOnStart: 0
   applyLayoutOnStart: 0
@@ -106,12 +120,12 @@ MonoBehaviour:
   - {fileID: 11400000, guid: c2fbec38ca1e41d390d53201acd17588, type: 2}
   - {fileID: 11400000, guid: b6a6dfb7bb5f42f7aa27cb28c1404a52, type: 2}
   floorRandomizer: {fileID: 7832057632633133088}
+  randomizeFloorOnIterationStart: 1
   furnitureRandomizer: {fileID: 3876019629191525569}
   liquidRandomizer: {fileID: 8089704014555700672}
   robotStartRandomizer: {fileID: 0}
   robotMovement: {fileID: 0}
   robotDownCamera: {fileID: 0}
-  robotViewYoloDetector: {fileID: 0}
   robotViewSegmentationDetector: {fileID: 0}
   segmentationDetector: {fileID: 0}
   enableEnvironmentRandomization: 0
@@ -141,6 +155,9 @@ MonoBehaviour:
   enableGroundTruthBoundingBoxes: 1
   enableModelPredictionBoundingBoxes: 1
   robotViewAnalysisInterval: 0.12
+  enableDetectionEventLog: 1
+  detectionEventLogFolderName: DetectionEventLogs
+  videoRecorder: {fileID: 0}
   enableRobotViewDatasetCapture: 0
   continuousDatasetCapture: 0
   continuousDatasetCaptureInterval: 0.5
@@ -155,12 +172,17 @@ MonoBehaviour:
   autoCaptureGtAlignedFrames: 1
   gtAlignedCaptureFolderName: RobotViewGtAlignedCaptures
   gtAlignedCaptureCooldown: 2
+  autoCaptureFailureFrames: 1
+  failureCaptureCooldown: 2
   notifyRobotControllerFromPredictions: 1
   notifyRobotControllerFromGroundTruth: 0
   suppressGroundTruthDetectionWhenPredictionsExist: 0
   driveSegmentationInferenceFromRobotViewAnalysis: 1
   allowRobotViewSegmentationInference: 1
   debugLogSegmentationDetectionsWithoutStoppingRobot: 1
+  requireProximityGtValidation: 1
+  proximityGtRecallThreshold: 0.15
+  proximityGtMinPredictedRatio: 0.002
   groundTruthDetectionMinNormalizedArea: 0.002
   groundTruthDetectionViewMargin: 0.025
   groundTruthDetectionMaxDistance: 3
@@ -200,6 +222,7 @@ MonoBehaviour:
   autoCaptureOnRobotDetection: 0
   currentIteration: 100
   isRunning: 0
+  completedIterations: 0
 --- !u!114 &8866501115922601610
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -337,6 +360,8 @@ MonoBehaviour:
   - {fileID: 5064506424671684409, guid: 7d3438e824466214286b5fba3a89a787, type: 3}
   - {fileID: 6805083160206929864, guid: 5188f74f08879ef459fd4dd7a3735bc0, type: 3}
   furnitureCount: 5
+  furnitureCountMin: 8
+  furnitureCountMax: 8
   furnitureParent: {fileID: 0}
   roomCenter: {x: 0, y: 0, z: 0}
   roomSize: {x: 8, y: 8}
@@ -368,15 +393,16 @@ MonoBehaviour:
   - {fileID: 810100050000000001, guid: aa40e8fd96ea4c288976d61a2bbfe125, type: 3}
   - {fileID: 5184099814038349290, guid: 9b6f0cd0f7ab4e89aa6f20df1b74e6c1, type: 3}
   - {fileID: 1000000000000000001, guid: 7f4100a6fe054d8b9e65f3fcb0f7c527, type: 3}
+  liquidMaterials: []
   liquidCountMin: 5
   liquidCountMax: 10
   liquidParent: {fileID: 0}
   scaleMin: 1
   scaleMax: 1.6
+  floorSinkOffset: -0.025
   spawnHeightOffset: 0.004
   roomCenter: {x: 0, y: 0, z: 0}
   roomSize: {x: 7, y: 7}
   wallMargin: 0.5
   minDistanceBetweenLiquids: 0.8
   maxRetries: 200
-

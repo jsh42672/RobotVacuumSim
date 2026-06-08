@@ -57,6 +57,10 @@ public sealed class RobotViewGroundTruthAnalyzer : IDisposable
     private const string LiquidTag = "Liquid";
     private readonly LiquidMeshGroundTruthRenderer meshRenderer = new LiquidMeshGroundTruthRenderer();
 
+    private GameObject[] cachedLiquidObjects = System.Array.Empty<GameObject>();
+    private float liquidCacheTime = -999f;
+    private const float LiquidCacheTtl = 1.0f; // 1초마다 갱신 (씬 변경 대응)
+
     public RobotViewAnalysisResult Analyze(Camera robotCamera, RenderTexture sourceTexture)
     {
         RobotViewAnalysisResult result = new RobotViewAnalysisResult();
@@ -112,6 +116,8 @@ public sealed class RobotViewGroundTruthAnalyzer : IDisposable
         return result;
     }
 
+    public void InvalidateLiquidCache() => liquidCacheTime = -999f;
+
     public void Dispose()
     {
         meshRenderer.Dispose();
@@ -119,8 +125,14 @@ public sealed class RobotViewGroundTruthAnalyzer : IDisposable
 
     GameObject[] FindTaggedLiquidObjects()
     {
+        float now = UnityEngine.Time.realtimeSinceStartup;
+        if (now - liquidCacheTime < LiquidCacheTtl && cachedLiquidObjects != null)
+            return cachedLiquidObjects;
+
         try {
-            return GameObject.FindGameObjectsWithTag(LiquidTag);
+            cachedLiquidObjects = GameObject.FindGameObjectsWithTag(LiquidTag);
+            liquidCacheTime = now;
+            return cachedLiquidObjects;
         }
         catch (UnityException) {
             return Array.Empty<GameObject>();

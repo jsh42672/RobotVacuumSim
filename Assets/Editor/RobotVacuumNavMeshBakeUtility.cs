@@ -31,8 +31,7 @@ public static class RobotVacuumNavMeshBakeUtility
     private static void BakeSurfacesInActiveScene(bool saveScene)
     {
         NavMeshSurface[] surfaces = Object.FindObjectsByType<NavMeshSurface>(
-            FindObjectsInactive.Include,
-            FindObjectsSortMode.None
+            FindObjectsInactive.Include
         );
 
         surfaces = surfaces.Where(surface => surface != null && surface.enabled).ToArray();

@@ -12,7 +12,7 @@ public class RealImageTestQuad : MonoBehaviour
 
     void Start()
     {
-        var cam = FindFirstObjectByType<RobotDownCameraController>();
+        var cam = FindAnyObjectByType<RobotDownCameraController>();
         if (cam == null) { Debug.LogWarning("[RealImageTestQuad] RobotDownCameraController 없음"); return; }
 
         var tex = Resources.Load<Texture2D>("TestImages/" + imageName);

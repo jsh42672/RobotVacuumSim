@@ -128,7 +128,7 @@ public class FloorMaterialRandomizer : MonoBehaviour
                 continue;
             }
 
-            GameObject floorObject = GameObject.Find(defaultFloorObjectNames[i]);
+            GameObject floorObject = SceneSearchUtils.Find(defaultFloorObjectNames[i]);
             if (floorObject != null && floorObject.TryGetComponent(out Renderer floorRenderer)) {
                 renderers.Add(floorRenderer);
             }

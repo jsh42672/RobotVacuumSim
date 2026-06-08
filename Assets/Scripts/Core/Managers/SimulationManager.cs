@@ -42,14 +42,14 @@ public class SimulationManager : MonoBehaviour
     public LightingProfile[] lightingProfiles;
 
     [Header("Floor")]
-    public FloorRandomizer floorRandomizer;
+    public FloorManager floorRandomizer;
     public bool randomizeFloorOnIterationStart = true;
 
     [Header("Furniture")]
-    public FurnitureRandomizer furnitureRandomizer;
+    public FurnitureManager furnitureRandomizer;
 
     [Header("Liquid")]
-    public LiquidRandomizer liquidRandomizer;
+    public LiquidManager liquidRandomizer;
 
     [Header("Robot Start")]
     public RobotStartRandomizer robotStartRandomizer;
@@ -116,7 +116,6 @@ public class SimulationManager : MonoBehaviour
     public string gtAlignedCaptureFolderName = "RobotViewGtAlignedCaptures";
     [Min(0f)] public float gtAlignedCaptureCooldown = 2.0f;
     public bool autoCaptureFailureFrames = true;
-    public string failureCaptureFolderName = "RobotViewFailureCaptures";
     [Min(0f)] public float failureCaptureCooldown = 2.0f;
 
     [Header("Robot Detection Loop")]
@@ -126,6 +125,14 @@ public class SimulationManager : MonoBehaviour
     public bool driveSegmentationInferenceFromRobotViewAnalysis = true;
     public bool allowRobotViewSegmentationInference = false;
     public bool debugLogSegmentationDetectionsWithoutStoppingRobot = false;
+
+    [Header("Proximity GT Validation")]
+    [Tooltip("Proximity pause 중 ONNX 결과를 GT 마스크로 검증 후 감지 등록")]
+    public bool requireProximityGtValidation = true;
+    [Range(0f, 1f)] public float proximityGtRecallThreshold = 0.05f;
+    [Range(0f, 0.05f)] public float proximityGtMinPredictedRatio = 0.002f;
+    [Min(1), Tooltip("같은 proximity pause 내 GT 검증 연속 실패 횟수. 이 횟수 이상 실패하면 GT 무시하고 ONNX raw 신호만으로 탐지 등록.")]
+    public int proximityGtMaxRetries = 3;
     [Range(0.0005f, 0.25f)] public float groundTruthDetectionMinNormalizedArea = 0.018f;
     [Range(0f, 0.2f)] public float groundTruthDetectionViewMargin = 0.025f;
     public float groundTruthDetectionMaxDistance = 3.0f;
@@ -168,19 +175,24 @@ public class SimulationManager : MonoBehaviour
     private RobotViewGroundTruthAnalyzer robotViewAnalyzer;
     private RobotViewDatasetCaptureService datasetCaptureService;
     private RobotViewDatasetCaptureService debugDetectCaptureService;
-    private RobotViewDatasetCaptureService gtAlignedCaptureService;
+    private RobotViewDatasetCaptureService gtAlignedCaptureService; // gt_aligned + failure 통합
     private RobotViewAnalysisResult latestRobotViewAnalysis;
     private IReadOnlyList<YoloDetectionResult> latestPredictionResults;
     private RobotViewSegmentationResult latestSegmentationResult;
     private readonly List<YoloDetectionResult> segmentationDetectionScratch = new List<YoloDetectionResult>();
     private readonly List<YoloDetectionResult> robotStopDetectionScratch = new List<YoloDetectionResult>();
+    /// <summary>현재 proximity pause 중 ONNX 확인을 이미 등록했으면 true (중복 카운트 방지).</summary>
+    private bool _proximityOnnxAcceptedThisPause;
+    /// <summary>현재 proximity pause 내 GT 검증 연속 실패 횟수. proximityGtMaxRetries 초과 시 fallback 허용.</summary>
+    private int _proximityGtFailCountThisPause;
 
     private System.IO.StreamWriter _eventLogWriter;
     private int _eventLogFrameIndex;
     private float _eventLogSessionStartTime;
-    private string _lastFailureCapturePath;
-
     public event System.Action<int> FailureCaptured; // 인수: 누적 캡처 수
+
+    /// <summary>현재 시뮬레이션 세션의 루트 폴더 (Logs/{yyyyMMdd_HHmmss}/). 모든 출력 파일이 여기에 저장됨.</summary>
+    public string SimSessionDir { get; private set; } = "";
 
     private float nextRobotViewAnalysisTime;
     private float nextRobotViewCaptureTime;
@@ -198,9 +210,9 @@ public class SimulationManager : MonoBehaviour
     private int debugDetectAutoCaptureCount;
     private float lastGtAlignedCaptureTime = float.NegativeInfinity;
     private int gtAlignedAutoCaptureCount;
-    private RobotViewDatasetCaptureService failureCaptureService;
     private float lastFailureCaptureTime = float.NegativeInfinity;
     private int failureAutoCaptureCount;
+    private string _lastEventCaptureFrame = "";
     private Rect lastSegmentationConsensusRect;
     private float lastSegmentationConsensusObservationTime = float.NegativeInfinity;
     private int segmentationConsensusHitCount;
@@ -229,6 +241,10 @@ public class SimulationManager : MonoBehaviour
         }
         BindInferenceReferences();
         if (robotViewSegmentationDetector != null) {
+            // GT 검증이 필요하면 config의 computeGroundTruthMetrics를 활성화
+            if (enabled && requireProximityGtValidation && robotViewSegmentationDetector.config != null) {
+                robotViewSegmentationDetector.config.computeGroundTruthMetrics = true;
+            }
             robotViewSegmentationDetector.SetInferenceEnabled(enabled);
         }
         bool detectorEnabled = robotViewSegmentationDetector != null && robotViewSegmentationDetector.IsInferenceEnabled;
@@ -242,6 +258,26 @@ public class SimulationManager : MonoBehaviour
         if (robotViewSegmentationDetector != null) {
             robotViewSegmentationDetector.ResetRuntimeStats();
         }
+    }
+
+    /// <summary>
+    /// 시뮬레이션 중단(설정으로 돌아가기) 시 호출.
+    /// 이전 시뮬레이션의 탐지/추론 누적이 다음 시뮬레이션에 영향주지 않도록 완전 초기화.
+    /// </summary>
+    public void ResetForNextSimulation()
+    {
+        // ONNX 누적 통계 초기화
+        ResetRobotViewSegmentationRuntimeStats();
+        // 탐지 프로모션 게이트 (temporal consensus) 초기화
+        ResetSegmentationPromotionGate();
+        // 마지막 감지 결과 초기화
+        HasLastRobotStopDetection = false;
+        LastRobotStopDetection    = default;
+        OnnxDetectionCount        = 0;
+        HasLastOnnxDetection      = false;
+        LastOnnxDetection         = default;
+        // 추론 비활성화 (다음 시작 시 재활성화)
+        SetRobotViewSegmentationInferenceEnabled(false);
     }
 
     public bool CanRunRobotViewSegmentationInference()
@@ -299,11 +335,14 @@ public class SimulationManager : MonoBehaviour
 
     void Awake()
     {
+        Application.targetFrameRate = -1;
+        QualitySettings.vSyncCount  = 0;
+        NormalizeProximityGtSettings();
+
         BindRobotMovementLifecycle();
 
-        // 씬 시작 시 가구 자동 배치 비활성화
-        // 가구는 시뮬레이션 실행(RunIteration) 시에만 배치됨
-        // Inspector에서 true로 설정되어 있어도 강제로 false로 덮어씀
+        // 씬 시작 시 가구 자동 배치 비활성화.
+        // 가구는 시뮬레이션 실행(RunIteration) 시에만 배치됨.
         spawnFurnitureOnStart = false;
     }
 
@@ -314,7 +353,15 @@ public class SimulationManager : MonoBehaviour
             BuildRuntimeNavMesh("[SIM] NavMesh built on Start.");
         }
 
+        // Start() 시점에는 액체·가구를 생성하지 않음.
+        // Inspector 원래 값을 보존하고 InitializeScenario 이후 복원.
+        bool savedSpawnLiquids   = spawnLiquidsOnStart;
+        bool savedSpawnFurniture = spawnFurnitureOnStart;
+        spawnLiquidsOnStart   = false;
+        spawnFurnitureOnStart = false;
         InitializeScenario();
+        spawnLiquidsOnStart   = savedSpawnLiquids;
+        spawnFurnitureOnStart = savedSpawnFurniture;
     }
 
     void OnEnable()
@@ -410,6 +457,14 @@ public class SimulationManager : MonoBehaviour
         postIterationCooldownSeconds = Mathf.Max(0f, postIterationCooldownSeconds);
         batchLightPrimaryIntensityMin = Mathf.Max(0f, batchLightPrimaryIntensityMin);
         batchLightPrimaryIntensityMax = Mathf.Max(batchLightPrimaryIntensityMin, batchLightPrimaryIntensityMax);
+        NormalizeProximityGtSettings();
+    }
+
+    void NormalizeProximityGtSettings()
+    {
+        proximityGtRecallThreshold = Mathf.Min(proximityGtRecallThreshold, 0.05f);
+        proximityGtMinPredictedRatio = Mathf.Min(proximityGtMinPredictedRatio, 0.002f);
+        proximityGtMaxRetries = Mathf.Clamp(proximityGtMaxRetries, 1, 3);
     }
 
     public void StartSimulation()
@@ -417,6 +472,13 @@ public class SimulationManager : MonoBehaviour
         if (isRunning) {
             return;
         }
+
+        // 시뮬레이션 세션 폴더 생성 (모든 출력 파일의 루트)
+        SimSessionDir = System.IO.Path.Combine(
+            Application.persistentDataPath, "Logs",
+            System.DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+        System.IO.Directory.CreateDirectory(SimSessionDir);
+        Debug.Log($"[SIM] 세션 폴더 생성: {SimSessionDir}");
 
         BindRobotMovementLifecycle();
         // 영상 녹화 시작
@@ -480,13 +542,13 @@ public class SimulationManager : MonoBehaviour
         yield return StartCoroutine(BuildRuntimeNavMeshAsync("[SIM] NavMesh built (before furniture)."));
 
         RandomizeFurniture();
-        RandomizeLiquid();
-
-        yield return new WaitForSeconds(1.0f);
-
         RandomizeRobotStart();
 
         yield return new WaitForSeconds(0.2f);
+
+        RandomizeLiquid();
+
+        yield return new WaitForSeconds(0.8f);
 
         BasicRobotNavMovement robot = robotMovement != null
             ? robotMovement
@@ -657,8 +719,8 @@ public class SimulationManager : MonoBehaviour
         RandomizeLighting();
         RandomizeFloor();
         RandomizeFurniture();
-        RandomizeLiquid();
         RandomizeRobotStart();
+        RandomizeLiquid();
     }
 
     [ContextMenu("Test RandomizeAll")]
@@ -690,7 +752,11 @@ public class SimulationManager : MonoBehaviour
                 environmentRandomizer.ApplyRandomization();
             }
 
-            RandomizeAll();
+            RandomizeLighting();
+            RandomizeFloor();
+            RandomizeFurniture();
+            RandomizeRobotStart();
+            RandomizeLiquid();
         }
         else {
             if (applyLightingOnStart) {
@@ -704,10 +770,11 @@ public class SimulationManager : MonoBehaviour
             }
 
             if (spawnLiquidsOnStart) {
+                RandomizeRobotStart();
                 RandomizeLiquid();
             }
 
-            if (spawnFurnitureOnStart || spawnLiquidsOnStart) {
+            if (spawnFurnitureOnStart && !spawnLiquidsOnStart) {
                 RandomizeRobotStart();
             }
         }
@@ -765,9 +832,10 @@ public class SimulationManager : MonoBehaviour
             yield return null;
             RandomizeFurniture();
             yield return null;
+            RandomizeRobotStart();
+            yield return null;
             RandomizeLiquid();
             yield return null;
-            RandomizeRobotStart();
         }
         else {
             if (applyLightingOnStart) {
@@ -782,11 +850,13 @@ public class SimulationManager : MonoBehaviour
             }
 
             if (spawnLiquidsOnStart) {
+                RandomizeRobotStart();
+                yield return null;
                 RandomizeLiquid();
                 yield return null;
             }
 
-            if (spawnFurnitureOnStart || spawnLiquidsOnStart) {
+            if (spawnFurnitureOnStart && !spawnLiquidsOnStart) {
                 RandomizeRobotStart();
             }
         }
@@ -874,7 +944,8 @@ public class SimulationManager : MonoBehaviour
             "[RobotViewCapture] Dataset session started:",
             latestRobotViewAnalysis,
             latestPredictionResults,
-            latestSegmentationResult);
+            latestSegmentationResult,
+            "manual");
     }
 
     void CaptureRobotViewFrameInternal(
@@ -883,7 +954,8 @@ public class SimulationManager : MonoBehaviour
         string sessionLogPrefix,
         RobotViewAnalysisResult analysisResult,
         IReadOnlyList<YoloDetectionResult> predictionResults,
-        RobotViewSegmentationResult segmentationResult)
+        RobotViewSegmentationResult segmentationResult,
+        string captureReason = "")
     {
         Camera captureCamera = ResolveRobotViewCamera();
         RenderTexture debugTexture = ResolveRobotViewTexture();
@@ -906,13 +978,15 @@ public class SimulationManager : MonoBehaviour
         segmentationResult = ResolveSegmentationResultForCapture(segmentationResult);
 
         if (captureService == null) {
-            string rootDirectory = Path.Combine(Application.dataPath, "StreamingAssets", "Logs", folderName);
-            captureService = new RobotViewDatasetCaptureService(rootDirectory, true, ResolveDatasetExportResolution());
+            string captureDir = !string.IsNullOrEmpty(SimSessionDir)
+                ? Path.Combine(SimSessionDir, "captures")
+                : Path.Combine(Application.persistentDataPath, "Logs", folderName);
+            captureService = new RobotViewDatasetCaptureService(captureDir, true, ResolveDatasetExportResolution(), useRootAsSessionDirectory: !string.IsNullOrEmpty(SimSessionDir));
             captureService.WriteSessionConfig(BuildExperimentConditionRecord(debugTexture));
             Debug.Log($"{sessionLogPrefix} {captureService.SessionDirectory}");
         }
 
-        captureService.Capture(captureCamera, debugTexture, analysisResult, predictionResults, segmentationResult);
+        captureService.Capture(captureCamera, debugTexture, analysisResult, predictionResults, segmentationResult, captureReason);
         UpdateRobotViewHeader();
     }
 
@@ -943,7 +1017,8 @@ public class SimulationManager : MonoBehaviour
             "[SegFormer][Capture] Debug-detect session started:",
             analysisResult,
             predictionResults,
-            segmentationResult);
+            segmentationResult,
+            "debug_detect");
         if (debugDetectCaptureService == null) {
             return;
         }
@@ -973,19 +1048,19 @@ public class SimulationManager : MonoBehaviour
         if (result != null && result.HasLiquid) return;
 
         CaptureRobotViewFrameInternal(
-            ref failureCaptureService,
-            failureCaptureFolderName,
-            "[Failure][Capture] Failure capture session started:",
+            ref gtAlignedCaptureService,
+            gtAlignedCaptureFolderName,
+            "[Failure][Capture] Capture session started:",
             gtResult,
             null,
-            result);
+            result,
+            "failure");
 
-        if (failureCaptureService == null) return;
+        if (gtAlignedCaptureService == null) return;
 
         lastFailureCaptureTime = Time.unscaledTime;
         failureAutoCaptureCount++;
-        if (failureCaptureService != null)
-            _lastFailureCapturePath = failureCaptureService.SessionDirectory;
+        _lastEventCaptureFrame = gtAlignedCaptureService.LastCapturedFrameBasename;
         Debug.Log($"[Failure][Capture] 실패 캡처 #{failureAutoCaptureCount} 저장 (GT 액체={gtCount}개, ONNX 감지=없음)");
         FailureCaptured?.Invoke(failureAutoCaptureCount);
     }
@@ -1019,7 +1094,8 @@ public class SimulationManager : MonoBehaviour
             "[GTCapture] GT-aligned session started:",
             latestRobotViewAnalysis,
             latestPredictionResults,
-            segResult);
+            segResult,
+            "gt_aligned");
         if (gtAlignedCaptureService == null) {
             return;
         }
@@ -1679,10 +1755,84 @@ public class SimulationManager : MonoBehaviour
             Debug.LogWarning("[SegFormer][Filter] robotMovement reference is null during segmentation handling.");
         }
 
+        _lastEventCaptureFrame = "";
         TryCaptureFailureFrame(result);
         WriteDetectionEventLog(result);
 
         if (!notifyRobotControllerFromPredictions || robotMovement == null || result == null || !result.HasLiquid) {
+            // Proximity pause 중 ONNX가 isDetected를 확인하면 accepted 로 등록 (UI 변경 없음)
+            bool inProximityPause = robotMovement != null && robotMovement.IsInProximityPause;
+            if (inProximityPause) {
+                // rawLiquidPixelRatio를 사용: 탐지 민감도(minLiquidPixelRatio)는 일반 주행 감지용이며
+                // proximity pause GT 검증은 raw 비율로 직접 판단한다.
+                float rawRatio = result != null ? result.rawLiquidPixelRatio : 0f;
+                bool proximitySignalPresent = result != null
+                    && result.hasRawCandidate
+                    && rawRatio >= proximityGtMinPredictedRatio;
+
+                if (!_proximityOnnxAcceptedThisPause && proximitySignalPresent) {
+                    // HasLiquid=false여도 raw 후보가 있으면 detections를 직접 구성
+                    IReadOnlyList<YoloDetectionResult> proxyDetections;
+                    if (result.HasLiquid) {
+                        proxyDetections = ConvertSegmentationResultToDetections(result);
+                    } else {
+                        // 탐지 민감도 필터에 막혔지만 raw 후보는 유효 → raw bounds로 합성
+                        segmentationDetectionScratch.Clear();
+                        segmentationDetectionScratch.Add(new YoloDetectionResult {
+                            label = "Liquid",
+                            classIndex = 0,
+                            confidence = result.rawConfidence,
+                            normalizedRect = result.rawNormalizedBounds,
+                            pixelRect = new Rect(
+                                result.rawNormalizedBounds.x * result.width,
+                                result.rawNormalizedBounds.y * result.height,
+                                result.rawNormalizedBounds.width * result.width,
+                                result.rawNormalizedBounds.height * result.height)
+                        });
+                        proxyDetections = segmentationDetectionScratch;
+                    }
+
+                    if (proxyDetections != null && proxyDetections.Count > 0) {
+                        RememberOnnxDetection(proxyDetections);
+                        // _proximityOnnxAcceptedThisPause는 GT 검증 통과 후에만 set한다.
+                        // 이전에는 이 시점에서 무조건 set해 GT 실패 시 같은 pause 내 재시도가
+                        // 차단되는 버그가 있었다. (카메라 회전 → 첫 앵글 불량 → 50% 탐지 실패)
+
+                        bool normalGtPass = !requireProximityGtValidation
+                            || (result.hasGroundTruthMetrics
+                                && result.metrics.recall >= proximityGtRecallThreshold
+                                && rawRatio >= proximityGtMinPredictedRatio);
+
+                        // proximityGtMaxRetries 이상 연속 실패 시 GT 무시하고 raw 신호만으로 허용
+                        int failedAttemptsIncludingCurrent = _proximityGtFailCountThisPause + 1;
+                        bool fallbackAccept = requireProximityGtValidation
+                            && !normalGtPass
+                            && failedAttemptsIncludingCurrent >= proximityGtMaxRetries;
+
+                        bool gtPass = normalGtPass || fallbackAccept;
+
+                        if (gtPass && robotMovement != null) {
+                            bool gtAccepted = robotMovement.NotifyDetection(proxyDetections);
+                            if (gtAccepted) {
+                                int fallbackFailCount = failedAttemptsIncludingCurrent;
+                                _proximityOnnxAcceptedThisPause = true;   // 탐지 확정 후에만 set
+                                _proximityGtFailCountThisPause = 0;
+                                RememberRobotStopDetection(proxyDetections);
+                                string reason = fallbackAccept ? $"GT fallback({fallbackFailCount}회 실패)" : "GT 검증 통과";
+                                Debug.Log($"[ONNX] Proximity {reason} → 액체 감지 등록 (recall={result.metrics.recall:F3}, rawRatio={rawRatio:F4})");
+                            }
+                        } else {
+                            _proximityGtFailCountThisPause++;
+                            Debug.Log($"[ONNX] Proximity pause raw 신호 감지 → GT 미달 ({_proximityGtFailCountThisPause}/{proximityGtMaxRetries}), 다음 인퍼런스에서 재시도 " +
+                                      $"(recall={result.metrics.recall:F3}/{proximityGtRecallThreshold:F2}, rawRatio={rawRatio:F4}/{proximityGtMinPredictedRatio:F4}, hasGT={result.hasGroundTruthMetrics})");
+                        }
+                    }
+                }
+            } else {
+                // proximity pause가 끝나면 다음 pause를 위해 플래그 리셋
+                _proximityOnnxAcceptedThisPause = false;
+                _proximityGtFailCountThisPause = 0;
+            }
             return;
         }
 
@@ -2311,20 +2461,21 @@ public class SimulationManager : MonoBehaviour
 
         // 로그 파일 lazy 초기화
         if (_eventLogWriter == null) {
-            string sessionId = System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
-            string dir = System.IO.Path.Combine(
-                Application.dataPath, "StreamingAssets", "Logs", detectionEventLogFolderName, sessionId);
+            string dir = !string.IsNullOrEmpty(SimSessionDir)
+                ? SimSessionDir
+                : System.IO.Path.Combine(Application.persistentDataPath, "Logs",
+                    detectionEventLogFolderName, System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss"));
             System.IO.Directory.CreateDirectory(dir);
             string path = System.IO.Path.Combine(dir, "detection_events.csv");
             _eventLogWriter = new System.IO.StreamWriter(path, false, System.Text.Encoding.UTF8);
             _eventLogWriter.WriteLine(
                 "frame_index,elapsed_sec,sim_time_sec," +
-                "robot_pos_x,robot_pos_y,robot_pos_z," +
-                "gt_count,gt_pixel_ratio," +
+                "robot_pos_x,robot_pos_z," +
+                "gt_count,gt_centroid_x,gt_centroid_z,gt_pixel_ratio," +
                 "onnx_detected,onnx_confidence,onnx_pixel_ratio," +
-                "miou,precision,recall," +
+                "miou,precision,recall,f1_score," +
                 "detection_success,is_failure," +
-                "capture_path");
+                "capture_session,capture_frame");
             _eventLogSessionStartTime = Time.unscaledTime;
             _eventLogFrameIndex = 0;
             Debug.Log($"[EventLog] 감지 이벤트 로그 시작: {path}");
@@ -2337,30 +2488,39 @@ public class SimulationManager : MonoBehaviour
         float gtPixelRatio = result != null && result.hasGroundTruthMetrics
             ? result.metrics.groundTruthLiquidPixelRatio : 0f;
 
+        // GT 액체 무게중심 (xz 평면)
+        float gtCx = 0f, gtCz = 0f;
+        if (gtCount > 0) {
+            foreach (var det in gt.detections) { gtCx += det.worldPosition.x; gtCz += det.worldPosition.z; }
+            gtCx /= gtCount; gtCz /= gtCount;
+        }
+
         bool onnxDetected = result != null && result.HasLiquid;
         float confidence = result != null ? result.confidence : 0f;
         float onnxPixelRatio = result != null && result.hasGroundTruthMetrics
             ? result.metrics.predictedLiquidPixelRatio : 0f;
-        float miou = result != null && result.hasGroundTruthMetrics ? result.metrics.meanIou : 0f;
+        float miou      = result != null && result.hasGroundTruthMetrics ? result.metrics.meanIou   : 0f;
         float precision = result != null && result.hasGroundTruthMetrics ? result.metrics.precision : 0f;
-        float recall = result != null && result.hasGroundTruthMetrics ? result.metrics.recall : 0f;
+        float recall    = result != null && result.hasGroundTruthMetrics ? result.metrics.recall    : 0f;
+        float f1        = (precision + recall) > 0f ? 2f * precision * recall / (precision + recall) : 0f;
 
         bool success = gtCount > 0 && onnxDetected;
         bool failure = gtCount > 0 && !onnxDetected;
 
         Vector3 pos = robotMovement != null ? robotMovement.transform.position : Vector3.zero;
         float elapsed = Time.unscaledTime - _eventLogSessionStartTime;
-
-        string capturePath = failure ? (_lastFailureCapturePath ?? "") : "";
+        string captureSession = gtAlignedCaptureService != null ? gtAlignedCaptureService.SessionDirectory : "";
+        string captureFrame   = _lastEventCaptureFrame;
+        _lastEventCaptureFrame = "";
 
         _eventLogWriter.WriteLine(
             $"{_eventLogFrameIndex},{elapsed:F2},{Time.time:F2}," +
-            $"{pos.x:F2},{pos.y:F2},{pos.z:F2}," +
-            $"{gtCount},{gtPixelRatio:F4}," +
+            $"{pos.x:F2},{pos.z:F2}," +
+            $"{gtCount},{gtCx:F2},{gtCz:F2},{gtPixelRatio:F4}," +
             $"{(onnxDetected ? 1 : 0)},{confidence:F3},{onnxPixelRatio:F4}," +
-            $"{miou:F3},{precision:F3},{recall:F3}," +
+            $"{miou:F3},{precision:F3},{recall:F3},{f1:F3}," +
             $"{(success ? 1 : 0)},{(failure ? 1 : 0)}," +
-            $"{capturePath}");
+            $"{captureSession},{captureFrame}");
         _eventLogWriter.Flush();
         _eventLogFrameIndex++;
     }

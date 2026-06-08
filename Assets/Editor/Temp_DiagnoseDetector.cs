@@ -59,7 +59,7 @@ public static class Temp_DiagnoseDetector
         }
 
         Debug.Log("=== Mask Overlay ===");
-        var overlays = Object.FindObjectsByType<SegmentationOverlayRenderer>(FindObjectsSortMode.None);
+        var overlays = Object.FindObjectsByType<SegmentationOverlayRenderer>(FindObjectsInactive.Exclude);
         if (overlays == null || overlays.Length == 0) {
             Debug.LogWarning("  SegmentationOverlayRenderer: not found!");
         } else {

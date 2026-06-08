@@ -6,7 +6,7 @@ public class FindGranite
     public static string Execute()
     {
         // 모든 GameObject 이름에서 granite/Granite 포함하는 것 찾기
-        var all = Object.FindObjectsByType<GameObject>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        var all = Object.FindObjectsByType<GameObject>(FindObjectsInactive.Include);
         var found = new System.Text.StringBuilder();
         foreach (var go in all)
             if (go.name.ToLower().Contains("granite") || go.name.ToLower().Contains("tile"))

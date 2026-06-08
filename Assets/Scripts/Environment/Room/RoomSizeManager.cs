@@ -31,8 +31,8 @@ public class RoomSizeManager : MonoBehaviour
     public NavMeshSurface navMeshSurface;
     public BasicRobotNavMovement robotMovement;
     public ExplorationCoverageTracker coverageTracker;
-    public FurnitureRandomizer furnitureRandomizer;
-    public LiquidRandomizer liquidRandomizer;
+    public FurnitureManager furnitureRandomizer;
+    public LiquidManager liquidRandomizer;
     public RobotStartRandomizer robotStartRandomizer;
 
     // ── 조명 & 카메라 ────────────────────────────────────────────────────
@@ -172,8 +172,8 @@ public class RoomSizeManager : MonoBehaviour
         UpdateCameras(S);
         UpdateRobotMovement(S);
         UpdateCoverageTracker(S);
-        UpdateFurnitureRandomizer(S);
-        UpdateLiquidRandomizer(S);
+        UpdateFurnitureManager(S);
+        UpdateLiquidManager(S);
         UpdateRobotStartRandomizer(S);
         RebuildNavMesh(S);
 
@@ -190,7 +190,7 @@ public class RoomSizeManager : MonoBehaviour
         lightsRoot.position = new Vector3(WorldCX, 0f, WorldCZ);
 
         float lightY     = WorldWallH - 0.1f;          // 천장 바로 아래 (≈ 2.9)
-        float lightRange = Mathf.Max(5f, S * 0.85f);   // 4→5 / 8→6.8 / 12→10.2
+        float lightRange;
 
         // ── 기존 PrimaryAreaLight 비활성화 (동적 그리드로 대체) ──────
         var staticAreaLights = lightsRoot.GetComponentsInChildren<Light>(true);
@@ -199,15 +199,17 @@ public class RoomSizeManager : MonoBehaviour
                 lt.gameObject.SetActive(false);
 
         // ── 기존 동적 조명 제거 ──────────────────────────────────────
+        for (int i = lightsRoot.childCount - 1; i >= 0; i--)
+        {
+            Transform child = lightsRoot.GetChild(i);
+            if (child != null && child.name.StartsWith("CeilLight_"))
+                DestroyLightObject(child.gameObject);
+        }
+
         foreach (var go in _dynLightObjects)
         {
             if (go == null) continue;
-#if UNITY_EDITOR
-            if (!Application.isPlaying) DestroyImmediate(go);
-            else Destroy(go);
-#else
-            Destroy(go);
-#endif
+            DestroyLightObject(go);
         }
         _dynLightObjects.Clear();
 
@@ -215,10 +217,11 @@ public class RoomSizeManager : MonoBehaviour
         //   4×4  → 2×2 (간격 S/3)
         //   8×8  → 2×2 (간격 S/3)
         //   12×12 → 3×3 (간격 S/4)
-        int   N         = S >= 10f ? 3 : 2;
+        int   N         = S <= 4f ? 2 : 3;
         float step      = S / (N + 1f);          // 균등 간격
         float areaW     = Mathf.Max(1f, step * 0.75f);
-        float intensity = S >= 10f ? 1.2f : 1.8f;
+        lightRange      = Mathf.Max(3.2f, step * 2.15f);
+        float intensity = S <= 4f ? 0.85f : S < 10f ? 0.78f : 0.68f;
 
         for (int row = 0; row < N; row++)
         {
@@ -283,11 +286,24 @@ public class RoomSizeManager : MonoBehaviour
                     lt.transform.localPosition = spotFillPos;
                     lt.range = lightRange;
                 }
+                if (nm.StartsWith("RealtimeSpot_"))
+                    lt.intensity = Mathf.Min(lt.intensity, 2f);
             }
         }
 
         Debug.Log($"[RoomSizeManager] 조명 그리드 {N}×{N} 생성 " +
                   $"(step={step:F1}, range={lightRange:F1}, areaW={areaW:F1})");
+    }
+
+    static void DestroyLightObject(GameObject go)
+    {
+        if (go == null) return;
+#if UNITY_EDITOR
+        if (!Application.isPlaying) DestroyImmediate(go);
+        else Destroy(go);
+#else
+        Destroy(go);
+#endif
     }
 
     // ── 카메라 (월드 좌표 기준) ───────────────────────────────────────────
@@ -336,18 +352,18 @@ public class RoomSizeManager : MonoBehaviour
         coverageTracker.roomSizeOverride = new Vector2(inner, inner);
     }
 
-    void UpdateFurnitureRandomizer(float S)
+    void UpdateFurnitureManager(float S)
     {
         if (furnitureRandomizer == null) return;
         float inner = Mathf.Max(1f, S - 2f);
         furnitureRandomizer.roomSizeOverride = new Vector2(inner, inner);
     }
 
-    void UpdateLiquidRandomizer(float S)
+    void UpdateLiquidManager(float S)
     {
         if (liquidRandomizer == null) return;
         float inner = Mathf.Max(1f, S - 1f);
-        // LiquidRandomizer는 월드 좌표 roomCenter 사용
+        // LiquidManager는 월드 좌표 roomCenter 사용
         liquidRandomizer.roomCenter = new Vector3(WorldCX, 0f, WorldCZ);
         liquidRandomizer.roomSize   = new Vector2(inner, inner);
     }

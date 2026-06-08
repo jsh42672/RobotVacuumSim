@@ -5,13 +5,22 @@ public class RobotDownCameraController : MonoBehaviour
 {
     public Camera CaptureCamera => captureCamera != null ? captureCamera : GetComponent<Camera>();
     public RenderTexture targetTexture;
+
+    [Header("Display Texture")]
+    public int displayTextureResolution = 1024;
+    public bool autoCreateDisplayTexture = true;
+
+    [Header("Render Scheduling")]
+    [Tooltip("Disable Unity's automatic per-frame render in play mode. Inference and capture code can still render this camera explicitly.")]
+    public bool manualRenderOnlyInPlayMode = true;
+
     public bool alignEveryFrame = true;
     public bool driveTransformFromPoseFields = false;
     public bool useCenteredDebugPose = false;
 
     [Header("Pose")]
     public Vector3 localOffset = new Vector3(0f, 0.11f, 0.17f);
-    public Vector3 localEulerAngles = new Vector3(28f, 0f, 0f);
+    public Vector3 localEulerAngles = new Vector3(45f, 0f, 0f);
 
     [Header("Projection")]
     public bool useOrthographic = false;
@@ -28,6 +37,13 @@ public class RobotDownCameraController : MonoBehaviour
 
     void Awake()
     {
+        if (autoCreateDisplayTexture && targetTexture == null)
+        {
+            int res = Mathf.Max(64, displayTextureResolution);
+            targetTexture = new RenderTexture(res, res, 24, RenderTextureFormat.ARGB32);
+            targetTexture.name = name + "_DisplayRT";
+            targetTexture.Create();
+        }
         ApplySettings();
     }
 
@@ -98,6 +114,35 @@ public class RobotDownCameraController : MonoBehaviour
         if (audioListener != null) {
             audioListener.enabled = false;
         }
+
+        ApplyRenderScheduling();
+    }
+
+    public bool RenderNow()
+    {
+        if (captureCamera == null) {
+            captureCamera = GetComponent<Camera>();
+        }
+
+        if (captureCamera == null || targetTexture == null) {
+            return false;
+        }
+
+        captureCamera.targetTexture = targetTexture;
+        captureCamera.Render();
+        ApplyRenderScheduling();
+        return true;
+    }
+
+    void ApplyRenderScheduling()
+    {
+        if (captureCamera == null || targetTexture == null) {
+            return;
+        }
+
+        if (Application.isPlaying && manualRenderOnlyInPlayMode) {
+            captureCamera.enabled = false;
+        }
     }
 
     void NormalizePoseIfNeeded()
@@ -107,7 +152,7 @@ public class RobotDownCameraController : MonoBehaviour
         }
 
         localOffset = new Vector3(0f, 0.11f, 0.17f);
-        localEulerAngles = new Vector3(28f, 0f, 0f);
+        localEulerAngles = new Vector3(45f, 0f, 0f);
     }
 
     [ContextMenu("Capture Current Transform Pose")]
