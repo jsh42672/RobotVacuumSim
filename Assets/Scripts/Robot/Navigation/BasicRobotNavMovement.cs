@@ -937,7 +937,7 @@ public class BasicRobotNavMovement : MonoBehaviour
                 float rayDistance = rayDistances[i];
                 Debug.DrawRay(origin, direction * rayDistance, Color.red, 0.05f);
                 if (Physics.Raycast(origin, direction, out RaycastHit hit, rayDistance)) {
-                    if (hit.collider == null || IsSelfCollider(hit.collider) || IsLiquidCollider(hit.collider)) {
+                    if (!IsBlockingObstacleCollider(hit.collider)) {
                         continue;
                     }
 
@@ -2018,7 +2018,16 @@ public class BasicRobotNavMovement : MonoBehaviour
             return false;
         }
 
-        return !IsLikelyFloorCollider(col);
+        Transform current = col.transform;
+        while (current != null) {
+            if (current.CompareTag("Obstacle")) {
+                return true;
+            }
+
+            current = current.parent;
+        }
+
+        return false;
     }
 
     bool IsLikelyFloorCollider(Collider col)
