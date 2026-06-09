@@ -175,6 +175,7 @@ public class BasicRobotNavMovement : MonoBehaviour
     private const float RANDOM_FAR_SAMPLE_RADIUS = 4.0f;
     private const float WATCHDOG_STUCK_DURATION = 4.0f;
     private const float WATCHDOG_MIN_VELOCITY = 0.05f;
+    private const float WALL_ZIGZAG_REACHED_DISTANCE = 0.05f;
 
     public bool IsManualControlEnabled => false;
     public bool IsLiquidCurrentlyDetected => liquidCurrentlyDetected;
@@ -713,7 +714,8 @@ public class BasicRobotNavMovement : MonoBehaviour
 
     bool ShouldAdvanceBoustrophedonWaypointNow()
     {
-        if (agent == null || agent.pathPending || agent.remainingDistance >= waypointReachedDistance) {
+        float reachedDistance = GetBoustrophedonReachedDistance();
+        if (agent == null || agent.pathPending || agent.remainingDistance >= reachedDistance) {
             return false;
         }
 
@@ -723,13 +725,13 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         Vector3 currentWaypoint = _boustrophedonNav.GetCurrentWaypoint();
         float worldDistanceToWaypoint = Vector3.Distance(transform.position, currentWaypoint);
-        if (worldDistanceToWaypoint > waypointReachedDistance) {
+        if (worldDistanceToWaypoint > reachedDistance) {
             if (verboseLog) {
                 float resumeElapsed = Time.time - _lastProximityResumeTime;
                 bool justResumedFromProximity = resumeElapsed >= 0f && resumeElapsed < 1f;
                 Debug.Log(
                     $"[BoustroDebug] blocked false advance pos={transform.position} " +
-                    $"remaining={agent.remainingDistance:F3} threshold={waypointReachedDistance:F3} " +
+                    $"remaining={agent.remainingDistance:F3} threshold={reachedDistance:F3} " +
                     $"distToCurrentWp={worldDistanceToWaypoint:F3} currentWp={currentWaypoint} " +
                     $"afterProximityResume={justResumedFromProximity} resumeElapsed={resumeElapsed:F3}s");
             }
@@ -738,6 +740,13 @@ public class BasicRobotNavMovement : MonoBehaviour
         }
 
         return true;
+    }
+
+    float GetBoustrophedonReachedDistance()
+    {
+        return _coveragePattern == RobotCoveragePattern.WallZigzag
+            ? WALL_ZIGZAG_REACHED_DISTANCE
+            : waypointReachedDistance;
     }
 
     void LogBoustrophedonAdvanceReason(string reason)
@@ -795,6 +804,7 @@ public class BasicRobotNavMovement : MonoBehaviour
             return true;
         }
 
+        agent.stoppingDistance = GetBoustrophedonReachedDistance();
         agent.SetDestination(destination);
         lastDestination = destination;
         sameDestinationTimer = 0f;
