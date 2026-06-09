@@ -1,0 +1,51 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3d5ee3580d084a4f9d731e5941ec7c8f, type: 3}
+  m_Name: LightingProfile_Dark
+  m_EditorClassIdentifier: Assembly-CSharp::LightingProfile
+  displayName: Dark
+  intensityMin: 0.05
+  intensityMax: 0.3
+  colorTempMin: 2700
+  colorTempMax: 3000
+  rotationXMin: 30
+  rotationXMax: 60
+  rotationYMin: -60
+  rotationYMax: 60
+  primaryLightLocalPosition: {x: 0, y: 3.2, z: 0}
+  primaryLightEulerAngles: {x: 50, y: -30, z: 0}
+  lightColor: {r: 1, g: 1, b: 1, a: 1}
+  useColorTemperature: 1
+  colorTemperature: 3100.0
+  intensity: 0.3
+  ambientLightColor: {r: 0.02, g: 0.02, b: 0.02, a: 1}
+  ambientIntensity: 0
+  fogColor: {r: 0.85, g: 0.88, b: 0.92, a: 1}
+  enableFog: 0
+  randomizeLocalLights: 0
+  localLightCountRange: {x: 1, y: 4}
+  localLightAreaCenter: {x: 0, y: 2.4, z: 0}
+  localLightAreaHalfExtents: {x: 4, y: 0.35, z: 4}
+  spotLightProbability: 0.85
+  localLightIntensityRange: {x: 0.8, y: 2.6}
+  localLightRangeRange: {x: 2.5, y: 6}
+  localLightSpotAngleRange: {x: 35, y: 75}
+  localLightColorTemperatureRange: {x: 3000, y: 7200}
+  localLightWarmColor: {r: 1, g: 0.82, b: 0.62, a: 1}
+  localLightCoolColor: {r: 0.72, g: 0.86, b: 1, a: 1}
+  localLightsCastShadows: 0
+  affectLiquids: 1
+  liquidTint: {r: 0.94, g: 0.98, b: 1, a: 1}
+  liquidBrightness: 0.82
+  liquidOpacityMultiplier: 1
+  liquidSpecularBoost: 0.9
+  frozenProxyOpacityMultiplier: 1

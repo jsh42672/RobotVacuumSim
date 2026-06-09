@@ -1,0 +1,54 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e1f8c63a4d1a4e19a2b7e6c5f3d92401, type: 3}
+  m_Name: Honey
+  m_EditorClassIdentifier: Assembly-CSharp::LiquidPreset
+  displayName: Honey
+  renderMaterial: {fileID: 2100000, guid: c9921a8abb4c4e84f9408d6302cdfe89, type: 2}
+  primaryColor: {r: 1, g: 0.79, b: 0.31, a: 0.88}
+  secondaryColor: {r: 0.77, g: 0.46, b: 0.11, a: 0.34}
+  particleCount: 100000
+  puddleRadius: 0.14
+  puddleDepth: 0.05
+  particleRenderSize: 0.013
+  puddleSpawnJitter: 0.0035
+  puddleEdgeIrregularity: 0.16
+  puddleEllipticity: 0.1
+  sizeMultiplierRange: {x: 0.8, y: 1}
+  floorFriction: 0.7
+  viscosity: 2.4
+  floorDrag: 16
+  floorDragHeight: 0.85
+  cohesionStrength: 20
+  maxParticleSpeed: 3
+  settleAfterSeconds: 0.75
+  settleBlendSeconds: 0.35
+  settledPressureScale: 0.015
+  settledVelocityDrag: 42
+  radialOutwardDrag: 27
+  settledFloorDrag: 48
+  sleepSpeed: 0.08
+  floorSleepHeight: 0.09
+  settledUpwardSpeedLimit: 0.006
+  settledSurfaceHeight: 0.05
+  surfaceFlattenStrength: 18
+  spreadLimitRadiusMultiplier: 0.95
+  spreadLimitStrength: 30
+  edgeHeightDrop: 0.42
+  edgeHeightStartNormalized: 0.5
+  edgeHeightExponent: 1.35
+  useFrozenProxyRenderer: 1
+  frozenProxyRadiusScale: 0.98
+  frozenProxyHeightOffset: 0.01
+  frozenProxyOpacity: 0.095
+  autoFreezeSimulation: 1
+  freezeAfterSeconds: 1.2

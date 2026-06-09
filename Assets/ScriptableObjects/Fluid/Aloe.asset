@@ -1,0 +1,54 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e1f8c63a4d1a4e19a2b7e6c5f3d92401, type: 3}
+  m_Name: Aloe
+  m_EditorClassIdentifier: Assembly-CSharp::LiquidPreset
+  displayName: Aloe
+  renderMaterial: {fileID: 2100000, guid: f65bdbe07da12e0488ca74a589677141, type: 2}
+  primaryColor: {r: 0.63, g: 0.9, b: 0.73, a: 0.58}
+  secondaryColor: {r: 0.2, g: 0.58, b: 0.34, a: 0.18}
+  particleCount: 100000
+  puddleRadius: 0.17
+  puddleDepth: 0.04
+  particleRenderSize: 0.011
+  puddleSpawnJitter: 0.005
+  puddleEdgeIrregularity: 0.28
+  puddleEllipticity: 0.2
+  sizeMultiplierRange: {x: 0.85, y: 1.1}
+  floorFriction: 0.62
+  viscosity: 1.15
+  floorDrag: 13
+  floorDragHeight: 0.82
+  cohesionStrength: 16
+  maxParticleSpeed: 4
+  settleAfterSeconds: 0.95
+  settleBlendSeconds: 0.4
+  settledPressureScale: 0.026
+  settledVelocityDrag: 36
+  radialOutwardDrag: 22
+  settledFloorDrag: 42
+  sleepSpeed: 0.09
+  floorSleepHeight: 0.1
+  settledUpwardSpeedLimit: 0.008
+  settledSurfaceHeight: 0.043
+  surfaceFlattenStrength: 21
+  spreadLimitRadiusMultiplier: 1
+  spreadLimitStrength: 22
+  edgeHeightDrop: 0.62
+  edgeHeightStartNormalized: 0.4
+  edgeHeightExponent: 1.6
+  useFrozenProxyRenderer: 1
+  frozenProxyRadiusScale: 1.03
+  frozenProxyHeightOffset: 0.012
+  frozenProxyOpacity: 0.085
+  autoFreezeSimulation: 1
+  freezeAfterSeconds: 1.5

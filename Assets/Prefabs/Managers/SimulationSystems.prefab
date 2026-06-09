@@ -1,0 +1,405 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &8647923807440481058
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1180864075325008180}
+  - component: {fileID: 6729559159405373907}
+  - component: {fileID: 2094315741154629197}
+  - component: {fileID: 8866501115922601610}
+  - component: {fileID: 6785455059143939930}
+  - component: {fileID: 9020342872106902693}
+  - component: {fileID: 7832057632633133088}
+  - component: {fileID: 3876019629191525569}
+  - component: {fileID: 8089704014555700672}
+  m_Layer: 0
+  m_Name: SimulationSystems
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1180864075325008180
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &6729559159405373907
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4bfe61d0b8d44339833da1fcbff45197, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LightingManager
+  activeProfile: {fileID: 11400000, guid: a90bd2e9a9be4a1d96c94369dc198966, type: 2}
+  profile: {fileID: 11400000, guid: a90bd2e9a9be4a1d96c94369dc198966, type: 2}
+  primaryLight: {fileID: 0}
+  directionalLight: {fileID: 0}
+  controlledLights: []
+  autoCollectChildLights: 0
+  applyOnStart: 1
+  randomizeOnApply: 0
+  realtimeLights: []
+  autoBindNamedRealtimeLights: 1
+  realtimeLightPrefix: RealtimeSpot_
+  generatedLightsRoot: {fileID: 0}
+  generatedLightPrefix: ScenarioLight_
+  clearGeneratedLightsBeforeApply: 1
+  allowRuntimeVariation: 0
+  intensityMultiplierRange: {x: 0.9, y: 1.15}
+  colorTemperatureOffsetRange: {x: -500, y: 500}
+  primaryLightPositionOffsetRange: {x: 0, y: 0, z: 0}
+  primaryLightRotationOffsetRange: {x: 0, y: 0, z: 0}
+  temperatureMode: 2
+  warmTemperatureRange: {x: 2800, y: 3600}
+  neutralTemperatureRange: {x: 5000, y: 5700}
+  coolTemperatureRange: {x: 6500, y: 7600}
+  globalBrightnessScale: 1
+  globalColorTemperature: 4500
+  overrideColorTemperature: 1
+  robotHeadLight: {fileID: 0}
+  robotHeadLightIntensity: 1.8
+  synchronizeLiquidAppearance: 1
+  randomLiquidBrightnessJitter: 0.5
+  randomLiquidOpacityJitter: 0.5
+  randomLiquidSpecularJitter: 0.5
+--- !u!114 &2094315741154629197
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2d07b8feeff4f9ba0fb24c927a9e04d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::SimulationManager
+  totalIterations: 100
+  waitBetweenIterations: 0.5
+  targetCoveragePercent: 95
+  maxIterationDurationSeconds: 90
+  postIterationCooldownSeconds: 0.5
+  useBatchLightIntensityOverride: 0
+  batchLightPrimaryIntensityMin: 0
+  batchLightPrimaryIntensityMax: 3.2
+  useFixedIndoorTestbed: 1
+  rebuildEnvironmentOnStart: 0
+  applyLayoutOnStart: 0
+  spawnFurnitureOnStart: 1
+  spawnLiquidsOnStart: 1
+  applyLightingOnStart: 1
+  roomBuilder: {fileID: 0}
+  sceneAutoLayout: {fileID: 0}
+  environmentRandomizer: {fileID: 0}
+  navMeshSurface: {fileID: 8866501115922601610}
+  lightingManager: {fileID: 6729559159405373907}
+  lightingProfiles:
+  - {fileID: 11400000, guid: e7e7718da68847adb01d08c79aec7493, type: 2}
+  - {fileID: 11400000, guid: a90bd2e9a9be4a1d96c94369dc198966, type: 2}
+  - {fileID: 11400000, guid: c2fbec38ca1e41d390d53201acd17588, type: 2}
+  - {fileID: 11400000, guid: b6a6dfb7bb5f42f7aa27cb28c1404a52, type: 2}
+  floorRandomizer: {fileID: 7832057632633133088}
+  randomizeFloorOnIterationStart: 1
+  furnitureRandomizer: {fileID: 3876019629191525569}
+  liquidRandomizer: {fileID: 8089704014555700672}
+  robotStartRandomizer: {fileID: 0}
+  robotMovement: {fileID: 0}
+  robotDownCamera: {fileID: 0}
+  robotViewSegmentationDetector: {fileID: 0}
+  segmentationDetector: {fileID: 0}
+  enableEnvironmentRandomization: 0
+  enableRobotAutonomy: 1
+  enableRobotCameraCapture: 0
+  enableBatchSimulation: 0
+  buildNavMeshOnStart: 1
+  navMeshBuildLayerMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  navMeshCollectObjects: 0
+  navMeshCollectGeometry: 1
+  ignoreNavMeshAgentsWhileBuilding: 1
+  ignoreNavMeshObstaclesWhileBuilding: 1
+  enableRobotViewDebugOverlay: 0
+  debugOverlayVisibleOnStart: 0
+  robotViewDebugTexture: {fileID: 8400000, guid: 150bf597c3367c547b85e5de1acc27bb, type: 2}
+  debugOverlaySize: {x: 512, y: 512}
+  debugOverlayMargin: {x: 24, y: 24}
+  debugOverlayTopSafeOffset: 32
+  toggleRobotViewDebugOverlayKey: 283
+  refreshRobotViewDebugKey: 287
+  swapRobotViewScreenKey: 282
+  showRobotViewAnalysisOverlay: 1
+  enableRobotViewMaskOverlay: 1
+  preferSegmentationMaskOverlay: 1
+  enableGroundTruthBoundingBoxes: 1
+  enableModelPredictionBoundingBoxes: 1
+  robotViewAnalysisInterval: 0.12
+  enableDetectionEventLog: 1
+  detectionEventLogFolderName: DetectionEventLogs
+  videoRecorder: {fileID: 0}
+  enableRobotViewDatasetCapture: 0
+  continuousDatasetCapture: 0
+  continuousDatasetCaptureInterval: 0.5
+  captureSingleRobotViewFrameKey: 289
+  toggleContinuousDatasetCaptureKey: 290
+  datasetCaptureFolderName: RobotViewCaptures
+  datasetExportResolution: {x: 512, y: 512}
+  autoCaptureDebugDetectFrames: 1
+  debugDetectCaptureRequireGroundTruth: 1
+  debugDetectCaptureFolderName: RobotViewDebugDetectCaptures
+  debugDetectCaptureCooldown: 1
+  autoCaptureGtAlignedFrames: 1
+  gtAlignedCaptureFolderName: RobotViewGtAlignedCaptures
+  gtAlignedCaptureCooldown: 2
+  autoCaptureFailureFrames: 1
+  failureCaptureCooldown: 2
+  notifyRobotControllerFromPredictions: 1
+  notifyRobotControllerFromGroundTruth: 0
+  suppressGroundTruthDetectionWhenPredictionsExist: 0
+  driveSegmentationInferenceFromRobotViewAnalysis: 1
+  allowRobotViewSegmentationInference: 1
+  debugLogSegmentationDetectionsWithoutStoppingRobot: 1
+  requireProximityGtValidation: 1
+  proximityGtRecallThreshold: 0.15
+  proximityGtMinPredictedRatio: 0.002
+  groundTruthDetectionMinNormalizedArea: 0.002
+  groundTruthDetectionViewMargin: 0.025
+  groundTruthDetectionMaxDistance: 3
+  enableSegmentationTemporalConsensus: 1
+  segmentationConsensusRequiredHits: 3
+  segmentationConsensusTimeout: 0.6
+  segmentationConsensusMinBoxIou: 0.3
+  segmentationConsensusMaxCenterDistance: 0.12
+  enableSegmentationAcceptanceRegion: 1
+  segmentationAcceptanceRegionNormalized:
+    serializedVersion: 2
+    x: 0
+    y: 0.34
+    width: 1
+    height: 0.66
+  enableSegmentationExclusionRegion: 1
+  segmentationExclusionRegionNormalized:
+    serializedVersion: 2
+    x: 0.28
+    y: 0.36
+    width: 0.5
+    height: 0.28
+  enableSegmentationSecondaryExclusionRegion: 1
+  segmentationSecondaryExclusionRegionNormalized:
+    serializedVersion: 2
+    x: 0.8
+    y: 0.48
+    width: 0.2
+    height: 0.16
+  enableSegmentationTertiaryExclusionRegion: 1
+  segmentationTertiaryExclusionRegionNormalized:
+    serializedVersion: 2
+    x: 0
+    y: 0.34
+    width: 0.22
+    height: 0.12
+  autoCaptureOnRobotDetection: 0
+  currentIteration: 100
+  isRunning: 0
+  completedIterations: 0
+--- !u!114 &8866501115922601610
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7a5ac11cc976e418e8d13136b07e1f52, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  m_SerializedVersion: 0
+  m_AgentTypeID: 0
+  m_CollectObjects: 0
+  m_Size: {x: 14, y: 10, z: 14}
+  m_Center: {x: 0, y: 2, z: 0}
+  m_LayerMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_UseGeometry: 1
+  m_DefaultArea: 0
+  m_GenerateLinks: 0
+  m_IgnoreNavMeshAgent: 1
+  m_IgnoreNavMeshObstacle: 1
+  m_OverrideTileSize: 0
+  m_TileSize: 256
+  m_OverrideVoxelSize: 0
+  m_VoxelSize: 0.060000002
+  m_MinRegionArea: 2
+  m_NavMeshData: {fileID: 23800000, guid: 21a61451e594caf428e4c7e19e6931b0, type: 2}
+  m_BuildHeightMesh: 0
+--- !u!114 &6785455059143939930
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d016cde7b779f4c45b3fc474e9d8fe0d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ExplorationHUD
+  robotMovement: {fileID: 0}
+  visibleOnStart: 0
+  toggleHudKey: 284
+  cellSize: 0.5
+  explorationRadius: 0.5
+  speedToggleKey: 9
+  speedLevels:
+  - 1
+  - 2
+  - 5
+  panelHeight: 52
+  fillColor: {r: 0.18, g: 0.82, b: 0.42, a: 1}
+  barBackColor: {r: 0.1, g: 0.1, b: 0.1, a: 1}
+  panelBackColor: {r: 0.04, g: 0.04, b: 0.04, a: 0.92}
+  labelColor: {r: 0.92, g: 0.96, b: 1, a: 1}
+--- !u!114 &9020342872106902693
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bd810f1e4426a4647b6b3c0f5cdfa1a6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RuntimeFurnitureObstacleBinder
+  runOnStart: 1
+  obstacleNameKeywords:
+  - SchoolChair
+  - SchoolDesk
+  - metal_office_desk
+  - Chair
+  - Desk
+  - Table
+  addBoxColliderWhenMissing: 1
+  horizontalPadding: 0.08
+  verticalPadding: 0.04
+  clampPaddingForNarrowPassages: 1
+  maxHorizontalPadding: 0.025
+  minObstacleHeight: 0.25
+  addNavMeshObstacle: 1
+  carveNavMesh: 1
+  logSummary: 1
+--- !u!114 &7832057632633133088
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 52ecab9ebaf04b50a6b9805aae4d617b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FloorRandomizer
+  floorRenderer: {fileID: 0}
+  floorMaterials:
+  - {fileID: 2100000, guid: 5184699efd32436985773b8beb30c7ee, type: 2}
+  - {fileID: 2100000, guid: 649e4abac3034d538a80dc67476d5cb6, type: 2}
+  - {fileID: 2100000, guid: 3e1c8ae5648b38645bb283bbe96dd48f, type: 2}
+  - {fileID: 2100000, guid: 17fdb291045742aba8aba10690dc1051, type: 2}
+  floorDisplayNames:
+  - "\uBAA9\uC7AC \uD50C\uB7AD\uD06C"
+  - "\uC2E4\uB0B4 \uD0C0\uC77C"
+  - Fine Granite Tile
+  - Laminate 03
+  floorSelectionWeights:
+  - 1
+  - 1
+  - 1
+  - 1
+  smoothnessMin: 0.22
+  smoothnessMax: 0.58
+--- !u!114 &3876019629191525569
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9a6f4d8c0b4f4c20b5c19d3a68d8bb12, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FurnitureRandomizer
+  furniturePrefabs:
+  - {fileID: 5064506424671684409, guid: 7d3438e824466214286b5fba3a89a787, type: 3}
+  - {fileID: 6805083160206929864, guid: 5188f74f08879ef459fd4dd7a3735bc0, type: 3}
+  furnitureCount: 5
+  furnitureCountMin: 8
+  furnitureCountMax: 8
+  furnitureParent: {fileID: 0}
+  roomCenter: {x: 0, y: 0, z: 0}
+  roomSize: {x: 8, y: 8}
+  wallMargin: 0.8
+  floorTag: Floor
+  floorName: Plane
+  roomSizeOverride: {x: 0, y: 0}
+  minDistance: 1
+  maxRetries: 50
+--- !u!114 &8089704014555700672
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8647923807440481058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 91fc631c7d65f05418404344e1767262, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LiquidRandomizer
+  liquidPrefabs:
+  - {fileID: 820100010000000001, guid: 9fd9f1dd2f104ef1a0f8f8206e7e10c4, type: 3}
+  - {fileID: 820100020000000001, guid: ac24332241e649da8301449dc2d674c4, type: 3}
+  - {fileID: 810100010000000001, guid: 91e56c2dc9f147bb9f1a7b04cf41d901, type: 3}
+  - {fileID: 810100020000000001, guid: a93b8032b7ff4a43ae0a98c759dfec29, type: 3}
+  - {fileID: 810100030000000001, guid: d40383dcd55b4c589e171d7067e1d123, type: 3}
+  - {fileID: 810100040000000001, guid: 62932c506e8c4b4d82c9738593f33ebe, type: 3}
+  - {fileID: 810100050000000001, guid: aa40e8fd96ea4c288976d61a2bbfe125, type: 3}
+  - {fileID: 5184099814038349290, guid: 9b6f0cd0f7ab4e89aa6f20df1b74e6c1, type: 3}
+  - {fileID: 1000000000000000001, guid: 7f4100a6fe054d8b9e65f3fcb0f7c527, type: 3}
+  liquidMaterials: []
+  liquidCountMin: 5
+  liquidCountMax: 10
+  liquidParent: {fileID: 0}
+  scaleMin: 1
+  scaleMax: 1.6
+  floorSinkOffset: -0.025
+  spawnHeightOffset: 0.004
+  roomCenter: {x: 0, y: 0, z: 0}
+  roomSize: {x: 7, y: 7}
+  wallMargin: 0.5
+  minDistanceBetweenLiquids: 0.8
+  maxRetries: 200
