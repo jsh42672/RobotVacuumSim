@@ -60,6 +60,10 @@ public class LiquidManager : MonoBehaviour
     [Range(1, 80)]
     public int navPathMinimumCandidateCount = 12;
 
+    [Tooltip("Nav Path 후보를 몇 개 구간으로 나눠 고르게 배치할지 결정합니다.")]
+    [Range(1, 8)]
+    public int navPathSegmentCount = 3;
+
     [Tooltip("Nav Path 모드에서 경로 격자 행 간격 (BoustrophedonNavigator의 rowSpacing과 맞춤).\n" +
              "Navigator가 이미 초기화된 경우 자동으로 그 값을 사용합니다.")]
     public float navPathRowSpacing = 0.35f;
@@ -68,6 +72,9 @@ public class LiquidManager : MonoBehaviour
     public float navPathMargin = 0.3f;
 
     private readonly List<GameObject> _spawned = new List<GameObject>();
+    private Vector3 _activeNavPathCenter;
+    private Vector2 _activeNavPathSize;
+    private float _activeNavPathMargin;
 
     /// <summary>
     /// allowWater / allowCola 설정을 기반으로 허용된 프리셋 목록을 반환합니다.
@@ -107,15 +114,19 @@ public class LiquidManager : MonoBehaviour
         int count = Random.Range(liquidCountMin, liquidCountMax + 1);
 
         List<Vector3> placedPositions = new List<Vector3>();
-        List<Vector3> candidates = spawnOnNavPath
-            ? BuildPreferredNavPathCandidatePool(BuildNavPathCandidates())
-            : null;
+        List<List<Vector3>> candidateSegments = null;
+        int[] segmentUsageCounts = null;
+        if (spawnOnNavPath)
+        {
+            candidateSegments = BuildNavPathCandidateSegments(BuildNavPathCandidates());
+            segmentUsageCounts = new int[candidateSegments.Count];
+        }
 
         for (int i = 0; i < count; i++)
         {
             Vector3 spawnPosition = Vector3.zero;
             bool found = spawnOnNavPath
-                ? TryPickNavPathPosition(candidates, placedPositions, out spawnPosition)
+                ? TryPickSegmentedNavPathPosition(candidateSegments, segmentUsageCounts, placedPositions, out spawnPosition)
                 : TryPickRandomPosition(placedPositions, out spawnPosition);
 
             if (!found)
@@ -133,6 +144,9 @@ public class LiquidManager : MonoBehaviour
             float scl = Random.Range(Mathf.Min(scaleMin, scaleMax), Mathf.Max(scaleMin, scaleMax));
             Vector3 origScale = spawned.transform.localScale;
             spawned.transform.localScale = new Vector3(origScale.x * scl, origScale.y, origScale.z * scl);
+
+            if (spawnOnNavPath)
+                AlignLiquidVisualCenterToPath(spawned, spawnPosition);
 
             spawned.tag = "Liquid";
 
@@ -202,12 +216,15 @@ public class LiquidManager : MonoBehaviour
     /// </summary>
     private List<Vector3> BuildNavPathCandidates()
     {
+        ResolveActiveNavPathBounds();
+
         var navigator = Object.FindAnyObjectByType<BoustrophedonNavigator>();
         if (navigator != null)
         {
             navPathRowSpacing = navigator.RowSpacing;
             navPathMargin     = navigator.MarginFromWall;
-            navigator.Initialize(roomCenter, roomSize);
+            _activeNavPathMargin = Mathf.Max(navPathMargin, wallMargin);
+            navigator.Initialize(_activeNavPathCenter, _activeNavPathSize);
 
             var waypoints = navigator.GetWaypoints();
             if (waypoints != null && waypoints.Count >= 2)
@@ -225,23 +242,30 @@ public class LiquidManager : MonoBehaviour
         }
 
         // fallback: 균일 격자 생성 (wallMargin과 navPathMargin 중 더 큰 값 적용)
-        float safeMargin = Mathf.Max(navPathMargin, wallMargin);
-        return BuildGridCandidates(navPathRowSpacing, safeMargin);
+        return BuildGridCandidates(navPathRowSpacing, _activeNavPathMargin);
     }
 
-    private List<Vector3> BuildPreferredNavPathCandidatePool(List<Vector3> candidates)
+    private List<List<Vector3>> BuildNavPathCandidateSegments(List<Vector3> candidates)
     {
-        if (!preferEarlyNavPathCandidates || candidates == null || candidates.Count == 0)
-            return candidates;
+        var segments = new List<List<Vector3>>();
+        if (candidates == null || candidates.Count == 0)
+            return segments;
 
-        int minimum = Mathf.Clamp(navPathMinimumCandidateCount, 1, candidates.Count);
-        int byRatio = Mathf.CeilToInt(candidates.Count * Mathf.Clamp01(navPathEarlyCandidateFraction));
-        int keep = Mathf.Clamp(Mathf.Max(minimum, byRatio), 1, candidates.Count);
+        int segmentCount = Mathf.Clamp(navPathSegmentCount, 1, candidates.Count);
+        int baseSize = candidates.Count / segmentCount;
+        int remainder = candidates.Count % segmentCount;
+        int start = 0;
 
-        if (keep >= candidates.Count)
-            return candidates;
+        for (int i = 0; i < segmentCount; i++)
+        {
+            int size = baseSize + (i < remainder ? 1 : 0);
+            if (size <= 0) continue;
 
-        return candidates.GetRange(0, keep);
+            segments.Add(candidates.GetRange(start, size));
+            start += size;
+        }
+
+        return segments;
     }
 
     /// <summary>
@@ -252,9 +276,9 @@ public class LiquidManager : MonoBehaviour
     {
         float step    = Mathf.Max(0.1f, spacing);
         // 벽 여백: navPathMargin과 wallMargin 중 더 큰 값 (사용자가 원하는 만큼 벽에서 떨어지게)
-        float wallBuf = Mathf.Max(navPathMargin, wallMargin);
-        float halfW   = roomSize.x * 0.5f;
-        float halfD   = roomSize.y * 0.5f;
+        float wallBuf = _activeNavPathMargin;
+        float halfW   = _activeNavPathSize.x * 0.5f;
+        float halfD   = _activeNavPathSize.y * 0.5f;
         var candidates = new List<Vector3>();
 
         // 인접한 웨이포인트 쌍 = 하나의 스윕 레인
@@ -273,16 +297,10 @@ public class LiquidManager : MonoBehaviour
                 Vector3 pt = Vector3.Lerp(from, to, t);
 
                 // 방 경계에서 wallBuf 이내 포인트 제외 (벽 가까이 스폰 방지)
-                if (Mathf.Abs(pt.x - roomCenter.x) > halfW - wallBuf) continue;
-                if (Mathf.Abs(pt.z - roomCenter.z) > halfD - wallBuf) continue;
+                if (Mathf.Abs(pt.x - _activeNavPathCenter.x) > halfW - wallBuf) continue;
+                if (Mathf.Abs(pt.z - _activeNavPathCenter.z) > halfD - wallBuf) continue;
 
-                Vector3 snapped;
-                if (NavMesh.SamplePosition(pt, out NavMeshHit hit, 1f, NavMesh.AllAreas))
-                    snapped = new Vector3(hit.position.x, hit.position.y + spawnHeightOffset, hit.position.z);
-                else
-                    snapped = new Vector3(pt.x, roomCenter.y + spawnHeightOffset, pt.z);
-
-                candidates.Add(snapped);
+                candidates.Add(ProjectNavPathCenterPoint(pt));
             }
         }
         return candidates;
@@ -297,10 +315,10 @@ public class LiquidManager : MonoBehaviour
         float safeSpacing = Mathf.Max(0.1f, spacing);
         var candidates = new List<Vector3>();
 
-        float minX = roomCenter.x - roomSize.x * 0.5f + margin;
-        float maxX = roomCenter.x + roomSize.x * 0.5f - margin;
-        float minZ = roomCenter.z - roomSize.y * 0.5f + margin;
-        float maxZ = roomCenter.z + roomSize.y * 0.5f - margin;
+        float minX = _activeNavPathCenter.x - _activeNavPathSize.x * 0.5f + margin;
+        float maxX = _activeNavPathCenter.x + _activeNavPathSize.x * 0.5f - margin;
+        float minZ = _activeNavPathCenter.z - _activeNavPathSize.y * 0.5f + margin;
+        float maxZ = _activeNavPathCenter.z + _activeNavPathSize.y * 0.5f - margin;
 
         if (minX >= maxX || minZ >= maxZ) return candidates;
 
@@ -309,8 +327,8 @@ public class LiquidManager : MonoBehaviour
             for (float x = minX; x <= maxX + 0.001f; x += safeSpacing)
             {
                 Vector3 pt = new Vector3(x, 0f, z);
-                if (NavMesh.SamplePosition(pt, out NavMeshHit hit, 1.5f, NavMesh.AllAreas))
-                    candidates.Add(new Vector3(hit.position.x, hit.position.y + spawnHeightOffset, hit.position.z));
+                if (NavMesh.SamplePosition(pt, out _, 1.5f, NavMesh.AllAreas))
+                    candidates.Add(ProjectNavPathCenterPoint(pt));
             }
         }
 
@@ -319,50 +337,80 @@ public class LiquidManager : MonoBehaviour
         return candidates;
     }
 
-    private bool TryPickNavPathPosition(
+    private List<int> BuildSegmentVisitOrder(IReadOnlyList<int> segmentUseCounts)
+    {
+        var order = new List<int>();
+        if (segmentUseCounts == null) return order;
+
+        for (int i = 0; i < segmentUseCounts.Count; i++)
+            order.Add(i);
+
+        order.Sort((a, b) => {
+            int usageCompare = segmentUseCounts[a].CompareTo(segmentUseCounts[b]);
+            return usageCompare != 0 ? usageCompare : a.CompareTo(b);
+        });
+
+        return order;
+    }
+
+    private bool TryPickSegmentedNavPathPosition(
+        List<List<Vector3>> candidateSegments,
+        int[] segmentUsageCounts,
+        List<Vector3> placedPositions,
+        out Vector3 result)
+    {
+        result = Vector3.zero;
+        if (candidateSegments == null || candidateSegments.Count == 0) return false;
+
+        foreach (int segmentIndex in BuildSegmentVisitOrder(segmentUsageCounts))
+        {
+            if (TryPickNavPathPositionFromCandidates(
+                candidateSegments[segmentIndex],
+                placedPositions,
+                minDistanceBetweenLiquids,
+                true,
+                out result))
+            {
+                segmentUsageCounts[segmentIndex]++;
+                return true;
+            }
+        }
+
+        foreach (int segmentIndex in BuildSegmentVisitOrder(segmentUsageCounts))
+        {
+            if (TryPickNavPathPositionFromCandidates(
+                candidateSegments[segmentIndex],
+                placedPositions,
+                minDistanceBetweenLiquids * 0.5f,
+                false,
+                out result))
+            {
+                segmentUsageCounts[segmentIndex]++;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryPickNavPathPositionFromCandidates(
         List<Vector3> candidates,
         List<Vector3> placedPositions,
+        float requiredDistance,
+        bool applyOffset,
         out Vector3 result)
     {
         result = Vector3.zero;
         if (candidates == null || candidates.Count == 0) return false;
 
-        // 후보를 섞어서 순서 의존 없이 선택
         var shuffled = new List<Vector3>(candidates);
         ShuffleList(shuffled);
 
         foreach (var pt in shuffled)
         {
-            // 웨이포인트 주변 랜덤 오프셋 적용
-            Vector3 offset = navPathPointRadius > 0f
-                ? new Vector3(
-                    Random.Range(-navPathPointRadius, navPathPointRadius),
-                    0f,
-                    Random.Range(-navPathPointRadius, navPathPointRadius))
-                : Vector3.zero;
+            Vector3 candidate = ProjectNavPathCenterPoint(pt);
 
-            Vector3 candidate = pt + offset;
-
-            // NavMesh 위로 스냅
-            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 1f, NavMesh.AllAreas))
-                candidate = new Vector3(hit.position.x, hit.position.y + spawnHeightOffset, hit.position.z);
-            candidate = ClampToRoom(candidate);
-
-            if (IsTooClose(candidate, placedPositions, minDistanceBetweenLiquids)) continue;
-
-            result = candidate;
-            return true;
-        }
-
-        // 간격 완화 후 재시도
-        foreach (var pt in shuffled)
-        {
-            Vector3 candidate = pt;
-            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 1f, NavMesh.AllAreas))
-                candidate = new Vector3(hit.position.x, hit.position.y + spawnHeightOffset, hit.position.z);
-            candidate = ClampToRoom(candidate);
-
-            if (IsTooClose(candidate, placedPositions, minDistanceBetweenLiquids * 0.5f)) continue;
+            if (IsTooClose(candidate, placedPositions, requiredDistance)) continue;
 
             result = candidate;
             return true;
@@ -371,15 +419,25 @@ public class LiquidManager : MonoBehaviour
         return false;
     }
 
+    private Vector3 ProjectNavPathCenterPoint(Vector3 centerPoint)
+    {
+        float y = _activeNavPathCenter.y;
+        if (NavMesh.SamplePosition(centerPoint, out NavMeshHit hit, 1.5f, NavMesh.AllAreas))
+            y = hit.position.y;
+
+        Vector3 projected = new Vector3(centerPoint.x, y + spawnHeightOffset, centerPoint.z);
+        return ClampToRoom(projected);
+    }
+
     // ── 공통 헬퍼 ────────────────────────────────────────────────────────────
 
     private Vector3 ClampToRoom(Vector3 position)
     {
-        float margin = Mathf.Max(navPathMargin, wallMargin);
-        float minX = roomCenter.x - roomSize.x * 0.5f + margin;
-        float maxX = roomCenter.x + roomSize.x * 0.5f - margin;
-        float minZ = roomCenter.z - roomSize.y * 0.5f + margin;
-        float maxZ = roomCenter.z + roomSize.y * 0.5f - margin;
+        float margin = _activeNavPathMargin;
+        float minX = _activeNavPathCenter.x - _activeNavPathSize.x * 0.5f + margin;
+        float maxX = _activeNavPathCenter.x + _activeNavPathSize.x * 0.5f - margin;
+        float minZ = _activeNavPathCenter.z - _activeNavPathSize.y * 0.5f + margin;
+        float maxZ = _activeNavPathCenter.z + _activeNavPathSize.y * 0.5f - margin;
 
         if (minX <= maxX)
             position.x = Mathf.Clamp(position.x, minX, maxX);
@@ -387,6 +445,36 @@ public class LiquidManager : MonoBehaviour
             position.z = Mathf.Clamp(position.z, minZ, maxZ);
 
         return position;
+    }
+
+    private void ResolveActiveNavPathBounds()
+    {
+        _activeNavPathCenter = roomCenter;
+        _activeNavPathSize = roomSize;
+        _activeNavPathMargin = Mathf.Max(navPathMargin, wallMargin);
+
+        BasicRobotNavMovement robotMovement = Object.FindAnyObjectByType<BasicRobotNavMovement>();
+        if (robotMovement == null)
+            return;
+
+        if (robotMovement.roomSizeOverride.x > 0f && robotMovement.roomSizeOverride.y > 0f)
+            _activeNavPathSize = robotMovement.roomSizeOverride;
+        else if (robotMovement.roomSize.x > 0f && robotMovement.roomSize.y > 0f)
+            _activeNavPathSize = robotMovement.roomSize;
+
+        _activeNavPathCenter = robotMovement.roomCenter;
+
+        BoustrophedonNavigator robotNavigator = robotMovement.GetComponent<BoustrophedonNavigator>();
+        if (robotNavigator != null)
+        {
+            navPathRowSpacing = robotNavigator.RowSpacing;
+            navPathMargin = robotNavigator.MarginFromWall;
+            _activeNavPathMargin = Mathf.Max(navPathMargin, wallMargin);
+        }
+
+        Debug.Log(
+            $"[LiquidManager] NavPath synced to robot center={_activeNavPathCenter} size={_activeNavPathSize} " +
+            $"rowSpacing={navPathRowSpacing:F2} margin={_activeNavPathMargin:F2}");
     }
 
     private bool IsTooClose(Vector3 pos, List<Vector3> others, float minDist)
@@ -412,6 +500,22 @@ public class LiquidManager : MonoBehaviour
         if (!spawned.TryGetComponent(out MetaballLiquidVariant variant)) return;
         var preset = presets[Random.Range(0, presets.Length)];
         variant.SetPreset(preset);
+    }
+
+    private void AlignLiquidVisualCenterToPath(GameObject spawned, Vector3 desiredCenter)
+    {
+        if (spawned == null) return;
+
+        Renderer[] renderers = spawned.GetComponentsInChildren<Renderer>(false);
+        if (renderers == null || renderers.Length == 0) return;
+
+        Bounds bounds = renderers[0].bounds;
+        for (int i = 1; i < renderers.Length; i++)
+            bounds.Encapsulate(renderers[i].bounds);
+
+        Vector3 offset = desiredCenter - bounds.center;
+        offset.y = 0f;
+        spawned.transform.position += offset;
     }
 
     /// <summary>UI에서 직접 호출: allowWater / allowCola 값을 한 번에 설정합니다.</summary>
