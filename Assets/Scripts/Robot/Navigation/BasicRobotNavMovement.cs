@@ -114,6 +114,7 @@ public class BasicRobotNavMovement : MonoBehaviour
     [Header("Action Pause")]
     public float actionPauseDuration = 4.0f;
     public bool autoResumeAfterLiquidDetection = true;
+    [Min(0f)] public float autoResumeAfterLiquidDetectionDelay = 1f;
 
     [Header("Detection Marker")]
     [Tooltip("감지된 액체 위에 표시할 마커 프리팹. 비어있으면 기본 화살표를 자동 생성.")]
@@ -1205,7 +1206,7 @@ public class BasicRobotNavMovement : MonoBehaviour
     IEnumerator ResumeAfterLiquidDetection()
     {
         try {
-            yield return new WaitForSeconds(2.5f);
+            yield return new WaitForSeconds(Mathf.Max(0f, autoResumeAfterLiquidDetectionDelay));
 
             bool agentStillPaused = agent != null && agent.enabled && agent.isOnNavMesh && agent.isStopped;
             if (state == RobotState.Detection || state == RobotState.Action || agentStillPaused) {
