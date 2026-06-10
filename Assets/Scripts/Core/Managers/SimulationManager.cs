@@ -189,6 +189,13 @@ public class SimulationManager : MonoBehaviour
     private System.IO.StreamWriter _eventLogWriter;
     private int _eventLogFrameIndex;
     private float _eventLogSessionStartTime;
+    private string _sessionStartUtc = "";
+    private string _sessionModelTypeOverride = "";
+    private string _sessionModelFileOverride = "";
+    private string _sessionLiquidTypeOverride = "";
+    private string _sessionFloorLabelOverride = "";
+    private string _sessionLightingLabelOverride = "";
+    private string _sessionInputResolutionOverride = "";
     public event System.Action<int> FailureCaptured; // 인수: 누적 캡처 수
 
     /// <summary>현재 시뮬레이션 세션의 루트 폴더 (Logs/{yyyyMMdd_HHmmss}/). 모든 출력 파일이 여기에 저장됨.</summary>
@@ -478,11 +485,16 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
-        // 시뮬레이션 세션 폴더 생성 (모든 출력 파일의 루트)
-        SimSessionDir = System.IO.Path.Combine(
-            Application.persistentDataPath, "Logs",
-            System.DateTime.Now.ToString("yyyyMMdd_HHmmss"));
-        System.IO.Directory.CreateDirectory(SimSessionDir);
+        if (string.IsNullOrEmpty(SimSessionDir)) {
+            PrepareNewSimulationSession();
+        } else {
+            CloseDetectionEventLog();
+            datasetCaptureService = null;
+            debugDetectCaptureService = null;
+            gtAlignedCaptureService = null;
+            _lastEventCaptureFrame = "";
+        }
+        EnsureSimulationSessionDirectory();
         Debug.Log($"[SIM] 세션 폴더 생성: {SimSessionDir}");
 
         BindRobotMovementLifecycle();
@@ -490,6 +502,35 @@ public class SimulationManager : MonoBehaviour
         if (videoRecorder != null && videoRecorder.autoRecordOnSimulationStart)
             videoRecorder.StartRecording(System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss"));
         StartCoroutine(SimulationLoop());
+    }
+
+    void PrepareNewSimulationSession()
+    {
+        CloseDetectionEventLog();
+        SimSessionDir = "";
+        _sessionStartUtc = "";
+        datasetCaptureService = null;
+        debugDetectCaptureService = null;
+        gtAlignedCaptureService = null;
+        _lastEventCaptureFrame = "";
+    }
+
+    public void BeginDashboardSimulationSession(
+        string modelType,
+        string modelFile,
+        string liquidType,
+        string floorLabel,
+        string lightingLabel,
+        string inputResolution)
+    {
+        _sessionModelTypeOverride = modelType ?? "";
+        _sessionModelFileOverride = modelFile ?? "";
+        _sessionLiquidTypeOverride = liquidType ?? "";
+        _sessionFloorLabelOverride = floorLabel ?? "";
+        _sessionLightingLabelOverride = lightingLabel ?? "";
+        _sessionInputResolutionOverride = inputResolution ?? "";
+        PrepareNewSimulationSession();
+        EnsureSimulationSessionDirectory();
     }
 
     [ContextMenu("Stop Simulation")]
@@ -2450,14 +2491,156 @@ public class SimulationManager : MonoBehaviour
     {
         if (!string.IsNullOrEmpty(SimSessionDir)) {
             System.IO.Directory.CreateDirectory(SimSessionDir);
+            EnsureSessionSubdirectories();
             return;
         }
 
-        SimSessionDir = System.IO.Path.Combine(
-            Application.persistentDataPath, "Logs",
-            System.DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+        System.DateTime startLocal = System.DateTime.Now;
+        _sessionStartUtc = System.DateTime.UtcNow.ToString("o");
+        string dateFolder = startLocal.ToString("yyyy-MM-dd");
+        string sessionFolder = BuildSessionFolderName(startLocal);
+
+        SimSessionDir = System.IO.Path.Combine(Application.persistentDataPath, "Logs", dateFolder, sessionFolder);
         System.IO.Directory.CreateDirectory(SimSessionDir);
+        EnsureSessionSubdirectories();
+        WriteSessionMetadata();
         Debug.Log($"[SIM] 결과 아티팩트용 세션 폴더 생성: {SimSessionDir}");
+    }
+
+    void EnsureSessionSubdirectories()
+    {
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "result"));
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "events"));
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "captures"));
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "metadata"));
+    }
+
+    string BuildSessionFolderName(System.DateTime startLocal)
+    {
+        return string.Join("_",
+            startLocal.ToString("HH-mm-ss"),
+            SanitizePathToken(ResolveSessionModelType()),
+            SanitizePathToken(ResolveSessionLiquidType()),
+            SanitizePathToken(ResolveSessionFloorLabel()),
+            SanitizePathToken(ResolveSessionLightingLabel()));
+    }
+
+    string ResolveSessionModelType()
+    {
+        if (!string.IsNullOrWhiteSpace(_sessionModelTypeOverride)) {
+            return _sessionModelTypeOverride;
+        }
+
+        var config = robotViewSegmentationDetector != null ? robotViewSegmentationDetector.config : null;
+        return config != null ? config.modelType.ToString() : "unknown-model";
+    }
+
+    string ResolveSessionModelFile()
+    {
+        if (!string.IsNullOrWhiteSpace(_sessionModelFileOverride)) {
+            return _sessionModelFileOverride;
+        }
+
+        var config = robotViewSegmentationDetector != null ? robotViewSegmentationDetector.config : null;
+        return config != null && config.modelAsset != null ? config.modelAsset.name : "none";
+    }
+
+    SetupPanelUI ResolveSetupPanel()
+    {
+        return FindAnyObjectByType<SetupPanelUI>();
+    }
+
+    string ResolveSessionLiquidType()
+    {
+        if (!string.IsNullOrWhiteSpace(_sessionLiquidTypeOverride)) {
+            return _sessionLiquidTypeOverride;
+        }
+
+        SetupPanelUI setup = ResolveSetupPanel();
+        return setup != null ? setup.SelectedLiquidSummaryLabel() : "unknown-liquid";
+    }
+
+    string ResolveSessionFloorLabel()
+    {
+        if (!string.IsNullOrWhiteSpace(_sessionFloorLabelOverride)) {
+            return _sessionFloorLabelOverride;
+        }
+
+        SetupPanelUI setup = ResolveSetupPanel();
+        if (setup != null) {
+            return setup.ResolveCurrentFloorLabel();
+        }
+
+        return floorRandomizer != null ? floorRandomizer.CurrentFloorLabel : "unknown-floor";
+    }
+
+    string ResolveSessionLightingLabel()
+    {
+        if (!string.IsNullOrWhiteSpace(_sessionLightingLabelOverride)) {
+            return _sessionLightingLabelOverride;
+        }
+
+        SetupPanelUI setup = ResolveSetupPanel();
+        if (setup != null) {
+            return setup.ResolveLightingLabel();
+        }
+
+        if (lightingManager != null && lightingManager.activeProfile != null) {
+            return lightingManager.activeProfile.displayName;
+        }
+
+        return "unknown-lighting";
+    }
+
+    static string SanitizePathToken(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) {
+            return "unknown";
+        }
+
+        char[] invalidChars = System.IO.Path.GetInvalidFileNameChars();
+        var chars = value.Trim().ToLowerInvariant().ToCharArray();
+        for (int i = 0; i < chars.Length; i++) {
+            char c = chars[i];
+            if (System.Array.IndexOf(invalidChars, c) >= 0 || char.IsWhiteSpace(c) || c == '/' || c == '\\') {
+                chars[i] = '-';
+            }
+        }
+
+        string token = new string(chars).Trim('-');
+        while (token.Contains("--")) {
+            token = token.Replace("--", "-");
+        }
+        return string.IsNullOrEmpty(token) ? "unknown" : token;
+    }
+
+    void WriteSessionMetadata(string sessionEndUtc = "")
+    {
+        if (string.IsNullOrEmpty(SimSessionDir)) {
+            return;
+        }
+
+        string metadataDir = System.IO.Path.Combine(SimSessionDir, "metadata");
+        System.IO.Directory.CreateDirectory(metadataDir);
+        string path = System.IO.Path.Combine(metadataDir, "session.json");
+        var config = robotViewSegmentationDetector != null ? robotViewSegmentationDetector.config : null;
+
+        using (var writer = new System.IO.StreamWriter(path, false, System.Text.Encoding.UTF8)) {
+            writer.WriteLine("{");
+            writer.WriteLine($"  \"sessionStartUtc\": \"{JsonEscape(_sessionStartUtc)}\",");
+            writer.WriteLine($"  \"sessionEndUtc\": \"{JsonEscape(sessionEndUtc)}\",");
+            writer.WriteLine($"  \"sceneName\": \"{JsonEscape(SceneManager.GetActiveScene().name)}\",");
+            writer.WriteLine($"  \"modelType\": \"{JsonEscape(ResolveSessionModelType())}\",");
+            writer.WriteLine($"  \"modelFile\": \"{JsonEscape(ResolveSessionModelFile())}\",");
+            writer.WriteLine($"  \"liquidType\": \"{JsonEscape(ResolveSessionLiquidType())}\",");
+            writer.WriteLine($"  \"floor\": \"{JsonEscape(ResolveSessionFloorLabel())}\",");
+            writer.WriteLine($"  \"lighting\": \"{JsonEscape(ResolveSessionLightingLabel())}\",");
+            string inputResolution = !string.IsNullOrWhiteSpace(_sessionInputResolutionOverride)
+                ? _sessionInputResolutionOverride
+                : ResolveSegmentationInputResolutionLabel(config);
+            writer.WriteLine($"  \"inputResolution\": \"{JsonEscape(inputResolution)}\"");
+            writer.WriteLine("}");
+        }
     }
 
     void EnsureCaptureSummaryArtifacts()
@@ -2510,18 +2693,25 @@ public class SimulationManager : MonoBehaviour
 
         Vector3 pos = robotMovement != null ? robotMovement.transform.position : Vector3.zero;
         float elapsed = Time.unscaledTime - _eventLogSessionStartTime;
-        string captureSession = gtAlignedCaptureService != null ? gtAlignedCaptureService.SessionDirectory : "";
         string captureFrame   = _lastEventCaptureFrame;
         _lastEventCaptureFrame = "";
+        string modelBounds = onnxDetected ? FormatNormalizedRect(result.normalizedBounds) : "";
+        string gtRegionSource = gtCount > 0 ? "unity_gt_mask" : "";
+        string captureRgbPath = BuildCaptureRelativePath(captureFrame, "rgb.png");
+        string captureMaskPath = BuildCaptureRelativePath(captureFrame, "mask.png");
+        string capturePredictionPath = BuildCaptureRelativePath(captureFrame, "prediction.json");
 
         _eventLogWriter.WriteLine(
-            $"{_eventLogFrameIndex},{elapsed:F2},{Time.time:F2}," +
+            $"{CsvEscape(_sessionStartUtc)},{_eventLogFrameIndex},{elapsed:F2},{Time.time:F2}," +
             $"{pos.x:F2},{pos.z:F2}," +
+            $"{CsvEscape(ResolveSessionLiquidType())}," +
             $"{gtCount},{gtCx:F2},{gtCz:F2},{gtPixelRatio:F4}," +
+            $"{CsvEscape(gtRegionSource)}," +
             $"{(onnxDetected ? 1 : 0)},{confidence:F3},{onnxPixelRatio:F4}," +
+            $"{CsvEscape(modelBounds)}," +
             $"{miou:F3},{precision:F3},{recall:F3},{f1:F3}," +
             $"{(success ? 1 : 0)},{(failure ? 1 : 0)}," +
-            $"{captureSession},{captureFrame}");
+            $"{CsvEscape(captureRgbPath)},{CsvEscape(captureMaskPath)},{CsvEscape(capturePredictionPath)}");
         _eventLogWriter.Flush();
         _eventLogFrameIndex++;
     }
@@ -2532,21 +2722,29 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
+        EnsureSimulationSessionDirectory();
+        if (string.IsNullOrEmpty(_sessionStartUtc)) {
+            _sessionStartUtc = System.DateTime.UtcNow.ToString("o");
+        }
+
         string dir = !string.IsNullOrEmpty(SimSessionDir)
-            ? SimSessionDir
+            ? System.IO.Path.Combine(SimSessionDir, "events")
             : System.IO.Path.Combine(Application.persistentDataPath, "Logs",
                 detectionEventLogFolderName, System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss"));
         System.IO.Directory.CreateDirectory(dir);
         string path = System.IO.Path.Combine(dir, "detection_events.csv");
         _eventLogWriter = new System.IO.StreamWriter(path, false, System.Text.Encoding.UTF8);
         _eventLogWriter.WriteLine(
-            "frame_index,elapsed_sec,sim_time_sec," +
+            "session_start_utc,frame_index,elapsed_sec,sim_time_sec," +
             "robot_pos_x,robot_pos_z," +
+            "liquid_type," +
             "gt_count,gt_centroid_x,gt_centroid_z,gt_pixel_ratio," +
+            "gt_region_source," +
             "onnx_detected,onnx_confidence,onnx_pixel_ratio," +
+            "model_detected_bounds," +
             "miou,precision,recall,f1_score," +
             "detection_success,is_failure," +
-            "capture_session,capture_frame");
+            "capture_rgb_path,capture_mask_path,capture_prediction_path");
         _eventLogWriter.Flush();
         _eventLogSessionStartTime = Time.unscaledTime;
         _eventLogFrameIndex = 0;
@@ -2564,6 +2762,33 @@ public class SimulationManager : MonoBehaviour
         _eventLogWriter.Flush();
         _eventLogWriter.Close();
         _eventLogWriter = null;
+        WriteSessionMetadata(System.DateTime.UtcNow.ToString("o"));
         Debug.Log($"[EventLog] 감지 이벤트 로그 저장 완료 ({_eventLogFrameIndex}건)");
+    }
+
+    static string FormatNormalizedRect(Rect rect)
+    {
+        if (rect.width <= 0f || rect.height <= 0f) {
+            return "";
+        }
+
+        return $"x={rect.x:F3};y={rect.y:F3};w={rect.width:F3};h={rect.height:F3}";
+    }
+
+    static string BuildCaptureRelativePath(string frameName, string suffix)
+    {
+        return string.IsNullOrEmpty(frameName) ? "" : $"captures/{frameName}_{suffix}";
+    }
+
+    static string CsvEscape(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return "\"\"";
+        return "\"" + value.Replace("\"", "\"\"") + "\"";
+    }
+
+    static string JsonEscape(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
     }
 }

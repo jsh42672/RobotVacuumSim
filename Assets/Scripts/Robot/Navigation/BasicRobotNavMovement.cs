@@ -23,9 +23,8 @@ public struct RobotLiquidDetectionInfo
 
     public string ToLogString()
     {
-        string type = string.IsNullOrEmpty(liquidType) ? "액체" : liquidType;
         string confText = confidence >= 0f ? $" (신뢰도 {confidence * 100f:F0}%)" : "";
-        return $"탐지 확정: {type}{confText} @ ({worldPosition.x:F1}, {worldPosition.z:F1})";
+        return $"탐지 확정{confText} @ ({worldPosition.x:F1}, {worldPosition.z:F1})";
     }
 }
 

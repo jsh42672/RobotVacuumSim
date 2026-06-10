@@ -1,27 +1,27 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Setup 페이지 전용 UI 및 설정 로직.
-/// SimulationDashboard(코디네이터)에서 호출되며, 씬 시스템에 설정을 적용합니다.
+/// Setup page UI and configuration bridge.
+/// SimulationDashboard calls this to apply UI settings to the runtime systems.
 /// </summary>
 [DisallowMultipleComponent]
 public class SetupPanelUI : MonoBehaviour
 {
-    // ── 바닥 ───────────────────────────────────────────────────────────
-    [Header("바닥")]
+    // ?? 諛붾떏 ???????????????????????????????????????????????????????????
+    [Header("Floor")]
     [Range(0, 4)] public int selectedFloorIndex;
 
-    // ── 액체 ───────────────────────────────────────────────────────────
-    [Header("액체")]
+    // ?? ?≪껜 ???????????????????????????????????????????????????????????
+    [Header("Liquid")]
     public string[] liquidLabels = { "물", "콜라" };
     [Range(0, 3)]  public int  selectedLiquidIndex;
     [SerializeField] bool[] selectedLiquidTypeFlags = { true, true };
     [Range(1, 20)] public int  configuredLiquidCount = 3;
 
-    // ── 조명 ───────────────────────────────────────────────────────────
-    [Header("조명")]
+    // ?? 議곕챸 ???????????????????????????????????????????????????????????
+    [Header("Lighting")]
     [Range(0f, 1f)] public float   lightIntensity01 = 0.5f;
     [Range(0, 3)]   public int     selectedLightBrightnessIndex = 2;
     public float[]  lightBrightnessPresetValues  = { 0.15f, 0.35f, 0.7f, 1f };
@@ -35,30 +35,30 @@ public class SetupPanelUI : MonoBehaviour
     public Vector2  liquidExposureRange = new Vector2(0.32f, 1f);
     public LightingTemperatureMode lightingTemperatureMode = LightingTemperatureMode.Neutral;
 
-    // ── 가구 ───────────────────────────────────────────────────────────
-    [Header("가구")]
+    // ?? 媛援????????????????????????????????????????????????????????????
+    [Header("Furniture")]
     [Range(0, 20)] public int configuredFurnitureCount = 3;
 
-    // ── 방 크기 ────────────────────────────────────────────────────────
-    [Header("방 크기")]
+    // ?? 諛??ш린 ????????????????????????????????????????????????????????
+    [Header("Room Size")]
     [Range(0, 2)] public int selectedRoomSizeIndex = 2;
 
-    // ── 시뮬레이션 동작 ────────────────────────────────────────────────
-    [Header("시뮬레이션 동작")]
+    // ?? ?쒕??덉씠???숈옉 ????????????????????????????????????????????????
+    [Header("Simulation Flow")]
     public bool disableSimulationSpeedControl          = true;
     public bool lockResultPageUntilSimulationComplete  = true;
     public bool requireManualContinueAfterDetection    = true;
-    [Tooltip("OFF면 감지 상태를 잠깐 표시한 뒤 자동으로 다시 탐색을 진행합니다.")]
-    public bool autoResumeAfterDetectionInSimulation   = false;
-    [Min(0f), Tooltip("자동 재개가 켜져 있을 때 감지 표시를 유지하는 시간(초)")]
+    [Tooltip("If enabled, the simulation resumes automatically after the detection hold state.")]
+    public bool autoResumeAfterDetectionInSimulation   = true;
+    [Min(0f), Tooltip("Detection hold time in seconds before automatic resume.")]
     public float autoResumeAfterDetectionDelay         = 1f;
     public bool stopRobotWhenOnnxDetectsLiquid         = true;
     public bool pauseSimulationWhenOpeningResult       = true;
     [Range(0, 4)] public int selectedSimulationSpeedIndex;
-    [Range(0, 2)] public int selectedOverlayModeIndex = 0; // 기본값: Box 모드 (Mask는 ONNX 비교 시 명시적 선택)
+    [Range(0, 2)] public int selectedOverlayModeIndex = 0; // 湲곕낯媛? Box 紐⑤뱶 (Mask??ONNX 鍮꾧탳 ??紐낆떆???좏깮)
 
-    // ── 배치 시뮬레이션 ────────────────────────────────────────────────
-    [Header("배치 시뮬레이션")]
+    // ?? 諛곗튂 ?쒕??덉씠??????????????????????????????????????????????????
+    [Header("Batch Simulation")]
     public bool batchModeEnabled = false;
     [Range(1, 200)] public int   configuredIterations     = 10;
     [Range(0f, 1f)] public float batchLightIntensityMin01 = 0.35f;
@@ -68,8 +68,8 @@ public class SetupPanelUI : MonoBehaviour
     [Range(1, 5)]   public int   batchLiquidCountMin      = 1;
     [Range(1, 5)]   public int   batchLiquidCountMax      = 3;
 
-    // ── 씬 레퍼런스 ────────────────────────────────────────────────────
-    [Header("씬 레퍼런스")]
+    // ?? ???덊띁?곗뒪 ????????????????????????????????????????????????????
+    [Header("References")]
     public LightingManager                         lightingManager;
     public LiquidManager                        liquidRandomizer;
     public FurnitureManager                     furnitureRandomizer;
@@ -78,8 +78,8 @@ public class SetupPanelUI : MonoBehaviour
     public RobotViewSegmentationSentisDetector     segmentationDetector;
     public SimulationManager                       simulationManager;
 
-    // ── UI ── ONNX 모델 ────────────────────────────────────────────────
-    [Header("UI ── ONNX 모델")]
+    // ?? UI ?? ONNX 紐⑤뜽 ????????????????????????????????????????????????
+    [Header("UI - ONNX Model")]
     [SerializeField] Text    modelFileText;
     [SerializeField] Text             inputResolutionText;
     [SerializeField] TMPro.TMP_Dropdown resolutionDropdown;
@@ -95,8 +95,8 @@ public class SetupPanelUI : MonoBehaviour
     [SerializeField] Image[] modelSlotChipsArray   = new Image[0];
     [SerializeField] Image[] overlayModeChipsArray = new Image[0];
 
-    // ── UI ── 배치 슬라이더 (자동 탐색 — Inspector 미연결 시 런타임에 FindBatchSliders() 탐색) ──
-    [Header("UI ── 배치 슬라이더")]
+    // ?? UI ?? 諛곗튂 ?щ씪?대뜑 (?먮룞 ?먯깋 ??Inspector 誘몄뿰寃????고??꾩뿉 FindBatchSliders() ?먯깋) ??
+    [Header("UI - Batch Sliders")]
     [SerializeField] Slider batchLightMinSlider;
     [SerializeField] Slider batchLightMaxSlider;
     [SerializeField] Slider batchFurnitureMinSlider;
@@ -105,8 +105,8 @@ public class SetupPanelUI : MonoBehaviour
     [SerializeField] Slider batchLiquidMaxSlider;
     [SerializeField] Slider iterationCountSlider;
 
-    // ── UI ── 환경 ─────────────────────────────────────────────────────
-    [Header("UI ── 환경")]
+    // ?? UI ?? ?섍꼍 ?????????????????????????????????????????????????????
+    [Header("UI - Environment")]
     [SerializeField] Image[]     lightBrightnessChipsArray = new Image[0];
     [SerializeField] Image[]     roomSizeChipsArray        = new Image[0];
     [SerializeField] Text        lightIntensityText;
@@ -119,8 +119,8 @@ public class SetupPanelUI : MonoBehaviour
     [SerializeField] Image[]     temperatureChipsArray = new Image[0];
     [SerializeField] Image[]     floorChipsArray       = new Image[0];
 
-    // ── UI ── 액체 ─────────────────────────────────────────────────────
-    [Header("UI ── 액체")]
+    // ?? UI ?? ?≪껜 ?????????????????????????????????????????????????????
+    [Header("UI - Liquid")]
     [SerializeField] Slider      liquidCountSlider;
     [SerializeField] Text        liquidCountText;
     [SerializeField] Image[]     liquidChipsArray    = new Image[0];
@@ -136,13 +136,13 @@ public class SetupPanelUI : MonoBehaviour
     [SerializeField] Text        batchLiquidMaxText;
     [SerializeField] public Image[] speedChipsArray = new Image[0];
 
-    // ── 색상 상수 ──────────────────────────────────────────────────────
+    // ?? ?됱긽 ?곸닔 ??????????????????????????????????????????????????????
     static readonly Color Active        = new Color(0.38f, 0.38f, 0.38f, 1f);
     static readonly Color Surface       = Color.white;
     static readonly Color Chrome        = new Color(0.942f, 0.936f, 0.910f, 1f);
     static readonly Color TextSecondary = new Color(0.36f, 0.36f, 0.36f, 1f);
 
-    // ── 내부 상태 ──────────────────────────────────────────────────────
+    // ?? ?대? ?곹깭 ??????????????????????????????????????????????????????
     readonly List<Image> modelSlotChips      = new List<Image>();
     readonly List<Image> overlayModeChips    = new List<Image>();
     readonly List<Image> lightBrightnessChips = new List<Image>();
@@ -154,16 +154,16 @@ public class SetupPanelUI : MonoBehaviour
     readonly List<Image> batchModeChips      = new List<Image>();
     readonly List<Image> stopOnDetectChips   = new List<Image>();
     readonly List<Image> robotLightChips     = new List<Image>();
-    int selectedRobotLightIndex = 1; // 기본 OFF
+    int selectedRobotLightIndex = 1; // 湲곕낯 OFF
 
     static readonly int[] ResolutionOptions  = { 256, 512, 1024 };
-    int selectedResolutionIndex = 1; // 기본 512
+    int selectedResolutionIndex = 1; // 湲곕낯 512
 
     bool  fixedColorTemperatureEnabled;
     float fixedColorTemperatureK = 5000f;
     GameObject[] cachedLiquidPrefabs;
 
-    // ── Unity 라이프사이클 ─────────────────────────────────────────────
+    // ?? Unity ?쇱씠?꾩궗?댄겢 ?????????????????????????????????????????????
     void Awake()
     {
         EnsureLiquidTypeSelectionInitialized();
@@ -179,18 +179,18 @@ public class SetupPanelUI : MonoBehaviour
         InitSliders();
         InitResolutionDropdown();
 
-        // 기본값 강제: 감지 시 정지 = ON
-        // (씬 직렬화 오염으로 false가 저장되어 있어도 항상 ON으로 시작)
+        // 湲곕낯媛?媛뺤젣: 媛먯? ???뺤? = ON
+        // (??吏곷젹???ㅼ뿼?쇰줈 false媛 ??λ릺???덉뼱????긽 ON?쇰줈 ?쒖옉)
         stopRobotWhenOnnxDetectsLiquid = true;
 
-        // 기본값 강제: 단일 실행 모드
+        // 湲곕낯媛?媛뺤젣: ?⑥씪 ?ㅽ뻾 紐⑤뱶
         batchModeEnabled = false;
 
         Refresh();
 
-        // 플레이 모드 시작 시 CeilLight 등 동적 조명의 base intensity를 재캡처.
-        // LightingManager.Start()에서 RandomizeLighting()이 실행되지만, 씬에 저장된
-        // 상태가 올바른지 확인하기 위해 방 크기를 재적용한 뒤 base 강도를 갱신한다.
+        // ?뚮젅??紐⑤뱶 ?쒖옉 ??CeilLight ???숈쟻 議곕챸??base intensity瑜??ъ벙泥?
+        // LightingManager.Start()?먯꽌 RandomizeLighting()???ㅽ뻾?섏?留? ?ъ뿉 ??λ맂
+        // ?곹깭媛 ?щ컮瑜몄? ?뺤씤?섍린 ?꾪빐 諛??ш린瑜??ъ쟻?⑺븳 ??base 媛뺣룄瑜?媛깆떊?쒕떎.
         if (roomSizeManager != null) {
             int[] sizes = { 4, 8, 12 };
             roomSizeManager.ApplySize(sizes[Mathf.Clamp(selectedRoomSizeIndex, 0, 2)]);
@@ -200,9 +200,9 @@ public class SetupPanelUI : MonoBehaviour
     }
 
     /// <summary>
-    /// Inspector onClick이 삭제된 SimulationDashboardUI를 가리킬 경우를 대비해
-    /// 모든 칩 버튼에 런타임 리스너를 추가합니다.
-    /// UnityEvents는 중복 리스너를 누적하지 않으므로 매 Start마다 추가해도 안전합니다.
+    /// Inspector onClick????젣??SimulationDashboardUI瑜?媛由ы궗 寃쎌슦瑜??鍮꾪빐
+    /// 紐⑤뱺 移?踰꾪듉???고???由ъ뒪?덈? 異붽??⑸땲??
+    /// UnityEvents??以묐났 由ъ뒪?덈? ?꾩쟻?섏? ?딆쑝誘濡?留?Start留덈떎 異붽??대룄 ?덉쟾?⑸땲??
     /// </summary>
     void WireChipButtonsAtRuntime()
     {
@@ -224,7 +224,7 @@ public class SetupPanelUI : MonoBehaviour
             if (chips[i] == null) continue;
             var btn = chips[i].GetComponent<Button>();
             if (btn == null) continue;
-            int idx = i; // 클로저 캡처
+            int idx = i; // ?대줈? 罹≪쿂
             btn.onClick.AddListener(() => action(idx));
         }
     }
@@ -232,7 +232,7 @@ public class SetupPanelUI : MonoBehaviour
     void InitResolutionDropdown()
     {
         if (resolutionDropdown == null) return;
-        // 옵션은 에디터에서 직접 설정. 런타임에는 리스너 연결 + 기본값만 세팅.
+        // ?듭뀡? ?먮뵒?곗뿉??吏곸젒 ?ㅼ젙. ?고??꾩뿉??由ъ뒪???곌껐 + 湲곕낯媛믩쭔 ?명똿.
         resolutionDropdown.onValueChanged.RemoveAllListeners();
         resolutionDropdown.onValueChanged.AddListener(SelectResolution);
         resolutionDropdown.SetValueWithoutNotify(selectedResolutionIndex);
@@ -286,8 +286,8 @@ public class SetupPanelUI : MonoBehaviour
     void ResolveBatchModeUiReferences()
     {
         if (NeedsChipResolve(batchModeChipsArray, 2)) {
-            Image singleChip = FindButtonImageByText("단일");
-            Image batchChip  = FindButtonImageByText("반복");
+            Image singleChip = FindButtonImageByText("?⑥씪");
+            Image batchChip  = FindButtonImageByText("諛섎났");
             if (singleChip != null || batchChip != null)
                 batchModeChipsArray = new[] { singleChip, batchChip };
         }
@@ -354,17 +354,17 @@ public class SetupPanelUI : MonoBehaviour
             segmentationDetector ??= simulationManager.robotViewSegmentationDetector;
         }
 
-        // 슬라이더 자동 탐색 (Inspector 미연결 시)
-        // Resources.FindObjectsOfTypeAll 사용 → 비활성 GameObject도 탐색 가능 (빌드 대응)
+        // ?щ씪?대뜑 ?먮룞 ?먯깋 (Inspector 誘몄뿰寃???
+        // Resources.FindObjectsOfTypeAll ?ъ슜 ??鍮꾪솢??GameObject???먯깋 媛??(鍮뚮뱶 ???
         if (minPixelRatioSlider == null)
-            minPixelRatioSlider = FindSliderUnderAncestor("Label_탐지 민감도", "SliderRow/Slider");
+            minPixelRatioSlider = FindSliderUnderAncestor("Label_Min Pixel Ratio", "SliderRow/Slider");
 
         if (probabilityThresholdSlider == null)
-            probabilityThresholdSlider = FindSliderUnderAncestor("Label_신뢰도 임계값", "SliderRow/Slider");
+            probabilityThresholdSlider = FindSliderUnderAncestor("Label_Probability Threshold", "SliderRow/Slider");
 
-        // 슬라이더 범위·초기값 설정 + onValueChanged 런타임 연결
-        // 순서: RemoveListener → 범위 설정 → SetValueWithoutNotify → AddListener
-        // (범위 설정 시 기존 리스너가 의도치 않게 발화하는 것을 방지)
+        // ?щ씪?대뜑 踰붿쐞쨌珥덇린媛??ㅼ젙 + onValueChanged ?고????곌껐
+        // ?쒖꽌: RemoveListener ??踰붿쐞 ?ㅼ젙 ??SetValueWithoutNotify ??AddListener
+        // (踰붿쐞 ?ㅼ젙 ??湲곗〈 由ъ뒪?덇? ?섎룄移??딄쾶 諛쒗솕?섎뒗 寃껋쓣 諛⑹?)
         var config = segmentationDetector != null ? segmentationDetector.config : null;
         if (minPixelRatioSlider != null) {
             minPixelRatioSlider.onValueChanged.RemoveListener(OnMinPixelRatioChanged);
@@ -381,11 +381,11 @@ public class SetupPanelUI : MonoBehaviour
             probabilityThresholdSlider.onValueChanged.AddListener(OnProbabilityThresholdChanged);
         }
 
-        // 슬라이더를 LightingManager globalBrightnessScale/globalColorTemperature로 초기화
+        // ?щ씪?대뜑瑜?LightingManager globalBrightnessScale/globalColorTemperature濡?珥덇린??
         if (lightingManager != null) {
-            // 직렬화 오염 방지: 0 또는 비정상 sentinel 값을 그대로 읽어 적용하면
-            // ApplyGlobalBrightness(0) / ApplyGlobalColorTemperature(0) 가 호출되어
-            // 재시작마다 값이 0으로 고착되는 버그가 발생함. 읽는 쪽에서 방어.
+            // 吏곷젹???ㅼ뿼 諛⑹?: 0 ?먮뒗 鍮꾩젙??sentinel 媛믪쓣 洹몃?濡??쎌뼱 ?곸슜?섎㈃
+            // ApplyGlobalBrightness(0) / ApplyGlobalColorTemperature(0) 媛 ?몄텧?섏뼱
+            // ?ъ떆?묐쭏??媛믪씠 0?쇰줈 怨좎갑?섎뒗 踰꾧렇媛 諛쒖깮?? ?쎈뒗 履쎌뿉??諛⑹뼱.
             float safeBrightness = lightingManager.globalBrightnessScale;
             if (safeBrightness < 0.01f) safeBrightness = 1f;
             float initBrightness01 = safeBrightness * 0.5f;
@@ -407,22 +407,22 @@ public class SetupPanelUI : MonoBehaviour
                 colorTempSlider.onValueChanged.AddListener(OnColorTempChanged);
             }
 
-            // 초기 밝기 + 색온도를 즉시 씬에 적용
+            // 珥덇린 諛앷린 + ?됱삩?꾨? 利됱떆 ?ъ뿉 ?곸슜
             ApplyLightOverride(true);
         }
 
         if (cachedLiquidPrefabs == null && liquidRandomizer != null)
             cachedLiquidPrefabs = liquidRandomizer.liquidPrefabs;
 
-        // 배치 슬라이더 자동 탐색 + 런타임 리스너 연결
+        // 諛곗튂 ?щ씪?대뜑 ?먮룞 ?먯깋 + ?고???由ъ뒪???곌껐
         FindBatchSliders();
         WireBatchSliders();
     }
 
-    // ── 갱신 ──────────────────────────────────────────────────────────
+    // ?? 媛깆떊 ??????????????????????????????????????????????????????????
     public void Refresh()
     {
-        // 슬라이더 실제 위치로 필드값 동기화 (직렬화 오염 방지)
+        // ?щ씪?대뜑 ?ㅼ젣 ?꾩튂濡??꾨뱶媛??숆린??(吏곷젹???ㅼ뿼 諛⑹?)
         if (lightIntensitySlider != null) lightIntensity01 = lightIntensitySlider.value;
         if (colorTempSlider != null) fixedColorTemperatureK =
             Mathf.Round(Mathf.Lerp(1000f, 10000f, colorTempSlider.value) / 100f) * 100f;
@@ -432,19 +432,17 @@ public class SetupPanelUI : MonoBehaviour
 
         var config = segmentationDetector != null ? segmentationDetector.config : null;
         string modelLabel = config != null
-            ? config.modelType + ": " + (config.modelAsset != null ? config.modelAsset.name + ".onnx" : "ONNX 미지정")
-            : "ONNX 미지정";
-        Vector2Int resolution = segmentationDetector != null && segmentationDetector.RuntimeInputResolution.x > 0
-            ? segmentationDetector.RuntimeInputResolution
-            : config != null ? config.inputResolution : new Vector2Int(512, 512);
+            ? config.modelType + ": " + (config.modelAsset != null ? config.modelAsset.name + ".onnx" : "ONNX not assigned")
+            : "ONNX not assigned";
+        int displayResolution = ResolveSelectedDisplayResolution();
 
         if (modelFileText        != null) modelFileText.text        = modelLabel;
-        if (inputResolutionText  != null) inputResolutionText.text  = resolution.x + " x " + resolution.y;
+        if (inputResolutionText  != null) inputResolutionText.text  = displayResolution + " x " + displayResolution + " (ONNX 512 x 512)";
         if (onnxSetupStatusText  != null) onnxSetupStatusText.text  = ResolveOnnxShortStatus();
         if (probabilityThresholdText != null) probabilityThresholdText.text = config != null ? config.probabilityThreshold.ToString("F2") : "0.50";
         if (minPixelRatioText        != null) minPixelRatioText.text        = config != null ? config.minLiquidPixelRatio.ToString("F4") : "0.0050";
-        // 슬라이더 위치는 BindSceneReferences()에서 초기화하고 onValueChanged 리스너로 유지.
-        // Refresh에서 매 프레임 SetValueWithoutNotify를 호출하면 드래그가 방해되므로 호출하지 않음.
+        // ?щ씪?대뜑 ?꾩튂??BindSceneReferences()?먯꽌 珥덇린?뷀븯怨?onValueChanged 由ъ뒪?덈줈 ?좎?.
+        // Refresh?먯꽌 留??꾨젅??SetValueWithoutNotify瑜??몄텧?섎㈃ ?쒕옒洹멸? 諛⑺빐?섎?濡??몄텧?섏? ?딆쓬.
         float curInterval = segmentationDetector != null ? segmentationDetector.inferenceInterval : 0.5f;
         float curRate     = 1f / Mathf.Max(0.01f, curInterval);
         if (inferenceIntervalText != null) inferenceIntervalText.text = Mathf.RoundToInt(curRate) + "/s";
@@ -462,7 +460,7 @@ public class SetupPanelUI : MonoBehaviour
         RefreshChips(lightBrightnessChips, selectedLightBrightnessIndex);
         RefreshChips(roomSizeChips,        selectedRoomSizeIndex);
         RefreshChips(temperatureChips,     fixedColorTemperatureEnabled ? -1 : TemperatureModeToChipIndex(lightingTemperatureMode));
-        if (colorTempSliderRow != null) colorTempSliderRow.SetActive(true); // 항상 표시
+        if (colorTempSliderRow != null) colorTempSliderRow.SetActive(true); // ??긽 ?쒖떆
         RefreshChips(floorChips,       selectedFloorIndex);
         RefreshLiquidTypeChips();
         RefreshChips(speedChips,       selectedSimulationSpeedIndex);
@@ -476,11 +474,11 @@ public class SetupPanelUI : MonoBehaviour
         RefreshChips(robotLightChips,    selectedRobotLightIndex);
         if (resolutionDropdown != null) resolutionDropdown.SetValueWithoutNotify(selectedResolutionIndex);
 
-        // 슬라이더 값을 씬 조명에 즉시 반영 — temperature는 사용자 조작 시에만 변경
+        // ?щ씪?대뜑 媛믪쓣 ??議곕챸??利됱떆 諛섏쁺 ??temperature???ъ슜??議곗옉 ?쒖뿉留?蹂寃?
         ApplyLightOverride(false);
     }
 
-    // ── ONNX 해상도 선택 ──────────────────────────────────────────────
+    // ?? ONNX ?댁긽???좏깮 ??????????????????????????????????????????????
     public void SelectResolution256() => SelectResolution(0);
     public void SelectResolution512() => SelectResolution(1);
     public void SelectResolution1024() => SelectResolution(2);
@@ -491,19 +489,49 @@ public class SetupPanelUI : MonoBehaviour
         selectedResolutionIndex = index;
 
         int res = ResolutionOptions[index];
-        var det = segmentationDetector;
-        if (det == null && simulationManager != null) det = simulationManager.robotViewSegmentationDetector;
-        if (det != null && det.config != null) {
-            det.config.inputResolution           = new Vector2Int(res, res);
-            det.config.fallbackInputResolution   = new Vector2Int(res, res);
-            det.config.autoDetectInputResolution = false;
-            det.Initialize();
-            Debug.Log("[Setup] ONNX 해상도 변경: " + res + "x" + res);
-        }
+        ApplyRobotViewDisplayResolution(res);
+        ForceOnnxInputResolution512(reinitialize: true);
+        Debug.Log("[Setup] Robot View display resolution changed: " + res + "x" + res + " / ONNX input fixed at 512x512");
         Refresh();
     }
 
-    // ── 바닥 선택 ──────────────────────────────────────────────────────
+    int ResolveSelectedDisplayResolution()
+    {
+        int index = Mathf.Clamp(selectedResolutionIndex, 0, ResolutionOptions.Length - 1);
+        return ResolutionOptions[index];
+    }
+
+    void ApplyRobotViewDisplayResolution(int resolution)
+    {
+        RobotDownCameraController controller = simulationManager != null
+            ? simulationManager.robotDownCamera
+            : Object.FindAnyObjectByType<RobotDownCameraController>();
+        if (controller != null) {
+            controller.ApplyDisplayTextureResolution(resolution);
+        }
+
+        if (simulationManager != null) {
+            simulationManager.datasetExportResolution = new Vector2Int(resolution, resolution);
+        }
+    }
+
+    void ForceOnnxInputResolution512(bool reinitialize)
+    {
+        var det = segmentationDetector;
+        if (det == null && simulationManager != null) det = simulationManager.robotViewSegmentationDetector;
+        if (det == null || det.config == null) {
+            return;
+        }
+
+        det.config.inputResolution = new Vector2Int(512, 512);
+        det.config.fallbackInputResolution = new Vector2Int(512, 512);
+        det.config.autoDetectInputResolution = false;
+        if (reinitialize) {
+            det.Initialize();
+        }
+    }
+
+    // ?? 諛붾떏 ?좏깮 ??????????????????????????????????????????????????????
     public void SelectRandomFloor()      => SelectFloor(0); // Plank04
     public void SelectIndoorTileFloor()  => SelectFloor(1); // Interior Tile
     public void SelectFineGraniteFloor() => SelectFloor(2); // Fine Granite Tile
@@ -522,7 +550,7 @@ public class SetupPanelUI : MonoBehaviour
         floorRandomizer.ApplyMaterialIndex(selectedFloorIndex);
     }
 
-    // ── 방 크기 선택 ───────────────────────────────────────────────────
+    // ?? 諛??ш린 ?좏깮 ???????????????????????????????????????????????????
     public void SelectRoom4x4()   => SelectRoomSize(0);
     public void SelectRoom8x8()   => SelectRoomSize(1);
     public void SelectRoom12x12() => SelectRoomSize(2);
@@ -535,12 +563,12 @@ public class SetupPanelUI : MonoBehaviour
             int[] sizes = { 4, 8, 12 };
             roomSizeManager.ApplySize(sizes[selectedRoomSizeIndex]);
         }
-        // 방 크기 변경 시 CeilLight가 재생성되므로 base intensities 재캡처 후 재적용
+        // 諛??ш린 蹂寃???CeilLight媛 ?ъ깮?깅릺誘濡?base intensities ?ъ벙泥????ъ쟻??
         if (lightingManager != null)
             lightingManager.RecaptureAndApply();
     }
 
-    // ── 감지 시 정지 ───────────────────────────────────────────────────
+    // ?? 媛먯? ???뺤? ???????????????????????????????????????????????????
     public void SelectStopOnDetectOn()  => SelectStopOnDetect(0);
     public void SelectStopOnDetectOff() => SelectStopOnDetect(1);
 
@@ -548,12 +576,12 @@ public class SetupPanelUI : MonoBehaviour
     {
         stopRobotWhenOnnxDetectsLiquid = (index == 0);
         RefreshChips(stopOnDetectChips, index);
-        // 로봇에 즉시 반영
+        // 濡쒕큸??利됱떆 諛섏쁺
         if (simulationManager != null && simulationManager.robotMovement != null)
             simulationManager.robotMovement.enableProximityLiquidStop = (index == 0);
     }
 
-    // ── 로봇 라이트 ───────────────────────────────────────────────────
+    // ?? 濡쒕큸 ?쇱씠?????????????????????????????????????????????????????
     public void SelectRobotLightOn()  => SelectRobotLight(0);
     public void SelectRobotLightOff() => SelectRobotLight(1);
 
@@ -565,7 +593,7 @@ public class SetupPanelUI : MonoBehaviour
             lightingManager.SetRobotHeadLight(index == 0);
     }
 
-    // ── 조명 선택 ──────────────────────────────────────────────────────
+    // ?? 議곕챸 ?좏깮 ??????????????????????????????????????????????????????
     public void SelectVeryDarkLight()   => SelectLightBrightnessPreset(0);
     public void SelectDarkLight()       => SelectLightBrightnessPreset(1);
     public void SelectBrightLight()     => SelectLightBrightnessPreset(2);
@@ -592,16 +620,16 @@ public class SetupPanelUI : MonoBehaviour
         if (lightingManager == null) BindSceneReferences();
         if (lightingManager == null) return;
 
-        // 슬라이더 0-1 → globalBrightnessScale 0-2 직접 연동
+        // ?щ씪?대뜑 0-1 ??globalBrightnessScale 0-2 吏곸젒 ?곕룞
         lightingManager.ApplyGlobalBrightness(Mathf.Clamp01(lightIntensity01) * 2f);
 
         if (!refreshTemperature) return;
-        // 색온도 슬라이더 → globalColorTemperature 직접 연동
+        // ?됱삩???щ씪?대뜑 ??globalColorTemperature 吏곸젒 ?곕룞
         lightingManager.overrideColorTemperature = true;
         lightingManager.ApplyGlobalColorTemperature(fixedColorTemperatureK);
     }
 
-    // ── 색온도 선택 ────────────────────────────────────────────────────
+    // ?? ?됱삩???좏깮 ????????????????????????????????????????????????????
     public void SelectRandomColorTemperature() => SelectTemperatureMode(0);
     public void SelectManualColorTemperature() => SelectTemperatureMode(1);
 
@@ -627,13 +655,13 @@ public class SetupPanelUI : MonoBehaviour
 
     public void OnColorTempChanged(float v)
     {
-        fixedColorTemperatureEnabled = true; // 슬라이더 조작 시 Fixed 모드로 전환
+        fixedColorTemperatureEnabled = true; // ?щ씪?대뜑 議곗옉 ??Fixed 紐⑤뱶濡??꾪솚
         fixedColorTemperatureK = Mathf.Round(Mathf.Lerp(1000f, 10000f, v) / 100f) * 100f;
         if (colorTempKelvinText != null) colorTempKelvinText.text = Mathf.RoundToInt(fixedColorTemperatureK) + "K";
         ApplyLightOverride(true);
     }
 
-    // ── 액체 선택 ──────────────────────────────────────────────────────
+    // ?? ?≪껜 ?좏깮 ??????????????????????????????????????????????????????
     public void SelectAllLiquids()  => SelectLiquid(0);
     public void ToggleLiquidType1() => SelectLiquid(1);
     public void ToggleLiquidType2() => SelectLiquid(2);
@@ -652,13 +680,13 @@ public class SetupPanelUI : MonoBehaviour
         RefreshLiquidTypeChips();
     }
 
-    // ── 배치 / 배속 / 모델 선택 ───────────────────────────────────────
+    // ?? 諛곗튂 / 諛곗냽 / 紐⑤뜽 ?좏깮 ???????????????????????????????????????
     public void SelectSingleRunMode() => SelectBatchMode(0);
     public void SelectBatchRunMode()  => SelectBatchMode(1);
 
     public void SelectBatchMode(int index)
     {
-        // 반복 실행은 현재 UI에서 제공하지 않으므로 클릭/직접 이벤트 모두 단일 모드로 고정합니다.
+        // 諛섎났 ?ㅽ뻾? ?꾩옱 UI?먯꽌 ?쒓났?섏? ?딆쑝誘濡??대┃/吏곸젒 ?대깽??紐⑤몢 ?⑥씪 紐⑤뱶濡?怨좎젙?⑸땲??
         batchModeEnabled = false;
         if (batchIterationRow != null) batchIterationRow.SetActive(batchModeEnabled);
         if (batchSettingsRoot != null) batchSettingsRoot.SetActive(batchModeEnabled);
@@ -666,9 +694,9 @@ public class SetupPanelUI : MonoBehaviour
     }
 
     /// <summary>
-    /// 단일/반복 칩 전용 갱신.
-    /// 단일(chip[0]) = 기본 선택, 반복(chip[1]) = 비선택 시 비활성처럼(흐리게) 표시.
-    /// 반복 버튼은 실제 클릭도 차단합니다.
+    /// ?⑥씪/諛섎났 移??꾩슜 媛깆떊.
+    /// ?⑥씪(chip[0]) = 湲곕낯 ?좏깮, 諛섎났(chip[1]) = 鍮꾩꽑????鍮꾪솢?깆쿂???먮━寃? ?쒖떆.
+    /// 諛섎났 踰꾪듉? ?ㅼ젣 ?대┃??李⑤떒?⑸땲??
     /// </summary>
     void RefreshBatchModeChips()
     {
@@ -687,14 +715,14 @@ public class SetupPanelUI : MonoBehaviour
 
             if (isActive)
             {
-                // 선택된 칩: 진한 배경
+                // ?좏깮??移? 吏꾪븳 諛곌꼍
                 chip.color = Active;
                 var txt = chip.GetComponentInChildren<Text>(true);
                 if (txt != null) txt.color = Color.white;
             }
             else if (i == 1)
             {
-                // 반복 칩 — 비선택 시 비활성 스타일 + 클릭 차단
+                // 諛섎났 移???鍮꾩꽑????鍮꾪솢???ㅽ???+ ?대┃ 李⑤떒
                 chip.color = Chrome;
                 var txt = chip.GetComponentInChildren<Text>(true);
                 if (txt != null) txt.color = new Color(TextSecondary.r, TextSecondary.g, TextSecondary.b, 0.38f);
@@ -703,7 +731,7 @@ public class SetupPanelUI : MonoBehaviour
             }
             else
             {
-                // 단일 칩 — 비선택 시 일반 Surface 스타일
+                // ?⑥씪 移???鍮꾩꽑?????쇰컲 Surface ?ㅽ???
                 chip.color = Surface;
                 var txt = chip.GetComponentInChildren<Text>(true);
                 if (txt != null) txt.color = TextSecondary;
@@ -721,8 +749,8 @@ public class SetupPanelUI : MonoBehaviour
         if (segmentationDetector == null) return;
         segmentationDetector.SwitchModelSlot(index);
         RefreshChips(modelSlotChips, index);
-        // 모델 전환 시 슬라이더를 새 모델의 초기값으로 즉시 동기화
-        // (Refresh는 드래그 방해 방지를 위해 슬라이더 위치를 갱신하지 않으므로 여기서 강제 동기화)
+        // 紐⑤뜽 ?꾪솚 ???щ씪?대뜑瑜???紐⑤뜽??珥덇린媛믪쑝濡?利됱떆 ?숆린??
+        // (Refresh???쒕옒洹?諛⑺빐 諛⑹?瑜??꾪빐 ?щ씪?대뜑 ?꾩튂瑜?媛깆떊?섏? ?딆쑝誘濡??ш린??媛뺤젣 ?숆린??
         SyncDetectorSlidersToConfig();
         Refresh();
     }
@@ -758,7 +786,7 @@ public class SetupPanelUI : MonoBehaviour
         RefreshChips(overlayModeChips, selectedOverlayModeIndex);
     }
 
-    // ── 슬라이더 콜백 ─────────────────────────────────────────────────
+    // ?? ?щ씪?대뜑 肄쒕갚 ?????????????????????????????????????????????????
     public void OnLiquidCountChanged(float v)
     {
         configuredLiquidCount = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(1f, 20f, v)), 1, 20);
@@ -829,7 +857,7 @@ public class SetupPanelUI : MonoBehaviour
 
     public void OnMinPixelRatioChanged(float v)
     {
-        // 슬라이더 maxValue=0.05 → v가 직접 minLiquidPixelRatio 값
+        // ?щ씪?대뜑 maxValue=0.05 ??v媛 吏곸젒 minLiquidPixelRatio 媛?
         // 0.005(10%), 0.01(20%), 0.025(50%), 0.05(100%)
         float ratio = Mathf.Clamp(v, 0f, 0.05f);
         var config = segmentationDetector != null ? segmentationDetector.config : null;
@@ -838,8 +866,8 @@ public class SetupPanelUI : MonoBehaviour
     }
 
     /// <summary>
-    /// 슬라이더 0→1 을 추론 속도 1→10/s 선형 매핑.
-    /// interval = 1/rate 로 역산하여 적용.
+    /// ?щ씪?대뜑 0?? ??異붾줎 ?띾룄 1??0/s ?좏삎 留ㅽ븨.
+    /// interval = 1/rate 濡???궛?섏뿬 ?곸슜.
     /// </summary>
     public void OnInferenceIntervalChanged(float v)
     {
@@ -850,7 +878,7 @@ public class SetupPanelUI : MonoBehaviour
             inferenceIntervalText.text = Mathf.RoundToInt(rate) + "/s";
     }
 
-    // ── 시스템 적용 ────────────────────────────────────────────────────
+    // ?? ?쒖뒪???곸슜 ????????????????????????????????????????????????????
     public void ApplySetupToSystems()
     {
         EnsureLiquidTypeSelectionInitialized();
@@ -864,8 +892,8 @@ public class SetupPanelUI : MonoBehaviour
                 cachedLiquidPrefabs = liquidRandomizer.liquidPrefabs;
             liquidRandomizer.liquidCountMin = batchModeEnabled ? batchLiquidCountMin : configuredLiquidCount;
             liquidRandomizer.liquidCountMax = batchModeEnabled ? batchLiquidCountMax : configuredLiquidCount;
-            liquidRandomizer.liquidPrefabs  = cachedLiquidPrefabs; // 외형 전체 사용, 타입은 preset으로 제어
-            // UI 선택 → LiquidManager.allowWater / allowCola 동기화
+            liquidRandomizer.liquidPrefabs  = cachedLiquidPrefabs; // ?명삎 ?꾩껜 ?ъ슜, ??낆? preset?쇰줈 ?쒖뼱
+            // UI ?좏깮 ??LiquidManager.allowWater / allowCola ?숆린??
             liquidRandomizer.SetAllowedTypes(
                 water: IsLiquidTypeSelected(0),
                 cola:  IsLiquidTypeSelected(1));
@@ -891,32 +919,24 @@ public class SetupPanelUI : MonoBehaviour
         }
         if (simulationManager != null) {
             simulationManager.spawnFurnitureOnStart  = configuredFurnitureCount > 0;
-            // Setup에서 조명을 직접 설정하므로 시뮬레이션의 랜덤 조명 비활성화
+            // Setup?먯꽌 議곕챸??吏곸젒 ?ㅼ젙?섎?濡??쒕??덉씠?섏쓽 ?쒕뜡 議곕챸 鍮꾪솢?깊솕
             simulationManager.applyLightingOnStart = batchModeEnabled;
         }
 
         ApplyConfiguredFloor();
         ApplyLightOverride(true);
 
-        // 해상도 적용 (시뮬레이션 시작 전 최종 반영)
-        if (selectedResolutionIndex >= 0 && selectedResolutionIndex < ResolutionOptions.Length) {
-            var det = segmentationDetector;
-            if (det == null && simulationManager != null) det = simulationManager.robotViewSegmentationDetector;
-            if (det != null && det.config != null) {
-                int res = ResolutionOptions[selectedResolutionIndex];
-                det.config.inputResolution         = new Vector2Int(res, res);
-                det.config.fallbackInputResolution = new Vector2Int(res, res);
-            }
-        }
+        ApplyRobotViewDisplayResolution(ResolveSelectedDisplayResolution());
+        ForceOnnxInputResolution512(reinitialize: false);
 
         if (simulationManager != null) {
-            // ONNX → 로봇 직접 정지는 항상 꺼짐.
-            // 감지 시 정지 버튼은 Proximity(카메라 뷰포트 기반)만 제어.
+            // ONNX ??濡쒕큸 吏곸젒 ?뺤?????긽 爰쇱쭚.
+            // 媛먯? ???뺤? 踰꾪듉? Proximity(移대찓??酉고룷??湲곕컲)留??쒖뼱.
             simulationManager.notifyRobotControllerFromPredictions =
                 simulationManager.debugLogSegmentationDetectionsWithoutStoppingRobot;
             simulationManager.notifyRobotControllerFromGroundTruth    = false;
 
-            // robotMovement 참조가 없으면 씬에서 직접 탐색 (ApplySetupToSystems 타이밍 버그 방지)
+            // robotMovement 李몄“媛 ?놁쑝硫??ъ뿉??吏곸젒 ?먯깋 (ApplySetupToSystems ??대컢 踰꾧렇 諛⑹?)
             BasicRobotNavMovement rm = simulationManager.robotMovement
                 ?? Object.FindAnyObjectByType<BasicRobotNavMovement>();
             if (rm != null) {
@@ -931,10 +951,10 @@ public class SetupPanelUI : MonoBehaviour
         }
     }
 
-    // ── 헬퍼: 슬라이더 탐색 ─────────────────────────────────────────────
+    // ?? ?ы띁: ?щ씪?대뜑 ?먯깋 ?????????????????????????????????????????????
     /// <summary>
-    /// 비활성 오브젝트 포함 특정 이름의 Transform을 탐색합니다.
-    /// GameObject.Find()는 비활성 오브젝트를 탐색 못해 빌드에서 실패할 수 있습니다.
+    /// 鍮꾪솢???ㅻ툕?앺듃 ?ы븿 ?뱀젙 ?대쫫??Transform???먯깋?⑸땲??
+    /// GameObject.Find()??鍮꾪솢???ㅻ툕?앺듃瑜??먯깋 紐삵빐 鍮뚮뱶?먯꽌 ?ㅽ뙣?????덉뒿?덈떎.
     /// </summary>
     static Transform FindTransformIncludingInactive(string name)
     {
@@ -955,7 +975,7 @@ public class SetupPanelUI : MonoBehaviour
         return null;
     }
 
-    /// <summary>조상 오브젝트 이름 → 상대 경로로 Slider 탐색 (비활성 포함).</summary>
+    /// <summary>議곗긽 ?ㅻ툕?앺듃 ?대쫫 ???곷? 寃쎈줈濡?Slider ?먯깋 (鍮꾪솢???ы븿).</summary>
     static Slider FindSliderUnderAncestor(string ancestorName, string relativePath)
     {
         foreach (var t in Resources.FindObjectsOfTypeAll<Transform>()) {
@@ -968,9 +988,9 @@ public class SetupPanelUI : MonoBehaviour
     }
 
     /// <summary>
-    /// BatchSettingsRoot 하위 Left/RightBatchColumn에서 슬라이더를 sibling 인덱스로 탐색합니다.
-    /// Inspector 미연결 시 호출됩니다.
-    /// 구조: BatchSettingsRoot/LeftBatchColumn/[idx=1]SliderRow(조명min)/[idx=3]SliderRow(가구min)/[idx=5]SliderRow(액체min)
+    /// BatchSettingsRoot ?섏쐞 Left/RightBatchColumn?먯꽌 ?щ씪?대뜑瑜?sibling ?몃뜳?ㅻ줈 ?먯깋?⑸땲??
+    /// Inspector 誘몄뿰寃????몄텧?⑸땲??
+    /// 援ъ“: BatchSettingsRoot/LeftBatchColumn/[idx=1]SliderRow(議곕챸min)/[idx=3]SliderRow(媛援촰in)/[idx=5]SliderRow(?≪껜min)
     /// </summary>
     void FindBatchSliders()
     {
@@ -1006,7 +1026,7 @@ public class SetupPanelUI : MonoBehaviour
         return null;
     }
 
-    /// <summary>배치 슬라이더에 런타임 onValueChanged 리스너를 연결합니다.</summary>
+    /// <summary>諛곗튂 ?щ씪?대뜑???고???onValueChanged 由ъ뒪?덈? ?곌껐?⑸땲??</summary>
     void WireBatchSliders()
     {
         WireSlider(batchLightMinSlider,     OnBatchLightMinChanged);
@@ -1025,11 +1045,11 @@ public class SetupPanelUI : MonoBehaviour
         slider.onValueChanged.AddListener(callback);
     }
 
-    // ── 헬퍼: 라벨 ────────────────────────────────────────────────────
-    /// <summary>방 크기 선택 인덱스 기반 맵 라벨 (고정 프리셋 폐기 후 대체)</summary>
+    // ?? ?ы띁: ?쇰꺼 ????????????????????????????????????????????????????
+    /// <summary>諛??ш린 ?좏깮 ?몃뜳??湲곕컲 留??쇰꺼 (怨좎젙 ?꾨━???먭린 ???泥?</summary>
     public string ResolveMapLabel()
     {
-        string[] labels = { "4×4", "8×8", "12×12" };
+        string[] labels = { "4x4", "8x8", "12x12" };
         int idx = Mathf.Clamp(selectedRoomSizeIndex, 0, labels.Length - 1);
         return labels[idx];
     }
@@ -1107,8 +1127,8 @@ public class SetupPanelUI : MonoBehaviour
             minPixel  = config.minLiquidPixelRatio.ToString("F4");
         }
         if (rm != null) proxStop = rm.enableProximityLiquidStop ? "ON" : "OFF";
-        return "추론량 " + inferenceRate + "  |  임계값 " + threshold
-             + "  |  민감도 " + minPixel + "  |  근접정지 " + proxStop;
+        return "추론 " + inferenceRate + "  |  임계값 " + threshold
+             + "  |  최소 픽셀 " + minPixel + "  |  근접 정지 " + proxStop;
     }
 
     public float ResolvePrimaryLightIntensity(float normalized)
@@ -1118,7 +1138,7 @@ public class SetupPanelUI : MonoBehaviour
         return Mathf.Lerp(min, max, Mathf.Clamp01(normalized));
     }
 
-    // ── 내부 헬퍼 ─────────────────────────────────────────────────────
+    // ?? ?대? ?ы띁 ?????????????????????????????????????????????????????
     GameObject[] ResolveSelectedLiquidPrefabs()
     {
         if (cachedLiquidPrefabs == null || cachedLiquidPrefabs.Length == 0) return new GameObject[0];
@@ -1222,7 +1242,7 @@ public class SetupPanelUI : MonoBehaviour
             chip.color = active ? Active : Surface;
             var text = chip.GetComponentInChildren<Text>(true);
             if (text != null) text.color = active ? Color.white : TextSecondary;
-            // 비활성화 복원 (RefreshDisabledChips가 덮어쓰기 전 기본값 보장)
+            // 鍮꾪솢?깊솕 蹂듭썝 (RefreshDisabledChips媛 ??뼱?곌린 ??湲곕낯媛?蹂댁옣)
             var btn = chip.GetComponent<Button>();
             if (btn != null) btn.interactable = true;
         }
@@ -1235,9 +1255,9 @@ public class SetupPanelUI : MonoBehaviour
             if (chip == null) continue;
             chip.color = Chrome;
             var text = chip.GetComponentInChildren<Text>(true);
-            // 텍스트를 반투명하게 처리해 비활성 상태를 시각적으로 명확히 표현
+            // ?띿뒪?몃? 諛섑닾紐낇븯寃?泥섎━??鍮꾪솢???곹깭瑜??쒓컖?곸쑝濡?紐낇솗???쒗쁽
             if (text != null) text.color = new Color(TextSecondary.r, TextSecondary.g, TextSecondary.b, 0.38f);
-            // 클릭 완전 차단 — hover 효과도 사라짐
+            // ?대┃ ?꾩쟾 李⑤떒 ??hover ?④낵???щ씪吏?
             var btn = chip.GetComponent<Button>();
             if (btn != null) btn.interactable = false;
         }
@@ -1265,7 +1285,7 @@ public class SetupPanelUI : MonoBehaviour
     {
         float clamped = Mathf.Clamp01(v);
 
-        // 구간 레이블: nearest preset
+        // 援ш컙 ?덉씠釉? nearest preset
         string zoneLabel = (Mathf.RoundToInt(clamped * 100f)) + "%";
         if (lightBrightnessPresetValues != null && lightBrightnessPresetValues.Length > 0) {
             int best = 0; float bestDist = float.MaxValue;
@@ -1278,10 +1298,10 @@ public class SetupPanelUI : MonoBehaviour
                 zoneLabel = lightBrightnessPresetLabels[best];
         }
 
-        // Unity 강도값
+        // Unity 媛뺣룄媛?
         float unityIntensity = clamped * lightIntensityRange.y;
 
-        // 근사 lux (프리셋 앵커 사이 선형 보간)
+        // 洹쇱궗 lux (?꾨━???듭빱 ?ъ씠 ?좏삎 蹂닿컙)
         int approxLux = ResolveApproxLux(clamped);
 
         return string.Format("{0} ({1:F2} | ~{2} lx)", zoneLabel, unityIntensity, approxLux);
@@ -1293,12 +1313,12 @@ public class SetupPanelUI : MonoBehaviour
             || lightBrightnessPresetLux == null || lightBrightnessPresetLux.Length < lightBrightnessPresetValues.Length)
             return 0;
         float clamped = Mathf.Clamp01(v);
-        // 첫 앵커 이하: 0 lx ~ 첫 앵커 lx
+        // 泥??듭빱 ?댄븯: 0 lx ~ 泥??듭빱 lx
         if (clamped <= lightBrightnessPresetValues[0]) {
             float t = lightBrightnessPresetValues[0] > 0f ? clamped / lightBrightnessPresetValues[0] : 0f;
             return Mathf.RoundToInt(Mathf.Lerp(0f, lightBrightnessPresetLux[0], t));
         }
-        // 앵커 사이 보간
+        // ?듭빱 ?ъ씠 蹂닿컙
         for (int i = 0; i < lightBrightnessPresetValues.Length - 1; i++) {
             float lo = lightBrightnessPresetValues[i];
             float hi = lightBrightnessPresetValues[i + 1];
@@ -1310,9 +1330,9 @@ public class SetupPanelUI : MonoBehaviour
         return lightBrightnessPresetLux[lightBrightnessPresetLux.Length - 1];
     }
 
-    // ── 색온도 모드 → 칩 인덱스 매핑 ─────────────────────────────────
-    // 칩 배열 순서: [0]=Warm White, [1]=Cool White(Neutral), [2]=DayLight(Cool)
-    // LightingTemperatureMode 열거형: Random=0, Warm=1, Neutral=2, Cool=3
+    // ?? ?됱삩??紐⑤뱶 ??移??몃뜳??留ㅽ븨 ?????????????????????????????????
+    // 移?諛곗뿴 ?쒖꽌: [0]=Warm White, [1]=Cool White(Neutral), [2]=DayLight(Cool)
+    // LightingTemperatureMode ?닿굅?? Random=0, Warm=1, Neutral=2, Cool=3
     static int TemperatureModeToChipIndex(LightingTemperatureMode mode)
     {
         switch (mode)
@@ -1320,7 +1340,7 @@ public class SetupPanelUI : MonoBehaviour
             case LightingTemperatureMode.Warm:    return 0;
             case LightingTemperatureMode.Neutral: return 1;
             case LightingTemperatureMode.Cool:    return 2;
-            default: return -1; // Random → 칩 없음
+            default: return -1; // Random ??移??놁쓬
         }
     }
 

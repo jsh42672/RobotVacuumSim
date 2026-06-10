@@ -63,7 +63,7 @@ Material:
     - _ContactAlpha: 0.357
     - _ContactDarkening: 0
     - _DarkAlphaPower: 2.7
-    - _DarkAlphaScale: 0.08
+    - _DarkAlphaScale: 0.16
     - _DarkColorPower: 3.2
     - _DarkReflectionLift: 0
     - _DarkVisibilityBias: 0.18
@@ -99,14 +99,14 @@ Material:
     - _HeightRimOuter: 1
     - _HeightRimPeak: 0.88
     - _IOR: 1.33
-    - _LightVisibilitySoftness: 0.1
-    - _LightVisibilityThreshold: 0.05
+    - _LightVisibilitySoftness: 0.3
+    - _LightVisibilityThreshold: 0.02
     - _LiquidLightingBrightness: 1
     - _LiquidLightingOpacityMultiplier: 1
     - _LiquidLightingSpecularBoost: 1
     - _LiquidSceneExposure: 1
-    - _LowLightBodyAlpha: 0.114
-    - _LowLightEdgeVisibility: 0.413
+    - _LowLightBodyAlpha: 0.16
+    - _LowLightEdgeVisibility: 0.5
     - _LowLightEdgeWhiteFloor: 0.281
     - _LowLightReflectionFloor: 0.461
     - _MeniscusAlpha: 0.41

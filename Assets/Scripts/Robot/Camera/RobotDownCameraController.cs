@@ -34,6 +34,7 @@ public class RobotDownCameraController : MonoBehaviour
 
     private Camera captureCamera;
     private AudioListener audioListener;
+    private bool ownsTargetTexture;
 
     void Awake()
     {
@@ -43,7 +44,39 @@ public class RobotDownCameraController : MonoBehaviour
             targetTexture = new RenderTexture(res, res, 24, RenderTextureFormat.ARGB32);
             targetTexture.name = name + "_DisplayRT";
             targetTexture.Create();
+            ownsTargetTexture = true;
         }
+        ApplySettings();
+    }
+
+    public void ApplyDisplayTextureResolution(int resolution)
+    {
+        int res = Mathf.Clamp(resolution, 64, 4096);
+        displayTextureResolution = res;
+
+        bool needsNewTexture = targetTexture == null
+            || targetTexture.width != res
+            || targetTexture.height != res;
+        if (needsNewTexture) {
+            RenderTexture previous = targetTexture;
+            bool releasePrevious = ownsTargetTexture;
+            targetTexture = new RenderTexture(res, res, 24, RenderTextureFormat.ARGB32) {
+                name = name + "_DisplayRT_" + res,
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            targetTexture.Create();
+            ownsTargetTexture = true;
+
+            if (previous != null && releasePrevious) {
+                if (captureCamera != null && captureCamera.targetTexture == previous) {
+                    captureCamera.targetTexture = null;
+                }
+                previous.Release();
+                Destroy(previous);
+            }
+        }
+
         ApplySettings();
     }
 

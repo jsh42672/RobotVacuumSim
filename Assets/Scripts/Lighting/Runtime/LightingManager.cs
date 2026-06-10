@@ -886,27 +886,12 @@ public class LightingManager : MonoBehaviour
                 Material mat = rend.sharedMaterial;
                 MaterialPropertyBlock block = new MaterialPropertyBlock();
                 rend.GetPropertyBlock(block);
-                // 반사 강도: scale^1.5
                 if (mat.HasProperty("_ReflectionStr"))
                 {
-                    // Scene-sampled reflections already capture brightness; amplifying beyond base
-                    // value causes white/opaque appearance. Only attenuate in dark scenes.
-                    float reflScale = Mathf.Min(1f, Mathf.Pow(scale, 1.5f));
+                    // The reflected scene already becomes darker with the lights.
+                    // Keep a restrained reflection floor so clear liquid does not vanish abruptly.
+                    float reflScale = Mathf.Lerp(0.65f, 1f, Mathf.Clamp01(scale));
                     block.SetFloat("_ReflectionStr", mat.GetFloat("_ReflectionStr") * reflScale);
-                }
-                // 엣지 흰색 floor: scale^2 (어두울수록 mainLightColor로)
-                if (mat.HasProperty("_LowLightEdgeWhiteFloor"))
-                    block.SetFloat("_LowLightEdgeWhiteFloor", mat.GetFloat("_LowLightEdgeWhiteFloor") * scale * scale);
-                // 저조도 엣지 가시성: scale^0.7
-                if (mat.HasProperty("_LowLightEdgeVisibility"))
-                    block.SetFloat("_LowLightEdgeVisibility", mat.GetFloat("_LowLightEdgeVisibility") * Mathf.Pow(scale, 0.7f));
-                // FresnelMax 스케일 → lightIndependentAlpha의 baseEdgeAlpha를 줄임
-                // FresnelMin보다 낮아지지 않도록 보호
-                if (mat.HasProperty("_FresnelMax") && mat.HasProperty("_FresnelMin")) {
-                    float baseMax = mat.GetFloat("_FresnelMax");
-                    float baseMin = mat.GetFloat("_FresnelMin");
-                    float scaledMax = Mathf.Max(baseMin, baseMax * Mathf.Pow(scale, 0.8f));
-                    block.SetFloat("_FresnelMax", scaledMax);
                 }
                 rend.SetPropertyBlock(block);
             }

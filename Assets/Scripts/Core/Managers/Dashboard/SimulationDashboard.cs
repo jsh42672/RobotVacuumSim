@@ -160,8 +160,35 @@ public class SimulationDashboard : MonoBehaviour
         UnityEngine.Random.InitState(currentSeed);
         setupPanel.ApplySetupToSystems();
         if (coverageTracker != null) coverageTracker.ResetCoverage();
+        PrepareSimulationLogSession();
         Debug.Log($"[Dashboard] StartConfiguredSimulation seed={currentSeed}");
         StartCoroutine(StartSimulationAsync());
+    }
+
+    void PrepareSimulationLogSession()
+    {
+        if (simulationManager == null) {
+            return;
+        }
+
+        var det = segmentationDetector ?? simulationManager.robotViewSegmentationDetector;
+        var config = det != null ? det.config : null;
+        string modelType = config != null ? config.modelType.ToString() : "unknown-model";
+        string modelFile = config != null && config.modelAsset != null ? config.modelAsset.name : "none";
+        string inputResolution = det != null && det.RuntimeInputResolution.x > 0
+            ? $"{det.RuntimeInputResolution.x}x{det.RuntimeInputResolution.y}"
+            : config != null ? $"{config.inputResolution.x}x{config.inputResolution.y}" : "";
+        string liquid = setupPanel != null ? setupPanel.SelectedLiquidSummaryLabel() : "unknown-liquid";
+        string floor = setupPanel != null ? setupPanel.ResolveCurrentFloorLabel() : "unknown-floor";
+        string lighting = setupPanel != null ? setupPanel.ResolveLightingLabel() : "unknown-lighting";
+
+        simulationManager.BeginDashboardSimulationSession(
+            modelType,
+            modelFile,
+            liquid,
+            floor,
+            lighting,
+            inputResolution);
     }
 
     IEnumerator StartSimulationAsync()
@@ -627,12 +654,23 @@ public class SimulationDashboard : MonoBehaviour
         if (simulationPanel == null || !runStarted) return;
         var det = segmentationDetector ?? simulationManager?.robotViewSegmentationDetector;
         int  onnxRuns  = det != null ? det.SuccessfulInferenceCount : 0;
-        int  gtEvents  = det != null ? det.GtDetectionEventCount    : 0;
+        int  gtEvents  = ResolveConfirmedGtMatchCount(det);
         float fps      = det != null ? det.LastInferenceFps          : 0f;
-        simulationPanel.SetDiagnostic($"ONNX {onnxRuns}회  GT {gtEvents}건  {fps:F1} fps");
+        simulationPanel.SetDiagnostic($"ONNX 추론 {onnxRuns}회  GT 일치 {gtEvents}건  {fps:F1} fps");
     }
 
     // ── Internal: Stage tracking ────────────────────────────────────────
+    int ResolveConfirmedGtMatchCount(RobotViewSegmentationSentisDetector det)
+    {
+        int confirmed = robotMovement != null ? robotMovement.DetectionEventCount : 0;
+        if (confirmed <= 0 && simulationManager != null) {
+            confirmed = simulationManager.OnnxDetectionCount;
+        }
+
+        int rawGtEvents = det != null ? det.GtDetectionEventCount : 0;
+        return Mathf.Min(rawGtEvents, Mathf.Max(0, confirmed));
+    }
+
     void TrackStageTransition()
     {
         var stage = ResolveStage();

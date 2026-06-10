@@ -273,9 +273,7 @@ public class ResultPanelUI : MonoBehaviour
         if (!s.hasAnyOnnxDetection) s.confidence = -1f;
 
         string configuredSummary = setupPanel != null ? setupPanel.SelectedLiquidSummaryLabel() : string.Empty;
-        string detectedLabel     = hasRobotInfo && !string.IsNullOrEmpty(detInfo.liquidType) ? detInfo.liquidType : string.Empty;
-        s.liquidType = !string.IsNullOrEmpty(detectedLabel) ? detectedLabel
-            : !string.IsNullOrEmpty(configuredSummary) ? configuredSummary : "None";
+        s.liquidType = !string.IsNullOrEmpty(configuredSummary) ? configuredSummary : "None";
 
         // 누적 메트릭 우선 사용 (전체 GT 프레임 합산 → 오감지/미감지 정확히 반영)
         // 없으면 단일 최고 프레임(BestMetrics) 폴백
@@ -310,7 +308,9 @@ public class ResultPanelUI : MonoBehaviour
         s.falsePositiveRate   = det != null ? det.FalsePositiveRate   : 0f;
         s.falsePositiveFrames = det != null ? det.FalsePositiveFrames : 0;
         s.noLiquidFrames      = det != null ? det.NoLiquidFrames      : 0;
-        s.gtDetectionEvents        = det != null ? det.GtDetectionEventCount       : 0;
+        int confirmedGtMatches = hasRobotInfo ? robotMovement.DetectionEventCount : s.acceptedDetections;
+        int rawGtEvents = det != null ? det.GtDetectionEventCount : 0;
+        s.gtDetectionEvents        = Mathf.Min(rawGtEvents, Mathf.Max(0, confirmedGtMatches));
         s.hasFirstGtDetection      = det != null && det.HasFirstGtDetection;
         s.firstGtDetectionElapsed  = det != null ? det.FirstGtDetectionElapsedSeconds  : -1f;
         s.gtDetectionAvgDuration   = det != null ? det.GtDetectionAvgDurationSeconds   : 0f;
@@ -409,8 +409,8 @@ public class ResultPanelUI : MonoBehaviour
     void WriteToFile(string filename, string content)
     {
         string dir = !string.IsNullOrEmpty(_sessionDir)
-            ? _sessionDir
-            : Path.Combine(Application.persistentDataPath, "Logs");
+            ? Path.Combine(_sessionDir, "result")
+            : Path.Combine(Application.persistentDataPath, "Logs", System.DateTime.Now.ToString("yyyy-MM-dd"), "adhoc", "result");
         Directory.CreateDirectory(dir);
         string path = Path.Combine(dir, filename);
         File.WriteAllText(path, content, System.Text.Encoding.UTF8);
