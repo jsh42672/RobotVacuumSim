@@ -20,7 +20,6 @@ public class PerfBenchmarkRunner : MonoBehaviour
     public string outputTag = "before";
 
     [Header("References")]
-    public SimulationManager simulationManager;
     public RobotViewSegmentationSentisDetector detector;
     public RobotDownCameraController robotCamera;
 
@@ -45,17 +44,19 @@ public class PerfBenchmarkRunner : MonoBehaviour
         progress = 0f;
         Debug.Log($"[Bench] 시작: tag={outputTag} seed={seed} warmup={warmupSeconds}s duration={durationSeconds}s");
 
-        // 재현 가능한 시나리오 초기화
-        UnityEngine.Random.InitState(seed);
-        if (simulationManager != null)
-            simulationManager.InitializeScenario();
-
         // 씬 안정화 대기 (2프레임)
         yield return null;
         yield return null;
 
         if (detector != null)
+        {
+            detector.runContinuously = true; // 시뮬레이션 루프 없이 연속 추론
             detector.SetInferenceEnabled(true);
+        }
+
+        // 추론 카운터 기준점 — 벤치마크 창 내 추론만 집계하기 위해 시작 시점 값 저장
+        int inferCountBaseline  = detector != null ? detector.SuccessfulInferenceCount : 0;
+        int failCountBaseline   = detector != null ? detector.FailedInferenceCount     : 0;
 
         // GC 측정 시작 (warmup 전부터 — warmup 중 측정은 수집 제외)
         var gcRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
@@ -135,7 +136,7 @@ public class PerfBenchmarkRunner : MonoBehaviour
         for (int i = 0; i < gcKbList.Count; i++) gcSum += gcKbList[i];
         float avgGcKb = gcKbList.Count > 0 ? gcSum / gcKbList.Count : 0f;
 
-        SaveResults(avgFps, p1Fps, hiccups, maxMs, avgGcKb, n);
+        SaveResults(avgFps, p1Fps, hiccups, maxMs, avgGcKb, n, inferCountBaseline, failCountBaseline);
 
         progress = 1f;
         isBenchmarkRunning = false;
@@ -230,10 +231,11 @@ public class PerfBenchmarkRunner : MonoBehaviour
 
     // ── 결과 JSON 저장 ───────────────────────────────────────────────────
 
-    void SaveResults(float avgFps, float p1Fps, int hiccups, float maxMs, float avgGcKb, int frameCount)
+    void SaveResults(float avgFps, float p1Fps, int hiccups, float maxMs, float avgGcKb, int frameCount,
+                     int inferCountBaseline, int failCountBaseline)
     {
-        int inferCount     = detector != null ? detector.SuccessfulInferenceCount : -1;
-        int failCount      = detector != null ? detector.FailedInferenceCount     : -1;
+        int inferCount     = detector != null ? (detector.SuccessfulInferenceCount - inferCountBaseline) : -1;
+        int failCount      = detector != null ? (detector.FailedInferenceCount     - failCountBaseline)  : -1;
         float lastInferMs  = detector != null ? detector.LastInferenceDurationMs  : -1f;
 
         var sb = new StringBuilder();

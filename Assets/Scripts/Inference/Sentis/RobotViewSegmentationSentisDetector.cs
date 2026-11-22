@@ -983,14 +983,22 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     {
         Tensor<float> outputTensor = pendingOutputTensor;
 
+        // ReadbackRequest() 완료 후 ReadbackAndClone() — AsyncGPUReadback이 이미 done이므로 GPU 스톨 없음
+        Tensor<float> cpuTensor = outputTensor.ReadbackAndClone() as Tensor<float>;
+        if (cpuTensor == null) {
+            RegisterRuntimeFailure("ONNX readback clone 실패", null, true);
+            return;
+        }
+
         RobotViewSegmentationResult parsed = RobotViewSegmentationPostProcessor.Parse(
-            outputTensor,
+            cpuTensor,
             config,
             pendingSourceWidthForReadback,
             pendingSourceHeightForReadback,
             pendingGtForReadback
         );
-        // outputTensor은 worker 소유 — Dispose 불필요
+        cpuTensor.Dispose();
+        // outputTensor(GPU)은 worker 소유 — Dispose 불필요
 
         latestGroundTruthForLatestResult = pendingGtForReadback;
 
