@@ -14,6 +14,7 @@ public static class RobotViewSegmentationPostProcessor
     static bool[]    s_visitedBuf;
     static int[]     s_stackBuf;
     static int[]     s_componentBuf;
+    static int[]     s_rawComponentBuf;
 
     static void EnsureBuf<T>(ref T[] buf, int n) where T : struct
     {
@@ -507,13 +508,28 @@ public static class RobotViewSegmentationPostProcessor
             System.Array.Clear(s_componentBuf, 0, pixelCount);
             componentIds = s_componentBuf;
         }
+        int[] rawComponentIds = null;
+        if (config.filterSegmentationComponents && config.generateRawCandidateMaskTexture) {
+            EnsureBuf(ref s_rawComponentBuf, pixelCount);
+            System.Array.Clear(s_rawComponentBuf, 0, pixelCount);
+            rawComponentIds = s_rawComponentBuf;
+        }
         ComponentCandidate rawComponent = config.filterSegmentationComponents
-            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, false)
+            ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, false, rawComponentIds)
             : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config);
         ComponentCandidate bestComponent = config.filterSegmentationComponents
             ? FindBestComponent(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config, true, componentIds)
             : BuildWholeMaskCandidate(liquidPixels, scorePixels, sourceXs, sourceYs, result.width, result.height, sourceInfo, false, config);
         ApplyRawCandidate(result, rawComponent);
+        if (config.generateRawCandidateMaskTexture) {
+            result.rawCandidateMaskTexture = CreateComponentMask(
+                result.width,
+                result.height,
+                liquidPixels,
+                rawComponentIds,
+                rawComponent.componentId,
+                config.maskOverlayColor);
+        }
 
         if (bestComponent.isValid) {
             result.normalizedBounds = bestComponent.normalizedBounds;
@@ -571,6 +587,27 @@ public static class RobotViewSegmentationPostProcessor
         }
     }
 
+    static Texture2D CreateComponentMask(
+        int width,
+        int height,
+        bool[] liquidPixels,
+        int[] componentIds,
+        int componentId,
+        Color32 color)
+    {
+        int pixelCount = Mathf.Max(1, width * height);
+        var pixels = new Color32[pixelCount];
+        PaintAcceptedMask(pixels, liquidPixels, componentIds, componentId, color);
+
+        var texture = new Texture2D(width, height, TextureFormat.RGBA32, false, false);
+        texture.name = "RobotViewSegmentationRawCandidateMaskRuntime";
+        texture.wrapMode = TextureWrapMode.Clamp;
+        texture.filterMode = FilterMode.Point;
+        texture.SetPixels32(pixels);
+        texture.Apply(false, false);
+        return texture;
+    }
+
     static bool TryMapOutputPixelToSource(
         int outputX,
         int outputY,
@@ -591,7 +628,11 @@ public static class RobotViewSegmentationPostProcessor
 
         if (!useRoiLetterbox) {
             sourceX = Mathf.Clamp(Mathf.FloorToInt((outputX + 0.5f) / outputWidth * roiInfo.sourceWidth), 0, Mathf.Max(0, roiInfo.sourceWidth - 1));
-            sourceY = Mathf.Clamp(Mathf.FloorToInt((sampleY + 0.5f) / outputHeight * roiInfo.sourceHeight), 0, Mathf.Max(0, roiInfo.sourceHeight - 1));
+            int fullFrameSourceYTopDown = Mathf.Clamp(
+                Mathf.FloorToInt((sampleY + 0.5f) / outputHeight * roiInfo.sourceHeight),
+                0,
+                Mathf.Max(0, roiInfo.sourceHeight - 1));
+            sourceY = Mathf.Max(0, roiInfo.sourceHeight - 1 - fullFrameSourceYTopDown);
             return roiInfo.sourceWidth > 0 && roiInfo.sourceHeight > 0;
         }
 
@@ -676,7 +717,11 @@ public static class RobotViewSegmentationPostProcessor
 
         if (!useRoiLetterbox) {
             outputX = Mathf.Clamp(Mathf.FloorToInt((sourceX + 0.5f) / Mathf.Max(1, sourceWidth) * outputWidth), 0, outputWidth - 1);
-            outputY = Mathf.Clamp(Mathf.FloorToInt((sourceY + 0.5f) / Mathf.Max(1, sourceHeight) * outputHeight), 0, outputHeight - 1);
+            int fullFrameSourceYTopDown = Mathf.Max(1, sourceHeight) - 1 - sourceY;
+            outputY = Mathf.Clamp(
+                Mathf.FloorToInt((fullFrameSourceYTopDown + 0.5f) / Mathf.Max(1, sourceHeight) * outputHeight),
+                0,
+                outputHeight - 1);
             if (flipVerticalOutput) {
                 outputY = outputHeight - 1 - outputY;
             }

@@ -10,9 +10,9 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 40e92a9b64bb47c1bf74471b8405c0f9, type: 3}
-  m_Name: RobotViewSegFormerUnitySceneConfig_RgbRelaxed
+  m_Name: RobotViewSegFormerNewConfig
   m_EditorClassIdentifier: Assembly-CSharp::RobotViewSegmentationSentisConfig
-  modelAsset: {fileID: 5022602860645237092, guid: 6e9541fb0f354a54abfc419d5ba2282c, type: 3}
+  modelAsset: {fileID: 5022602860645237092, guid: 691513a119fa7514da30d7af28604fbc, type: 3}
   labelsAsset: {fileID: 4900000, guid: aab59b240516fad48a1eb799cc1b0226, type: 3}
   modelType: 0
   backend: 0
@@ -25,13 +25,14 @@ MonoBehaviour:
   inputValueMode: 2
   imageNetMean: {x: 0.485, y: 0.456, z: 0.406}
   imageNetStd: {x: 0.229, y: 0.224, z: 0.225}
+  convertLinearToSrgb: 1
   inputGamma: 1
   inputContrast: 1
   applyLensDistortion: 0
   lensBarrelK1: -0.18
   chromaticAberration: 0.012
-  useRoiLetterboxPreprocessing: 1
-  roiTopRemoveRatio: 0.4
+  useRoiLetterboxPreprocessing: 0
+  roiTopRemoveRatio: 0
   letterboxFillColor: {r: 0, g: 0, b: 0, a: 1}
   generateSourceResolutionMaskTexture: 0
   computeGroundTruthMetrics: 1
@@ -42,8 +43,8 @@ MonoBehaviour:
   outputIsClassIndexMask: 0
   flipVerticalOutput: 0
   liquidClassIndex: 1
-  probabilityThreshold: 0.1
-  minLiquidPixelRatio: 0.005
+  probabilityThreshold: 0.7
+  minLiquidPixelRatio: 0.0025
   filterSegmentationComponents: 1
   maxLiquidPixelRatio: 0.18
   maxDetectionBoundsArea: 0.32

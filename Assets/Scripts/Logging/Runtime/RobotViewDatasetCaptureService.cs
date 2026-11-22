@@ -101,6 +101,10 @@ public sealed class RobotViewDatasetCaptureService
 
     private readonly string rootDirectory;
     private readonly string sessionId;
+    private readonly string capturesDirectory;
+    private readonly string predictionsDirectory;
+    private readonly string metadataDirectory;
+    private readonly string resultDirectory;
     private readonly string predictionSummaryCsvPath;
     private readonly string segmentationSummaryCsvPath;
     private readonly bool _captureEnabled;
@@ -126,20 +130,34 @@ public sealed class RobotViewDatasetCaptureService
         this.exportResolution = ResolveExportResolution(exportResolution);
         if (useRootAsSessionDirectory) {
             SessionDirectory = rootDirectoryPath;
+            sessionId = new DirectoryInfo(SessionDirectory).Name;
         } else {
             sessionId = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
             SessionDirectory = Path.Combine(rootDirectory, sessionId);
         }
-        predictionSummaryCsvPath = Path.Combine(SessionDirectory, "prediction_summary.csv");
-        segmentationSummaryCsvPath = Path.Combine(SessionDirectory, "segmentation_summary.csv");
+        capturesDirectory = Path.Combine(SessionDirectory, "captures");
+        predictionsDirectory = Path.Combine(SessionDirectory, "predictions");
+        metadataDirectory = Path.Combine(SessionDirectory, "metadata");
+        resultDirectory = Path.Combine(SessionDirectory, "result");
+        predictionSummaryCsvPath = Path.Combine(resultDirectory, "prediction_summary.csv");
+        segmentationSummaryCsvPath = Path.Combine(resultDirectory, "segmentation_summary.csv");
 
         if (!_captureEnabled) {
             return;
         }
 
-        Directory.CreateDirectory(SessionDirectory);
+        EnsureOutputDirectories();
         EnsurePredictionSummaryCsv();
         EnsureSegmentationSummaryCsv();
+    }
+
+    private void EnsureOutputDirectories()
+    {
+        Directory.CreateDirectory(SessionDirectory);
+        Directory.CreateDirectory(capturesDirectory);
+        Directory.CreateDirectory(predictionsDirectory);
+        Directory.CreateDirectory(metadataDirectory);
+        Directory.CreateDirectory(resultDirectory);
     }
 
     public void WriteSessionConfig(RobotViewExperimentConditionRecord record)
@@ -152,7 +170,8 @@ public sealed class RobotViewDatasetCaptureService
             return;
         }
 
-        string path = Path.Combine(SessionDirectory, "experiment_conditions.json");
+        EnsureOutputDirectories();
+        string path = Path.Combine(metadataDirectory, "experiment_conditions.json");
         File.WriteAllText(path, JsonUtility.ToJson(record, true));
     }
 
@@ -162,7 +181,7 @@ public sealed class RobotViewDatasetCaptureService
             return;
         }
 
-        Directory.CreateDirectory(SessionDirectory);
+        EnsureOutputDirectories();
         EnsurePredictionSummaryCsv();
         EnsureSegmentationSummaryCsv();
 
@@ -208,12 +227,13 @@ public sealed class RobotViewDatasetCaptureService
 
         string frameName = $"frame_{frameIndex:D5}";
         LastCapturedFrameBasename = frameName;
-        string rgbPath = Path.Combine(SessionDirectory, $"{frameName}_rgb.png");
-        string maskPath = Path.Combine(SessionDirectory, $"{frameName}_mask.png");
-        string metaPath = Path.Combine(SessionDirectory, $"{frameName}_meta.json");
-        string predictionPath = Path.Combine(SessionDirectory, $"{frameName}_prediction.json");
-        string segmentationPath = Path.Combine(SessionDirectory, $"{frameName}_segmentation.json");
-        string segmentationMaskPath = Path.Combine(SessionDirectory, $"{frameName}_segmentation_mask.png");
+        EnsureOutputDirectories();
+        string rgbPath = Path.Combine(capturesDirectory, $"{frameName}_rgb.png");
+        string maskPath = Path.Combine(capturesDirectory, $"{frameName}_mask.png");
+        string metaPath = Path.Combine(metadataDirectory, $"{frameName}_meta.json");
+        string predictionPath = Path.Combine(predictionsDirectory, $"{frameName}_prediction.json");
+        string segmentationPath = Path.Combine(predictionsDirectory, $"{frameName}_segmentation.json");
+        string segmentationMaskPath = Path.Combine(capturesDirectory, $"{frameName}_segmentation_mask.png");
         string capturedAtUtc = DateTime.UtcNow.ToString("o");
 
         File.WriteAllBytes(rgbPath, rgbTexture.EncodeToPNG());
@@ -275,11 +295,11 @@ public sealed class RobotViewDatasetCaptureService
 
         string segmentationFileName = string.Empty;
         if (segmentationResult != null) {
-            segmentationFileName = Path.GetFileName(segmentationPath);
+            segmentationFileName = ToSessionRelativePath(segmentationPath);
             string segmentationMaskFileName = string.Empty;
             if (segmentationResult.maskTexture != null) {
                 WriteTexturePngNearest(segmentationResult.maskTexture, segmentationMaskPath, ref segmentationMaskTexture, exportWidth, exportHeight, "RobotViewSegmentationMaskExport");
-                segmentationMaskFileName = Path.GetFileName(segmentationMaskPath);
+                segmentationMaskFileName = ToSessionRelativePath(segmentationMaskPath);
             }
 
             RobotViewSegmentationRecord segmentationRecord = new RobotViewSegmentationRecord {
@@ -304,9 +324,9 @@ public sealed class RobotViewDatasetCaptureService
         RobotViewDatasetFrameRecord record = new RobotViewDatasetFrameRecord {
             frameIndex = frameIndex,
             sessionId = sessionId,
-            rgbFileName = Path.GetFileName(rgbPath),
-            maskFileName = analysisResult.maskTexture != null ? Path.GetFileName(maskPath) : string.Empty,
-            predictionFileName = Path.GetFileName(predictionPath),
+            rgbFileName = ToSessionRelativePath(rgbPath),
+            maskFileName = analysisResult.maskTexture != null ? ToSessionRelativePath(maskPath) : string.Empty,
+            predictionFileName = ToSessionRelativePath(predictionPath),
             segmentationFileName = segmentationFileName,
             width = exportWidth,
             height = exportHeight,
@@ -319,6 +339,11 @@ public sealed class RobotViewDatasetCaptureService
 
         File.WriteAllText(metaPath, JsonUtility.ToJson(record, true));
         frameIndex++;
+    }
+
+    string ToSessionRelativePath(string path)
+    {
+        return Path.GetRelativePath(SessionDirectory, path).Replace('\\', '/');
     }
 
     void ReadRobotViewRgb(RenderTexture sourceTexture, int exportWidth, int exportHeight)

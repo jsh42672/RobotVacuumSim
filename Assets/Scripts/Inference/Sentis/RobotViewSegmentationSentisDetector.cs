@@ -397,7 +397,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             inferenceInterval = modelSlots[index].defaultInferenceInterval;
         DisposeRuntimeObjects();
         Initialize();
-        Debug.Log($"[Detector] 모델 슬롯 변경 → [{index}] {modelSlots[index].label} | model={slotConfig.modelAsset?.name ?? "NULL"} | threshold={slotConfig.probabilityThreshold:F2} | interval={inferenceInterval:F2}s");
+        string modelName = slotConfig.modelAsset == null ? "NULL" : slotConfig.modelAsset.name;
+        Debug.Log($"[Detector] 모델 슬롯 변경 → [{index}] {modelSlots[index].label} | model={modelName} | threshold={slotConfig.probabilityThreshold:F2} | interval={inferenceInterval:F2}s");
         return true;
     }
 
@@ -865,6 +866,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         material.SetVector("_InputScale", new Vector4(scale.x, scale.y, scale.z, 1f));
         material.SetVector("_InputBias", new Vector4(bias.x, bias.y, bias.z, 0f));
+        material.SetFloat("_ConvertLinearToSrgb", config.convertLinearToSrgb ? 1f : 0f);
         material.SetFloat("_InputGamma", Mathf.Max(0.0001f, config.inputGamma));
         material.SetFloat("_InputContrast", Mathf.Max(0.0001f, config.inputContrast));
         material.SetFloat("_UseBgr", config.inputChannelOrder == RobotViewSegmentationSentisConfig.InputChannelOrder.BGR ? 1f : 0f);
@@ -1110,6 +1112,9 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     {
         if (latestResult != null && latestResult.maskTexture != null) {
             SafeDestroyObject(latestResult.maskTexture);
+        }
+        if (latestResult != null && latestResult.rawCandidateMaskTexture != null) {
+            SafeDestroyObject(latestResult.rawCandidateMaskTexture);
         }
 
         latestResult = result;

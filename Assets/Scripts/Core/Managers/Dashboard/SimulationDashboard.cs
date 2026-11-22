@@ -688,8 +688,9 @@ public class SimulationDashboard : MonoBehaviour
         }
 
         if (stage == DashboardStage.Complete && prev != DashboardStage.Complete) {
+            AddMissedLiquidSummaryLog();
             simulationPanel?.AddLog("순회 완료");
-            Debug.Log("[Dashboard] 순회 완료 → 결과창 자동 전환");
+            Debug.Log("[Dashboard] 순회 완료 - 결과창 자동 전환 비활성화");
 
             // 완료 시점에 elapsed·fps 고정 후 스냅샷 동결 (결과창에서 live 재계산 방지)
             float completedElapsed = runStarted ? Time.unscaledTime - runStartedAt : 0f;
@@ -710,11 +711,67 @@ public class SimulationDashboard : MonoBehaviour
             if (autoSaveCsvOnComplete)  resultPanel?.SaveFinalSummaryCsv();
             if (autoSaveJsonOnComplete) resultPanel?.SaveExperimentJson();
 
-            GoToResultPage();
         }
     }
 
     // ── Internal: misc ─────────────────────────────────────────────────
+    void AddMissedLiquidSummaryLog()
+    {
+        if (simulationPanel == null) return;
+
+        GameObject[] liquids;
+        try { liquids = GameObject.FindGameObjectsWithTag("Liquid"); }
+        catch (UnityException) { return; }
+
+        int total = liquids != null ? liquids.Length : 0;
+        if (total <= 0) {
+            simulationPanel.AddLog("미탐 액체 0개 / 전체 0개");
+            return;
+        }
+
+        var handled = robotMovement != null ? robotMovement.GetHandledLiquidSnapshot() : new List<GameObject>();
+        const float matchDistance = 0.75f;
+        var missedPositions = new List<Vector3>();
+
+        for (int i = 0; i < liquids.Length; i++) {
+            GameObject liquid = liquids[i];
+            if (liquid == null) continue;
+
+            bool detected = handled.Contains(liquid);
+            if (!detected) {
+                Vector3 pos = liquid.transform.position;
+                for (int h = 0; h < handled.Count; h++) {
+                    GameObject handledLiquid = handled[h];
+                    if (handledLiquid == null) continue;
+                    Vector2 a = new Vector2(pos.x, pos.z);
+                    Vector2 b = new Vector2(handledLiquid.transform.position.x, handledLiquid.transform.position.z);
+                    if (Vector2.Distance(a, b) <= matchDistance) {
+                        detected = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!detected) {
+                missedPositions.Add(liquid.transform.position);
+            }
+        }
+
+        if (missedPositions.Count > 0) {
+            int shown = Mathf.Min(4, missedPositions.Count);
+            var parts = new List<string>(shown);
+            for (int i = 0; i < shown; i++) {
+                Vector3 p = missedPositions[i];
+                parts.Add($"({p.x:F1}, {p.z:F1})");
+            }
+
+            string suffix = missedPositions.Count > shown ? ", ..." : "";
+            simulationPanel.AddLog("미탐 위치: " + string.Join(", ", parts) + suffix);
+        }
+
+        simulationPanel.AddLog($"미탐 액체 {missedPositions.Count}개 / 전체 {total}개");
+    }
+
     void PlaceDebugLiquidAheadOfRobot()
     {
         if (robotMovement == null) return;

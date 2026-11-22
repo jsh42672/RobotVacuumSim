@@ -97,6 +97,7 @@ public class SimulationManager : MonoBehaviour
 
     [Header("Detection Event Log")]
     public bool enableDetectionEventLog = true;
+    public bool enableProximityPauseEventLog = true;
     public string detectionEventLogFolderName = "DetectionEventLogs";
     public SimulationVideoRecorder videoRecorder;
 
@@ -125,6 +126,8 @@ public class SimulationManager : MonoBehaviour
     public bool driveSegmentationInferenceFromRobotViewAnalysis = true;
     public bool allowRobotViewSegmentationInference = false;
     public bool debugLogSegmentationDetectionsWithoutStoppingRobot = false;
+    public bool enableProximityPauseDiagnostics = true;
+    [Range(0f, 0.05f)] public float proximityVisibleGtPixelRatioThreshold = 0.001f;
 
     [Header("Proximity GT Validation")]
     [Tooltip("Proximity pause 중 ONNX 결과를 GT 마스크로 검증 후 감지 등록")]
@@ -181,13 +184,16 @@ public class SimulationManager : MonoBehaviour
     private RobotViewSegmentationResult latestSegmentationResult;
     private readonly List<YoloDetectionResult> segmentationDetectionScratch = new List<YoloDetectionResult>();
     private readonly List<YoloDetectionResult> robotStopDetectionScratch = new List<YoloDetectionResult>();
+    private readonly ProximityPauseDiagnostics proximityPauseDiagnostics = new ProximityPauseDiagnostics();
     /// <summary>현재 proximity pause 중 ONNX 확인을 이미 등록했으면 true (중복 카운트 방지).</summary>
     private bool _proximityOnnxAcceptedThisPause;
     /// <summary>현재 proximity pause 내 GT 검증 연속 실패 횟수. proximityGtMaxRetries 초과 시 fallback 허용.</summary>
     private int _proximityGtFailCountThisPause;
 
     private System.IO.StreamWriter _eventLogWriter;
+    private System.IO.StreamWriter _proximityPauseEventLogWriter;
     private int _eventLogFrameIndex;
+    private int _proximityPauseEventLogIndex;
     private float _eventLogSessionStartTime;
     private string _sessionStartUtc = "";
     private string _sessionModelTypeOverride = "";
@@ -227,6 +233,18 @@ public class SimulationManager : MonoBehaviour
     private bool iterationCompletionRequested;
     private float lastIterationCoveragePercent;
     private BasicRobotNavMovement subscribedRobotMovement;
+    [SerializeField] private int proximityDiagnosticPauseCount;
+    [SerializeField] private int proximityDiagnosticVisibleGtCount;
+    [SerializeField] private int proximityDiagnosticRawCandidateCount;
+    [SerializeField] private int proximityDiagnosticRejectedCount;
+    [SerializeField] private int proximityDiagnosticRejectedMinAreaCount;
+    [SerializeField] private int proximityDiagnosticRejectedMaxAreaCount;
+    [SerializeField] private int proximityDiagnosticRejectedGeometryCount;
+    [SerializeField] private int proximityDiagnosticRejectedEdgeCount;
+    [SerializeField] private int proximityDiagnosticRejectedNoPixelsCount;
+    [SerializeField] private int proximityDiagnosticRejectedUnknownCount;
+    [SerializeField] private int proximityDiagnosticGtPassCount;
+    [SerializeField] private int proximityDiagnosticRegisteredCount;
 
     public RobotViewAnalysisResult LatestRobotViewAnalysis => latestRobotViewAnalysis;
     public IReadOnlyList<YoloDetectionResult> LatestPredictionResults => latestPredictionResults;
@@ -283,6 +301,8 @@ public class SimulationManager : MonoBehaviour
         OnnxDetectionCount        = 0;
         HasLastOnnxDetection      = false;
         LastOnnxDetection         = default;
+        proximityPauseDiagnostics.Reset();
+        SyncProximityDiagnosticCounters();
         // 추론 비활성화 (다음 시작 시 재활성화)
         SetRobotViewSegmentationInferenceEnabled(false);
     }
@@ -313,6 +333,8 @@ public class SimulationManager : MonoBehaviour
 
         if (subscribedRobotMovement != null) {
             subscribedRobotMovement.ExplorationCompleted -= HandleRobotExplorationCompleted;
+            subscribedRobotMovement.ProximityFullStopStarted -= HandleProximityFullStopStarted;
+            subscribedRobotMovement.ProximityFullStopEnded -= HandleProximityFullStopEnded;
         }
 
         subscribedRobotMovement = candidate;
@@ -320,6 +342,8 @@ public class SimulationManager : MonoBehaviour
 
         if (subscribedRobotMovement != null) {
             subscribedRobotMovement.ExplorationCompleted += HandleRobotExplorationCompleted;
+            subscribedRobotMovement.ProximityFullStopStarted += HandleProximityFullStopStarted;
+            subscribedRobotMovement.ProximityFullStopEnded += HandleProximityFullStopEnded;
         }
     }
 
@@ -330,6 +354,8 @@ public class SimulationManager : MonoBehaviour
         }
 
         subscribedRobotMovement.ExplorationCompleted -= HandleRobotExplorationCompleted;
+        subscribedRobotMovement.ProximityFullStopStarted -= HandleProximityFullStopStarted;
+        subscribedRobotMovement.ProximityFullStopEnded -= HandleProximityFullStopEnded;
         subscribedRobotMovement = null;
     }
 
@@ -338,6 +364,61 @@ public class SimulationManager : MonoBehaviour
         iterationCompletionRequested = true;
         lastIterationCoveragePercent = coveragePercent;
         Debug.Log($"[SIM] Iteration completion signaled by robot. coverage={coveragePercent:F1}%");
+    }
+
+    void HandleProximityFullStopStarted(GameObject liquid)
+    {
+        if (!enableProximityPauseDiagnostics) {
+            return;
+        }
+
+        string liquidName = liquid != null ? liquid.name : "unknown";
+        proximityPauseDiagnostics.BeginPause(liquidName);
+        Debug.Log($"[ONNX][ProximityPause] begin liquid={liquidName}");
+    }
+
+    void HandleProximityFullStopEnded(GameObject liquid)
+    {
+        if (!enableProximityPauseDiagnostics || !proximityPauseDiagnostics.IsInPause) {
+            return;
+        }
+
+        ProximityPauseSummary summary = proximityPauseDiagnostics.EndPause();
+        SyncProximityDiagnosticCounters();
+        WriteProximityPauseEventLog(summary);
+        Debug.Log("[ONNX][ProximityPause] summary " + summary.ToLogString());
+    }
+
+    void ObserveProximityPauseResult(
+        RobotViewSegmentationResult result,
+        bool gtValidationPass,
+        bool registeredDetection)
+    {
+        if (!enableProximityPauseDiagnostics || !proximityPauseDiagnostics.IsInPause) {
+            return;
+        }
+
+        proximityPauseDiagnostics.ObserveResult(
+            result,
+            proximityVisibleGtPixelRatioThreshold,
+            gtValidationPass,
+            registeredDetection);
+    }
+
+    void SyncProximityDiagnosticCounters()
+    {
+        proximityDiagnosticPauseCount = proximityPauseDiagnostics.TotalPauseCount;
+        proximityDiagnosticVisibleGtCount = proximityPauseDiagnostics.PausesWithVisibleGroundTruth;
+        proximityDiagnosticRawCandidateCount = proximityPauseDiagnostics.PausesWithRawCandidate;
+        proximityDiagnosticRejectedCount = proximityPauseDiagnostics.PausesWithPostProcessingRejection;
+        proximityDiagnosticRejectedMinAreaCount = proximityPauseDiagnostics.PausesRejectedByMinArea;
+        proximityDiagnosticRejectedMaxAreaCount = proximityPauseDiagnostics.PausesRejectedByMaxArea;
+        proximityDiagnosticRejectedGeometryCount = proximityPauseDiagnostics.PausesRejectedByGeometry;
+        proximityDiagnosticRejectedEdgeCount = proximityPauseDiagnostics.PausesRejectedByEdge;
+        proximityDiagnosticRejectedNoPixelsCount = proximityPauseDiagnostics.PausesRejectedByNoPixels;
+        proximityDiagnosticRejectedUnknownCount = proximityPauseDiagnostics.PausesRejectedByUnknownReason;
+        proximityDiagnosticGtPassCount = proximityPauseDiagnostics.PausesWithGtValidationPass;
+        proximityDiagnosticRegisteredCount = proximityPauseDiagnostics.PausesWithRegisteredDetection;
     }
 
     void Awake()
@@ -509,6 +590,7 @@ public class SimulationManager : MonoBehaviour
         CloseDetectionEventLog();
         SimSessionDir = "";
         _sessionStartUtc = "";
+        _proximityPauseEventLogIndex = 0;
         datasetCaptureService = null;
         debugDetectCaptureService = null;
         gtAlignedCaptureService = null;
@@ -1025,7 +1107,7 @@ public class SimulationManager : MonoBehaviour
 
         if (captureService == null) {
             string captureDir = !string.IsNullOrEmpty(SimSessionDir)
-                ? Path.Combine(SimSessionDir, "captures")
+                ? SimSessionDir
                 : Path.Combine(Application.persistentDataPath, "Logs", folderName);
             captureService = new RobotViewDatasetCaptureService(captureDir, true, ResolveDatasetExportResolution(), useRootAsSessionDirectory: !string.IsNullOrEmpty(SimSessionDir));
             captureService.WriteSessionConfig(BuildExperimentConditionRecord(debugTexture));
@@ -1148,6 +1230,7 @@ public class SimulationManager : MonoBehaviour
 
         lastGtAlignedCaptureTime = Time.unscaledTime;
         gtAlignedAutoCaptureCount++;
+        _lastEventCaptureFrame = gtAlignedCaptureService.LastCapturedFrameBasename;
         bool hasMask = segResult != null && segResult.maskTexture != null;
         Debug.Log(
             $"[GTCapture] Saved GT-aligned frame #{gtAlignedAutoCaptureCount} to {gtAlignedCaptureService.SessionDirectory} " +
@@ -1803,13 +1886,14 @@ public class SimulationManager : MonoBehaviour
             Debug.LogWarning("[SegFormer][Filter] robotMovement reference is null during segmentation handling.");
         }
 
-        _lastEventCaptureFrame = "";
         TryCaptureFailureFrame(result);
         WriteDetectionEventLog(result);
 
         if (!notifyRobotControllerFromPredictions || robotMovement == null || result == null || !result.HasLiquid) {
             // Proximity pause 중 ONNX가 isDetected를 확인하면 accepted 로 등록 (UI 변경 없음)
             bool inProximityPause = robotMovement != null && robotMovement.IsInProximityFullStop;
+            bool proximityGtPassForDiagnostics = false;
+            bool proximityRegisteredForDiagnostics = false;
             if (inProximityPause) {
                 float rawRatio = result != null ? result.rawLiquidPixelRatio : 0f;
                 bool proximitySignalPresent = result != null && result.HasLiquid;
@@ -1830,10 +1914,12 @@ public class SimulationManager : MonoBehaviour
                                 && rawRatio >= proximityGtMinPredictedRatio);
                         int failedAttemptsIncludingCurrent = _proximityGtFailCountThisPause + 1;
                         bool gtPass = normalGtPass;
+                        proximityGtPassForDiagnostics = gtPass;
 
                         if (gtPass && robotMovement != null) {
                             bool gtAccepted = robotMovement.NotifyDetection(proxyDetections);
                             if (gtAccepted) {
+                                proximityRegisteredForDiagnostics = true;
                                 _proximityOnnxAcceptedThisPause = true;   // 탐지 확정 후에만 set
                                 _proximityGtFailCountThisPause = 0;
                                 RememberRobotStopDetection(proxyDetections);
@@ -1854,6 +1940,7 @@ public class SimulationManager : MonoBehaviour
                             $"bounds={boundsText} hasGT={(result != null && result.hasGroundTruthMetrics)}");
                     }
                 }
+                ObserveProximityPauseResult(result, proximityGtPassForDiagnostics, proximityRegisteredForDiagnostics);
             } else {
                 // proximity pause가 끝나면 다음 pause를 위해 플래그 리셋
                 _proximityOnnxAcceptedThisPause = false;
@@ -2512,6 +2599,7 @@ public class SimulationManager : MonoBehaviour
         System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "result"));
         System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "events"));
         System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "captures"));
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "predictions"));
         System.IO.Directory.CreateDirectory(System.IO.Path.Combine(SimSessionDir, "metadata"));
     }
 
@@ -2645,7 +2733,7 @@ public class SimulationManager : MonoBehaviour
 
     void EnsureCaptureSummaryArtifacts()
     {
-        string captureDir = Path.Combine(SimSessionDir, "captures");
+        string captureDir = SimSessionDir;
         if (gtAlignedCaptureService == null) {
             gtAlignedCaptureService = new RobotViewDatasetCaptureService(
                 captureDir,
@@ -2699,7 +2787,7 @@ public class SimulationManager : MonoBehaviour
         string gtRegionSource = gtCount > 0 ? "unity_gt_mask" : "";
         string captureRgbPath = BuildCaptureRelativePath(captureFrame, "rgb.png");
         string captureMaskPath = BuildCaptureRelativePath(captureFrame, "mask.png");
-        string capturePredictionPath = BuildCaptureRelativePath(captureFrame, "prediction.json");
+        string capturePredictionPath = BuildPredictionRelativePath(captureFrame, "prediction.json");
 
         _eventLogWriter.WriteLine(
             $"{CsvEscape(_sessionStartUtc)},{_eventLogFrameIndex},{elapsed:F2},{Time.time:F2}," +
@@ -2714,6 +2802,37 @@ public class SimulationManager : MonoBehaviour
             $"{CsvEscape(captureRgbPath)},{CsvEscape(captureMaskPath)},{CsvEscape(capturePredictionPath)}");
         _eventLogWriter.Flush();
         _eventLogFrameIndex++;
+    }
+
+    void WriteProximityPauseEventLog(ProximityPauseSummary summary)
+    {
+        if (!enableProximityPauseEventLog) {
+            return;
+        }
+
+        EnsureProximityPauseEventLogInitialized();
+        if (_proximityPauseEventLogWriter == null) {
+            return;
+        }
+
+        Vector3 pos = robotMovement != null ? robotMovement.transform.position : Vector3.zero;
+        float elapsed = Time.unscaledTime - _eventLogSessionStartTime;
+
+        _proximityPauseEventLogWriter.WriteLine(ProximityPauseEventCsv.ToCsvLine(
+            _sessionStartUtc,
+            _proximityPauseEventLogIndex,
+            elapsed,
+            Time.time,
+            pos.x,
+            pos.z,
+            ResolveSessionModelType(),
+            ResolveSessionModelFile(),
+            ResolveSessionLiquidType(),
+            ResolveSessionFloorLabel(),
+            ResolveSessionLightingLabel(),
+            summary));
+        _proximityPauseEventLogWriter.Flush();
+        _proximityPauseEventLogIndex++;
     }
 
     void EnsureDetectionEventLogInitialized()
@@ -2751,19 +2870,63 @@ public class SimulationManager : MonoBehaviour
         Debug.Log($"[EventLog] 감지 이벤트 로그 시작: {path}");
     }
 
+    void EnsureProximityPauseEventLogInitialized()
+    {
+        if (!enableProximityPauseEventLog || _proximityPauseEventLogWriter != null) {
+            return;
+        }
+
+        EnsureSimulationSessionDirectory();
+        if (string.IsNullOrEmpty(_sessionStartUtc)) {
+            _sessionStartUtc = System.DateTime.UtcNow.ToString("o");
+        }
+
+        string dir = !string.IsNullOrEmpty(SimSessionDir)
+            ? System.IO.Path.Combine(SimSessionDir, "events")
+            : System.IO.Path.Combine(Application.persistentDataPath, "Logs",
+                detectionEventLogFolderName, System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss"));
+        System.IO.Directory.CreateDirectory(dir);
+
+        string path = System.IO.Path.Combine(dir, "proximity_pause_events.csv");
+        _proximityPauseEventLogWriter = new System.IO.StreamWriter(path, false, System.Text.Encoding.UTF8);
+        _proximityPauseEventLogWriter.WriteLine(ProximityPauseEventCsv.Header);
+        _proximityPauseEventLogWriter.Flush();
+
+        if (_eventLogSessionStartTime <= 0f) {
+            _eventLogSessionStartTime = Time.unscaledTime;
+        }
+        _proximityPauseEventLogIndex = 0;
+        Debug.Log($"[EventLog] proximity pause 이벤트 로그 시작: {path}");
+    }
+
     void FlushDetectionEventLog()
     {
         _eventLogWriter?.Flush();
+        _proximityPauseEventLogWriter?.Flush();
     }
 
     void CloseDetectionEventLog()
     {
-        if (_eventLogWriter == null) return;
-        _eventLogWriter.Flush();
-        _eventLogWriter.Close();
-        _eventLogWriter = null;
-        WriteSessionMetadata(System.DateTime.UtcNow.ToString("o"));
-        Debug.Log($"[EventLog] 감지 이벤트 로그 저장 완료 ({_eventLogFrameIndex}건)");
+        bool closedAny = false;
+        if (_eventLogWriter != null) {
+            _eventLogWriter.Flush();
+            _eventLogWriter.Close();
+            _eventLogWriter = null;
+            closedAny = true;
+            Debug.Log($"[EventLog] 감지 이벤트 로그 저장 완료 ({_eventLogFrameIndex}건)");
+        }
+
+        if (_proximityPauseEventLogWriter != null) {
+            _proximityPauseEventLogWriter.Flush();
+            _proximityPauseEventLogWriter.Close();
+            _proximityPauseEventLogWriter = null;
+            closedAny = true;
+            Debug.Log($"[EventLog] proximity pause 이벤트 로그 저장 완료 ({_proximityPauseEventLogIndex}건)");
+        }
+
+        if (closedAny) {
+            WriteSessionMetadata(System.DateTime.UtcNow.ToString("o"));
+        }
     }
 
     static string FormatNormalizedRect(Rect rect)
@@ -2778,6 +2941,11 @@ public class SimulationManager : MonoBehaviour
     static string BuildCaptureRelativePath(string frameName, string suffix)
     {
         return string.IsNullOrEmpty(frameName) ? "" : $"captures/{frameName}_{suffix}";
+    }
+
+    static string BuildPredictionRelativePath(string frameName, string suffix)
+    {
+        return string.IsNullOrEmpty(frameName) ? "" : $"predictions/{frameName}_{suffix}";
     }
 
     static string CsvEscape(string value)

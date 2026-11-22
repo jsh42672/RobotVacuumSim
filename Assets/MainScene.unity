@@ -7486,13 +7486,13 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RobotViewSegmentationSentisDetector
   robotDownCamera: {fileID: 539199207}
-  config: {fileID: 11400000, guid: 353335de52d9a5043bc5fe42871b042b, type: 2}
+  config: {fileID: 11400000, guid: 8f96f894344046e99775f7fd8655514c, type: 2}
   modelSlots:
   - label: SegFormer
     config: {fileID: 11400000, guid: 8f96f894344046e99775f7fd8655514c, type: 2}
   - label: DeepLabV3+
-    config: {fileID: 11400000, guid: 353335de52d9a5043bc5fe42871b042b, type: 2}
-  activeSlotIndex: 1
+    config: {fileID: 11400000, guid: d9879cb4d57d82f419ef9f66660c7375, type: 2}
+  activeSlotIndex: 0
   runOnStart: 1
   runContinuously: 1
   inferenceEnabled: 0

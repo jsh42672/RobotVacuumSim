@@ -10,6 +10,7 @@ Assets/StreamingAssets/Logs/RobotViewCaptures/
 _ArchivedRobotViewCaptures/
 RobotViewOnnxTestCaptures/
 unity_onnx_package/
+Assets/AI_Agent_Workspace/
 
 *.csproj
 *.unityproj
@@ -27,3 +28,17 @@ unity_onnx_package/
 UpgradeLog.htm
 Build.zip 
 Build/ 
+
+# Local document/PDF rendering tools and QA outputs
+tools/poppler/
+tools/poppler-windows.zip
+outputs/report/visual_qa_manual/
+outputs/report/render_check*/
+outputs/report/lo_pdf_test/
+
+# Excluded from version control
+outputs/
+.tmp/
+Assets/_Recovery/
+.claude/
+.codex/

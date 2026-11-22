@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 public static class ConfigureDetectorModelSlots
 {
     const string SegFormerConfigPath = "Assets/ScriptableObjects/Inference/RobotViewSegFormerUnitySceneConfig_RgbRelaxed.asset";
-    const string DeepLabConfigPath   = "Assets/ScriptableObjects/Inference/RobotViewWaterDeepLabV3Roi40Config.asset";
+    const string DeepLabConfigPath   = "Assets/ScriptableObjects/Inference/RobotViewDeepLabV3Roi40TransferConfig.asset";
 
     [MenuItem("Tools/Robot Vacuum/Configure Detector Model Slots")]
     public static void Configure()

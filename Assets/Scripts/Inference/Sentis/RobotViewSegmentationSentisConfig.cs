@@ -43,6 +43,8 @@ public class RobotViewSegmentationSentisConfig : ScriptableObject
     public InputValueMode inputValueMode = InputValueMode.ZeroToOne;
     public Vector3 imageNetMean = new Vector3(0.485f, 0.456f, 0.406f);
     public Vector3 imageNetStd = new Vector3(0.229f, 0.224f, 0.225f);
+    [Tooltip("Convert Unity linear RGB samples to sRGB before model normalization.")]
+    public bool convertLinearToSrgb;
     [Range(0.1f, 3f)] public float inputGamma = 1f;
     [Range(0.1f, 3f)] public float inputContrast = 1f;
 
@@ -60,6 +62,8 @@ public class RobotViewSegmentationSentisConfig : ScriptableObject
     [Header("Performance")]
     [Tooltip("Keep this off during simulation. The detector can compute bounds directly from the 512x512 model output without allocating a source-resolution mask every inference.")]
     public bool generateSourceResolutionMaskTexture;
+    [Tooltip("Smoke-test diagnostic only. Saves the best thresholded component before geometric rejection.")]
+    public bool generateRawCandidateMaskTexture;
     [Tooltip("Ground-truth metrics are useful for dataset QA, but they add CPU work every inference. Leave off for interactive simulation.")]
     public bool computeGroundTruthMetrics;
 

@@ -78,15 +78,15 @@ public class BasicRobotNavMovement : MonoBehaviour
     [Tooltip("수평(X축) 허용 편차. |viewportX - 0.5| < 이 값. 0.30 = 화면 중앙 60% 영역.")]
     public float proximityViewportThreshold = 0.32f;
     [Tooltip("뷰포트 Y 상한 (0=하단, 1=상단). ROI 상단 크롭 영역 제외. 0.60 = 하위 60% 영역만 감지.")]
-    public float proximityMaxViewportY = 0.75f;
+    public float proximityMaxViewportY = 0.60f;
     [Tooltip("뷰포트 Y 하한. 너무 가까운(화면 맨 아래) 오브젝트 무시.")]
     public float proximityMinViewportY = 0.05f;
     [Tooltip("카메라 기준 최소 감지 거리 (m). 바로 아래 오브젝트 무시.")]
     public float proximityMinCameraDistance = 0.2f;
     [Tooltip("카메라 기준 최대 감지 거리 (m).")]
-    public float proximityMaxCameraDistance = 1.8f;
+    public float proximityMaxCameraDistance = 2.2f;
     [Tooltip("카메라 없을 때 fallback 수평 감지 거리 (m)")]
-    public float proximityStopDistance = 1.5f;
+    public float proximityStopDistance = 0.6f;
     [Tooltip("카메라 없을 때 fallback 전방 각도 (±도)")]
     public float proximityStopAngle = 60f;
     [Tooltip("true: Liquid center plus projected renderer bounds must be visible enough before proximity pause.")]
@@ -110,6 +110,17 @@ public class BasicRobotNavMovement : MonoBehaviour
     [Tooltip("Brief grace period that keeps slowdown active when proximity visibility flickers for a frame or two.")]
     [Range(0f, 1f)] public float proximityLostGraceTime = 0.2f;
 
+    [Header("Adaptive Proximity Stop")]
+    [Tooltip("Slow down in a broad approach window and stop early only when a fresh ONNX mask aligns with the projected liquid.")]
+    public bool enableAdaptiveProximityStop = true;
+    [Range(0.6f, 2.2f)] public float adaptiveApproachDistance = 1.0f;
+    [Range(0.05f, 0.49f)] public float adaptiveApproachViewportThreshold = 0.45f;
+    [Range(0.001f, 0.05f)] public float adaptiveTargetMinProjectedArea = 0.008f;
+    [Range(0.1f, 2f)] public float adaptiveResultMaxAge = 0.75f;
+    [Range(0f, 1f)] public float adaptiveMinBoundsIou = 0.05f;
+    [Range(0f, 0.5f)] public float adaptiveMaxCenterDistance = 0.18f;
+    [Range(1, 3)] public int adaptiveRequiredAlignedHits = 1;
+
     [Header("Action Pause")]
     public float actionPauseDuration = 4.0f;
     public bool autoResumeAfterLiquidDetection = true;
@@ -131,7 +142,8 @@ public class BasicRobotNavMovement : MonoBehaviour
     private float _stateTimer;
     private float _proximityPauseTimer;    // 2단계: 완전 정지 타이머
     private bool  _isProximitySlowdown;   // 1단계: 감속 중
-    private float _proximitySlowdownTimer; // 감속 → 완전 정지 전환 카운트다운
+    private float _proximitySlowdownElapsed;
+
     private float detectionCooldown;
     private float lastObstacleLogTime;
     private float sameDestinationTimer;
@@ -162,6 +174,9 @@ public class BasicRobotNavMovement : MonoBehaviour
     private bool _shouldSkipRowAfterBackup;
     private bool _resumeCurrentRowAfterEscape;
     private float _lastProximityResumeTime = -999f;
+    private SimulationManager _adaptiveSimulationManager;
+    private float _lastAdaptiveResultRealtime = -999f;
+    private int _adaptiveAlignedHitCount;
     private const float backupSpeed = 0.25f;
     private const float BACKUP_DURATION = 0.4f;
     private const float OBSTACLE_COOLDOWN = 1.5f;
@@ -191,6 +206,8 @@ public class BasicRobotNavMovement : MonoBehaviour
     public int DetectionEventCount { get; private set; }
     public event System.Action<RobotLiquidDetectionInfo> LiquidDetected;
     public event System.Action<float> ExplorationCompleted;
+    public event System.Action<GameObject> ProximityFullStopStarted;
+    public event System.Action<GameObject> ProximityFullStopEnded;
 
     public void SetCoveragePattern(RobotCoveragePattern pattern)
     {
@@ -301,6 +318,13 @@ public class BasicRobotNavMovement : MonoBehaviour
         proximityMinProjectedArea    = Mathf.Clamp(proximityMinProjectedArea, 0f, 0.05f);
         proximityRequiredStableTime  = Mathf.Clamp(proximityRequiredStableTime, 0f, 0.5f);
         proximitySlowdownBeforePause = Mathf.Clamp(proximitySlowdownBeforePause, 0f, 5f);
+        adaptiveApproachDistance      = Mathf.Clamp(adaptiveApproachDistance, proximityStopDistance, 2.2f);
+        adaptiveApproachViewportThreshold = Mathf.Clamp(adaptiveApproachViewportThreshold, proximityViewportThreshold, 0.49f);
+        adaptiveTargetMinProjectedArea = Mathf.Clamp(adaptiveTargetMinProjectedArea, 0.001f, 0.05f);
+        adaptiveResultMaxAge          = Mathf.Clamp(adaptiveResultMaxAge, 0.1f, 2f);
+        adaptiveMinBoundsIou          = Mathf.Clamp01(adaptiveMinBoundsIou);
+        adaptiveMaxCenterDistance     = Mathf.Clamp(adaptiveMaxCenterDistance, 0f, 0.5f);
+        adaptiveRequiredAlignedHits   = Mathf.Clamp(adaptiveRequiredAlignedHits, 1, 3);
     }
 
     void Start()
@@ -533,7 +557,7 @@ public class BasicRobotNavMovement : MonoBehaviour
         liquidCurrentlyDetected = false;
         _proximityPauseTimer = 0f;
         _isProximitySlowdown = false;
-        _proximitySlowdownTimer = 0f;
+        _proximitySlowdownElapsed = 0f;
         _proximityLostTimer = 0f;
         _activeProximityLiquid = null;
         agent.speed = moveSpeed;
@@ -579,8 +603,9 @@ public class BasicRobotNavMovement : MonoBehaviour
                 } else {
                     // 감속 중 — 전환 타이머 카운트다운
                     _activeProximityLiquid = proximityLiquid != null ? proximityLiquid : _activeProximityLiquid;
-                    _proximitySlowdownTimer -= Time.deltaTime;
-                    if (_proximitySlowdownTimer <= 0f) {
+                    _proximitySlowdownElapsed += Time.deltaTime;
+                    if (ShouldEnterAdaptiveFullStop(_activeProximityLiquid, out string adaptiveStopReason)) {
+                        Debug.Log($"[Robot][AdaptiveStop] reason={adaptiveStopReason}");
                         EnterProximityFullStop(_activeProximityLiquid != null ? _activeProximityLiquid : proximityLiquid);
                         return;
                     }
@@ -1231,10 +1256,29 @@ public class BasicRobotNavMovement : MonoBehaviour
 
     void EnterProximitySlowdown(GameObject proximityLiquid)
     {
-        EnterProximityFullStop(proximityLiquid);
-        return;
+        if (!enableAdaptiveProximityStop) {
+            EnterProximityFullStop(proximityLiquid);
+            return;
+        }
 
+        _isProximitySlowdown = true;
+        _proximitySlowdownElapsed = 0f;
+        _proximityLostTimer = 0f;
+        _activeProximityLiquid = proximityLiquid;
+        _adaptiveAlignedHitCount = 0;
+        _lastAdaptiveResultRealtime = ResolveAdaptiveDetector()?.LastCompletedRealtime ?? -999f;
+        if (agent != null && agent.enabled && agent.isOnNavMesh) {
+            agent.speed = Mathf.Max(0.01f, moveSpeed * proximitySlowdownFactor);
+            agent.isStopped = false;
+        }
 
+        SimulationManager simulationManager = ResolveAdaptiveSimulationManager();
+        if (simulationManager != null) {
+            simulationManager.SetRobotViewSegmentationInferenceEnabled(true);
+        }
+
+        Debug.Log($"[Robot][AdaptiveStop] approach started liquid={(proximityLiquid != null ? proximityLiquid.name : "unknown")} " +
+                  $"speed={(agent != null ? agent.speed : 0f):F2} fallback={proximityStopDistance:F2}m");
         Debug.Log($"[Robot] Proximity 1단계(감속): {moveSpeed:F2} → {moveSpeed * proximitySlowdownFactor:F2}, {proximitySlowdownBeforePause:F1}초 후 정지");
         LogProximitySnapshot("slowdown_enter", proximityLiquid);
     }
@@ -1242,8 +1286,9 @@ public class BasicRobotNavMovement : MonoBehaviour
     void EnterProximityFullStop(GameObject proximityLiquid)
     {
         _isProximitySlowdown = false;
-        _proximitySlowdownTimer = 0f;
+        _proximitySlowdownElapsed = 0f;
         _proximityLostTimer = 0f;
+        _adaptiveAlignedHitCount = 0;
         _proximityPauseTimer = actionPauseDuration;
         _activeProximityLiquid = proximityLiquid;
         MarkLiquidProximityStopped(proximityLiquid);
@@ -1261,13 +1306,16 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         Debug.Log($"[Robot] Proximity 2단계(완전 정지): {actionPauseDuration:F1}s");
         LogProximitySnapshot("fullstop_enter", proximityLiquid);
+        ProximityFullStopStarted?.Invoke(proximityLiquid);
     }
 
     void ExitProximityFullStop()
     {
+        GameObject endedLiquid = _activeProximityLiquid;
         ResetProximityStableCandidate();
         _activeProximityLiquid = null;
         _proximityLostTimer = 0f;
+        ProximityFullStopEnded?.Invoke(endedLiquid);
         if (state != RobotState.Exploring) return;
         detectionCooldown = DetectionCooldownDuration;
         if (agent != null && agent.enabled && agent.isOnNavMesh) {
@@ -1283,9 +1331,11 @@ public class BasicRobotNavMovement : MonoBehaviour
     void ExitProximitySlowdown()
     {
         _isProximitySlowdown = false;
-        _proximitySlowdownTimer = 0f;
+        _proximitySlowdownElapsed = 0f;
         _proximityLostTimer = 0f;
         _activeProximityLiquid = null;
+        _adaptiveAlignedHitCount = 0;
+        _lastAdaptiveResultRealtime = -999f;
         ResetProximityStableCandidate();
         if (state != RobotState.Exploring) return;
         detectionCooldown = DetectionCooldownDuration;
@@ -1338,6 +1388,103 @@ public class BasicRobotNavMovement : MonoBehaviour
     static bool ShouldMaintainProximitySlowdown(float lostTimer, float lostGraceTime)
     {
         return lostTimer < Mathf.Max(0f, lostGraceTime);
+    }
+
+    bool ShouldEnterAdaptiveFullStop(GameObject liquid, out string reason)
+    {
+        reason = string.Empty;
+        if (liquid == null) {
+            return false;
+        }
+
+        Vector3 toLiquid = ResolveLiquidWorldPosition(liquid) - transform.position;
+        float horizontalDistance = new Vector2(toLiquid.x, toLiquid.z).magnitude;
+        if (!enableAdaptiveProximityStop) {
+            reason = "adaptive_disabled";
+            return true;
+        }
+
+        Camera cam = _proximityCameraController != null ? _proximityCameraController.CaptureCamera : null;
+        Rect projectedBounds = Rect.zero;
+        bool hasProjectedBounds = cam != null
+            && TryGetLiquidRendererBounds(liquid, out Bounds liquidBounds)
+            && TryProjectBoundsToViewportRect(cam, liquidBounds, out projectedBounds);
+
+        RobotViewSegmentationSentisDetector detector = ResolveAdaptiveDetector();
+        RobotViewSegmentationResult result = detector != null ? detector.LatestResult : null;
+        float completedRealtime = detector != null ? detector.LastCompletedRealtime : -999f;
+        bool isNewResult = completedRealtime > _lastAdaptiveResultRealtime + 0.0001f;
+        bool isRecentResult = completedRealtime >= 0f
+            && Time.realtimeSinceStartup - completedRealtime <= adaptiveResultMaxAge;
+        bool hasFreshResult = isNewResult && isRecentResult && hasProjectedBounds;
+        bool framingReady = hasProjectedBounds
+            && projectedBounds.width * projectedBounds.height >= adaptiveTargetMinProjectedArea
+            && Mathf.Abs(projectedBounds.center.x - 0.5f) <= proximityViewportThreshold
+            && projectedBounds.center.y >= proximityMinViewportY
+            && projectedBounds.center.y <= proximityMaxViewportY
+            && projectedBounds.xMin >= 0.02f
+            && projectedBounds.xMax <= 0.98f;
+
+        var observation = new AdaptiveProximityStopObservation(
+            horizontalDistance,
+            proximityStopDistance,
+            hasFreshResult,
+            result != null && result.isDetected,
+            result != null ? result.normalizedBounds : Rect.zero,
+            projectedBounds,
+            adaptiveMinBoundsIou,
+            adaptiveMaxCenterDistance,
+            framingReady);
+        AdaptiveProximityStopDecision decision = AdaptiveProximityStopPolicy.Evaluate(observation);
+
+        if (isNewResult) {
+            _lastAdaptiveResultRealtime = completedRealtime;
+            _adaptiveAlignedHitCount = decision == AdaptiveProximityStopDecision.StopOnAlignedOnnx
+                ? _adaptiveAlignedHitCount + 1
+                : 0;
+        }
+
+        if (decision == AdaptiveProximityStopDecision.StopOnFallbackDistance) {
+            reason = $"fallback_{proximityStopDistance:F2}m distance={horizontalDistance:F2}";
+            return true;
+        }
+
+        if (decision == AdaptiveProximityStopDecision.StopOnFramingOpportunity) {
+            reason = $"framing_ready_hold area={projectedBounds.width * projectedBounds.height:F4} " +
+                     $"view=({projectedBounds.center.x:F3},{projectedBounds.center.y:F3}) distance={horizontalDistance:F2}";
+            return false;
+        }
+
+        if (decision == AdaptiveProximityStopDecision.StopOnAlignedOnnx
+            && _adaptiveAlignedHitCount >= adaptiveRequiredAlignedHits) {
+            if (_proximitySlowdownElapsed < proximitySlowdownBeforePause) {
+                reason = $"aligned_wait_slowdown elapsed={_proximitySlowdownElapsed:F2}/{proximitySlowdownBeforePause:F2}s " +
+                         $"distance={horizontalDistance:F2}";
+                return false;
+            }
+
+            float centerError = Vector2.Distance(result.normalizedBounds.center, projectedBounds.center);
+            reason = $"onnx_aligned hits={_adaptiveAlignedHitCount} centerError={centerError:F3} " +
+                     $"confidence={result.confidence:F3} distance={horizontalDistance:F2}";
+            return true;
+        }
+
+        return false;
+    }
+
+    SimulationManager ResolveAdaptiveSimulationManager()
+    {
+        if (_adaptiveSimulationManager == null) {
+            _adaptiveSimulationManager = FindAnyObjectByType<SimulationManager>();
+        }
+
+        return _adaptiveSimulationManager;
+    }
+
+    RobotViewSegmentationSentisDetector ResolveAdaptiveDetector()
+    {
+        SimulationManager simulationManager = ResolveAdaptiveSimulationManager();
+        return simulationManager != null ? simulationManager.robotViewSegmentationDetector : null;
     }
 
     bool TryFindLiquidInFront(out GameObject liquid)
@@ -1422,8 +1569,11 @@ public class BasicRobotNavMovement : MonoBehaviour
             Vector3 toLiquid = liquidPos - transform.position;
             Vector3 toLiquidHoriz = new Vector3(toLiquid.x, 0f, toLiquid.z);
             float horizontalDistance = toLiquidHoriz.magnitude;
-            if (horizontalDistance > proximityStopDistance) {
-                if (doLog) Debug.Log($"[ProxDebug] {objName}: worldDist={horizontalDistance:F2} > stopDist={proximityStopDistance:F2} -> skip");
+            float candidateDistance = enableAdaptiveProximityStop
+                ? Mathf.Max(proximityStopDistance, adaptiveApproachDistance)
+                : proximityStopDistance;
+            if (horizontalDistance > candidateDistance) {
+                if (doLog) Debug.Log($"[ProxDebug] {objName}: worldDist={horizontalDistance:F2} > candidateDist={candidateDistance:F2} -> skip");
                 continue;
             }
 
@@ -1436,7 +1586,10 @@ public class BasicRobotNavMovement : MonoBehaviour
                     continue;
                 }
             }
-            if (xDeviation > proximityViewportThreshold) {
+            float candidateViewportThreshold = enableAdaptiveProximityStop
+                ? Mathf.Max(proximityViewportThreshold, adaptiveApproachViewportThreshold)
+                : proximityViewportThreshold;
+            if (xDeviation > candidateViewportThreshold) {
                 if (doLog) Debug.Log($"[ProxDebug] {objName}: xDeviation={xDeviation:F3} > threshold={proximityViewportThreshold:F3} (viewportX={viewportX:F3}) → skip");
                 continue;
             }
@@ -1864,6 +2017,17 @@ public class BasicRobotNavMovement : MonoBehaviour
         if (liquid != null) {
             _handledLiquids.Add(liquid);
         }
+    }
+
+    public List<GameObject> GetHandledLiquidSnapshot()
+    {
+        var snapshot = new List<GameObject>(_handledLiquids.Count);
+        foreach (var liquid in _handledLiquids) {
+            if (liquid != null) {
+                snapshot.Add(liquid);
+            }
+        }
+        return snapshot;
     }
 
     void MarkLiquidProximityStopped(GameObject liquid)

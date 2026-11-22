@@ -195,7 +195,11 @@ public class ResultPanelUI : MonoBehaviour
             CsvEscape(config != null && config.modelAsset != null ? config.modelAsset.name : "none"),
             CsvEscape(det != null ? $"{det.RuntimeInputResolution.x}x{det.RuntimeInputResolution.y}" : "unknown")));
 
-        WriteToFile("summary.csv", sb.ToString());
+        string summaryCsv = sb.ToString();
+        WriteToFile("summary.csv", summaryCsv);
+        WriteToFile("detection_summary.csv", summaryCsv);
+        SaveMissedLiquidsCsv(snap);
+        SaveDetectionReadableText(snap);
     }
 
     public void SaveExperimentJson()
@@ -246,10 +250,117 @@ public class ResultPanelUI : MonoBehaviour
         sb.AppendLine("  }");
         sb.AppendLine("}");
 
-        WriteToFile("experiment.json", sb.ToString());
+        string experimentJson = sb.ToString();
+        WriteToFile("experiment.json", experimentJson);
+        WriteToFile("final_result.json", experimentJson);
+    }
+
+    void SaveMissedLiquidsCsv(ResultSnapshot snap)
+    {
+        var missed = ResolveMissedLiquidPositions();
+        var sb = new StringBuilder();
+        sb.AppendLine("liquid_index,liquid_type,pos_x,pos_z");
+        for (int i = 0; i < missed.Count; i++) {
+            Vector3 p = missed[i];
+            sb.AppendLine(string.Join(",",
+                i.ToString(),
+                CsvEscape(snap.liquidType),
+                p.x.ToString("F2"),
+                p.z.ToString("F2")));
+        }
+
+        WriteToFile("missed_liquids.csv", sb.ToString());
+    }
+
+    void SaveDetectionReadableText(ResultSnapshot snap)
+    {
+        var missed = ResolveMissedLiquidPositions();
+        int total = ResolveTotalLiquidObjects();
+        int detected = Mathf.Max(0, total - missed.Count);
+        float rate = total > 0 ? detected / (float)total * 100f : 0f;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("Experiment Result Summary");
+        sb.AppendLine("- Model: " + (segmentationDetector != null && segmentationDetector.config != null ? segmentationDetector.config.modelType.ToString() : "-"));
+        sb.AppendLine("- Model file: " + (segmentationDetector != null && segmentationDetector.config != null && segmentationDetector.config.modelAsset != null ? segmentationDetector.config.modelAsset.name : "-"));
+        sb.AppendLine("- Liquid: " + snap.liquidType);
+        sb.AppendLine("- Floor: " + snap.floorLabel);
+        sb.AppendLine("- Lighting: " + snap.lightingLabel);
+        sb.AppendLine();
+        sb.AppendLine("Detection Results");
+        sb.AppendLine("- Total liquids: " + total);
+        sb.AppendLine("- Detected liquids: " + detected);
+        sb.AppendLine("- Missed liquids: " + missed.Count);
+        sb.AppendLine("- Detection rate: " + rate.ToString("0.0") + "%");
+        sb.AppendLine("- ONNX runs: " + snap.onnxRuns);
+        sb.AppendLine("- False positive frames: " + snap.falsePositiveFrames);
+        sb.AppendLine();
+        sb.AppendLine("Missed Positions");
+        if (missed.Count == 0) {
+            sb.AppendLine("- none");
+        } else {
+            for (int i = 0; i < missed.Count; i++) {
+                Vector3 p = missed[i];
+                sb.AppendLine("- (" + p.x.ToString("F1") + ", " + p.z.ToString("F1") + ")");
+            }
+        }
+
+        WriteToFile("detection_readable.txt", sb.ToString());
     }
 
     // ── Snapshot builder ─────────────────────────────────────────────────
+    int ResolveTotalLiquidObjects()
+    {
+        try {
+            GameObject[] liquids = GameObject.FindGameObjectsWithTag("Liquid");
+            return liquids != null ? liquids.Length : 0;
+        }
+        catch (UnityException) {
+            return setupPanel != null ? setupPanel.ResolveActiveLiquidCount() : 0;
+        }
+    }
+
+    List<Vector3> ResolveMissedLiquidPositions()
+    {
+        var missed = new List<Vector3>();
+        GameObject[] liquids;
+        try { liquids = GameObject.FindGameObjectsWithTag("Liquid"); }
+        catch (UnityException) { return missed; }
+
+        if (liquids == null || liquids.Length == 0) {
+            return missed;
+        }
+
+        var handled = robotMovement != null ? robotMovement.GetHandledLiquidSnapshot() : new List<GameObject>();
+        const float matchDistance = 0.75f;
+
+        for (int i = 0; i < liquids.Length; i++) {
+            GameObject liquid = liquids[i];
+            if (liquid == null) continue;
+
+            bool detected = handled.Contains(liquid);
+            if (!detected) {
+                Vector3 pos = liquid.transform.position;
+                for (int h = 0; h < handled.Count; h++) {
+                    GameObject handledLiquid = handled[h];
+                    if (handledLiquid == null) continue;
+                    Vector2 a = new Vector2(pos.x, pos.z);
+                    Vector2 b = new Vector2(handledLiquid.transform.position.x, handledLiquid.transform.position.z);
+                    if (Vector2.Distance(a, b) <= matchDistance) {
+                        detected = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!detected) {
+                missed.Add(liquid.transform.position);
+            }
+        }
+
+        return missed;
+    }
+
     ResultSnapshot BuildSnapshot()
     {
         var result   = ResolveSegmentationResult();

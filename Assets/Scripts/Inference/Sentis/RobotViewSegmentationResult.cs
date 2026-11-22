@@ -24,6 +24,7 @@ public sealed class RobotViewSegmentationResult
     public string modelType;
     public string modelFileName;
     public Texture2D maskTexture;
+    public Texture2D rawCandidateMaskTexture;
     public Rect normalizedBounds;
     public float confidence;
     public bool isDetected;
