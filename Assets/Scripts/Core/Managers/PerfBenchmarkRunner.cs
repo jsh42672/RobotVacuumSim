@@ -19,6 +19,29 @@ public class PerfBenchmarkRunner : MonoBehaviour
     public float durationSeconds = 60f;
     public string outputTag = "before";
 
+    [Header("Scenario Modes")]
+    [Tooltip("true: 로봇 카메라 아래 바닥에 액체 1개를 고정 배치합니다. " +
+             "첫 추론 후 마스크 활성 픽셀이 liquidMaskMinPct 미만이면 측정을 중단합니다.")]
+    public bool liquidFixedMode = false;
+    [Tooltip("true: SimulationManager.StartSimulation()을 호출해 로봇을 정상 주행시킵니다. " +
+             "현재 씬에 NavMesh가 사전 베이크돼 있을 때만 사용하세요.")]
+    public bool simulationMode = false;
+
+    [Header("Fixed Liquid Mode")]
+    [Tooltip("LiquidManager 참조 — liquidPrefabs[0]을 고정 배치에 사용합니다.")]
+    public LiquidManager liquidManager;
+    [Tooltip("카메라 forward 방향(XZ 평면 투영) 오프셋 (m). 액체가 카메라 시야 중앙에 오도록 조정합니다.")]
+    public float liquidForwardOffset = 0.05f;
+    [Tooltip("마스크 활성 픽셀이 이 비율(%) 미만이면 측정을 중단합니다.")]
+    public float liquidMaskMinPct = 0.1f;
+
+    [Header("Simulation Mode")]
+    public SimulationManager simulationManager;
+
+    [Header("Spawn Position")]
+    [Tooltip("재현성용 로봇 고정 스폰 위치. 지정 시 벤치마크 시작마다 로봇을 이 Transform으로 텔레포트합니다.")]
+    public Transform robotSpawnTransform;
+
     [Header("References")]
     public RobotViewSegmentationSentisDetector detector;
     public RobotDownCameraController robotCamera;
@@ -42,15 +65,41 @@ public class PerfBenchmarkRunner : MonoBehaviour
     {
         isBenchmarkRunning = true;
         progress = 0f;
-        Debug.Log($"[Bench] 시작: tag={outputTag} seed={seed} warmup={warmupSeconds}s duration={durationSeconds}s");
+        Debug.Log($"[Bench] 시작: tag={outputTag} seed={seed} warmup={warmupSeconds}s duration={durationSeconds}s " +
+                  $"liquidFixed={liquidFixedMode} simMode={simulationMode}");
+
+        // 재현성: seed 고정 + 로봇 스폰 위치 초기화
+        UnityEngine.Random.InitState(seed);
+        if (robotSpawnTransform != null)
+        {
+            var robotBody = UnityEngine.Object.FindAnyObjectByType<BasicRobotNavMovement>();
+            if (robotBody != null)
+                robotBody.transform.SetPositionAndRotation(
+                    robotSpawnTransform.position, robotSpawnTransform.rotation);
+        }
 
         // 씬 안정화 대기 (2프레임)
         yield return null;
         yield return null;
 
+        // 고정 액체 배치 (레이캐스트로 카메라 아래 바닥 위치 결정)
+        GameObject spawnedLiquid = null;
+        if (liquidFixedMode)
+        {
+            spawnedLiquid = SpawnFixedLiquid();
+            if (spawnedLiquid == null)
+                Debug.LogWarning("[Bench] 고정 액체 배치 실패 — 측정은 계속합니다.");
+            // 액체가 씬에 로드될 시간 확보 (1프레임)
+            yield return null;
+        }
+
+        // 시뮬레이션 모드: 로봇 주행 시작
+        if (simulationMode && simulationManager != null)
+            simulationManager.StartSimulation();
+
         if (detector != null)
         {
-            detector.runContinuously = true; // 시뮬레이션 루프 없이 연속 추론
+            detector.runContinuously = true;
             detector.SetInferenceEnabled(true);
         }
 
@@ -69,7 +118,8 @@ public class PerfBenchmarkRunner : MonoBehaviour
         var frameMs  = new List<float>(4096);
         var gcKbList = new List<float>(4096);
 
-        bool screenshotDone = false;
+        bool screenshotDone   = false;
+        bool maskCheckDone    = !liquidFixedMode; // liquidFixedMode일 때만 체크
         int lastSnapshotCount = 0;
         const int snapshotTarget = 5;
         var inputSnaps = new List<Texture2D>(snapshotTarget);
@@ -98,6 +148,22 @@ public class PerfBenchmarkRunner : MonoBehaviour
                 screenshotDone = true;
             }
 
+            // 고정 액체 모드: 첫 추론 완료 후 마스크 활성 픽셀 비율 확인
+            if (!maskCheckDone && detector.HasCompletedInference)
+            {
+                float activePct = CalcMaskActivePct(detector.LatestResultMaskSnapshot);
+                Debug.Log($"[Bench] 마스크 활성률: {activePct:F2}%");
+                if (activePct < liquidMaskMinPct)
+                {
+                    Debug.LogError($"[Bench] 마스크 활성률 {activePct:F2}% < {liquidMaskMinPct}% — 액체가 카메라 시야에 없음. 측정 중단.");
+                    gcRecorder.Dispose();
+                    if (spawnedLiquid != null) Destroy(spawnedLiquid);
+                    isBenchmarkRunning = false;
+                    yield break;
+                }
+                maskCheckDone = true;
+            }
+
             // 추론 완료마다 입력+마스크 스냅샷 수집 (최대 5장)
             int inferCount = detector.SuccessfulInferenceCount;
             if (inputSnaps.Count < snapshotTarget && inferCount > lastSnapshotCount)
@@ -108,6 +174,9 @@ public class PerfBenchmarkRunner : MonoBehaviour
         }
 
         gcRecorder.Dispose();
+
+        // 고정 액체 정리
+        if (spawnedLiquid != null) Destroy(spawnedLiquid);
 
         // 스냅샷 PNG 저장
         SaveSnapshots(inputSnaps, maskSnaps);
@@ -141,6 +210,77 @@ public class PerfBenchmarkRunner : MonoBehaviour
         progress = 1f;
         isBenchmarkRunning = false;
         Debug.Log($"[Bench] 완료: avgFps={avgFps:F1} p1Fps={p1Fps:F1} hiccups={hiccups} maxMs={maxMs:F1}ms avgGcKb={avgGcKb:F1}KB/fr");
+    }
+
+    // ── 고정 액체 배치 ───────────────────────────────────────────────────
+
+    GameObject SpawnFixedLiquid()
+    {
+        if (liquidManager == null || liquidManager.liquidPrefabs == null
+            || liquidManager.liquidPrefabs.Length == 0)
+        {
+            Debug.LogWarning("[Bench] liquidManager 또는 prefabs 없음 — 액체 배치 생략.");
+            return null;
+        }
+
+        Camera cam = robotCamera != null ? robotCamera.CaptureCamera : null;
+        if (cam == null)
+        {
+            Debug.LogWarning("[Bench] 로봇 카메라 없음 — 액체 배치 생략.");
+            return null;
+        }
+
+        // 카메라 정방향으로 레이캐스트 → 카메라 뷰 중앙 바닥 위치
+        Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+        if (!Physics.Raycast(ray, out RaycastHit hit, 5f))
+        {
+            Debug.LogWarning("[Bench] 바닥 레이캐스트 실패 — 카메라 정방향 5m 이내 충돌 없음.");
+            return null;
+        }
+
+        // 카메라 forward XZ 방향으로 liquidForwardOffset 만큼 이동 (카메라가 보는 쪽으로 약간 보정)
+        Vector3 camXZ = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up);
+        if (camXZ.sqrMagnitude > 0.001f) camXZ.Normalize();
+        Vector3 spawnPos = hit.point + Vector3.up * liquidManager.spawnHeightOffset
+                                     + camXZ * liquidForwardOffset;
+
+        // 이전 시뮬레이션에서 남은 액체 오브젝트 제거 — MetaballPlanarReflection 중복 렌더 방지
+        foreach (var existing in GameObject.FindGameObjectsWithTag("Liquid"))
+            Destroy(existing);
+
+        GameObject prefab = liquidManager.liquidPrefabs[0];
+        GameObject spawned = Instantiate(prefab, spawnPos, prefab.transform.rotation);
+        // 카메라에서 충분히 보이도록 스케일 3배 (Y는 MetaballLiquidFloorContact가 조정)
+        var origScale = spawned.transform.localScale;
+        spawned.transform.localScale = new Vector3(origScale.x * 3f, origScale.y, origScale.z * 3f);
+        spawned.tag = "Liquid";
+
+        Debug.Log($"[Bench] 고정 액체 배치: {spawnPos} (hit={hit.point} camFwd={cam.transform.forward})");
+        return spawned;
+    }
+
+    // ── 마스크 활성 픽셀 비율 ────────────────────────────────────────────
+
+    static float CalcMaskActivePct(Texture2D mask)
+    {
+        if (mask == null) return 0f;
+        int total = mask.width * mask.height;
+        if (total == 0) return 0f;
+
+        int active = 0;
+        if (mask.format == TextureFormat.RGBA32)
+        {
+            var data = mask.GetRawTextureData<Color32>();
+            for (int i = 0; i < data.Length; i++)
+                if (data[i].a > 0) active++;
+        }
+        else
+        {
+            var pixels = mask.GetPixels32();
+            for (int i = 0; i < pixels.Length; i++)
+                if (pixels[i].a > 0) active++;
+        }
+        return active * 100f / total;
     }
 
     // ── 스냅샷 ──────────────────────────────────────────────────────────
@@ -244,6 +384,8 @@ public class PerfBenchmarkRunner : MonoBehaviour
         sb.AppendLine($"  \"seed\": {seed},");
         sb.AppendLine($"  \"warmupSeconds\": {warmupSeconds},");
         sb.AppendLine($"  \"durationSeconds\": {durationSeconds},");
+        sb.AppendLine($"  \"liquidFixedMode\": {liquidFixedMode.ToString().ToLower()},");
+        sb.AppendLine($"  \"simulationMode\": {simulationMode.ToString().ToLower()},");
         sb.AppendLine($"  \"frameCount\": {frameCount},");
         sb.AppendLine($"  \"avgFps\": {avgFps:F2},");
         sb.AppendLine($"  \"p1LowFps\": {p1Fps:F2},");
