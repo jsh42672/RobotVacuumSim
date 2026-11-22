@@ -66,6 +66,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public bool verboseLogging;
     public bool collectInputDebugStats;
     public bool logInputDebugStats;
+    public bool diagnosticLogging;
 
     public RobotViewSegmentationResult LatestResult => latestResult;
     public bool HasValidModel => config != null && config.modelAsset != null;
@@ -137,6 +138,13 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     private RobotViewSegmentationResult latestResult;
     private Texture2D latestResultMaskSnapshot;
     private bool isExecuting;
+    // 비동기 출력 텐서 readback 상태
+    private bool isWaitingReadback;
+    private Tensor<float> pendingOutputTensor;
+    private RobotViewAnalysisResult pendingGtForReadback;
+    private float pendingInferenceStartForReadback;
+    private int pendingSourceWidthForReadback;
+    private int pendingSourceHeightForReadback;
     private bool warnedMissingModel;
     private bool warnedMissingOutputName;
     private float nextInferenceTime;
@@ -189,6 +197,25 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         using var scope = RuntimeHotspotProfiler.Measure("ONNX.Detector.Update");
 
         if (!inferenceEnabled) {
+            return;
+        }
+
+        // 출력 텐서 비동기 readback 완료 폴링
+        if (isWaitingReadback && pendingOutputTensor != null) {
+            if (pendingOutputTensor.IsReadbackRequestDone()) {
+                isWaitingReadback = false;
+                try {
+                    CompleteInferenceReadback();
+                }
+                catch (Exception ex) {
+                    RegisterRuntimeFailure("ONNX readback 처리 실패", ex, true);
+                }
+                finally {
+                    pendingOutputTensor = null;
+                    pendingGtForReadback = null;
+                }
+            }
+            // readback 대기 중에는 다음 추론을 시작하지 않음
             return;
         }
 
@@ -279,7 +306,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         Camera cam = robotDownCamera != null ? robotDownCamera.CaptureCamera : null;
         RenderTexture sourceTex = ResolveSourceTexture();
         RobotViewAnalysisResult groundTruth = (cam != null && sourceTex != null)
-            ? groundTruthAnalyzer.Analyze(cam, sourceTex)
+            ? groundTruthAnalyzer.Analyze(cam, sourceTex, diagnosticLogging)
             : null;
         RunInference(groundTruth);
     }
@@ -293,7 +320,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             return;
         }
 
-        if (isExecuting) {
+        if (isExecuting || isWaitingReadback) {
             return;
         }
 
@@ -373,6 +400,9 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         scheduleIterator = null;
         isExecuting = false;
+        isWaitingReadback = false;
+        pendingOutputTensor = null;
+        pendingGtForReadback = null;
         pendingGroundTruth = null;
         nextInferenceTime = float.PositiveInfinity;
         SetRuntimeStatus("Paused");
@@ -937,33 +967,35 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         }
 
         RenderTexture sourceTexture = ResolveSourceTexture();
-        int sourceWidth = sourceTexture != null ? sourceTexture.width : runtimeInputResolution.x;
-        int sourceHeight = sourceTexture != null ? sourceTexture.height : runtimeInputResolution.y;
+        pendingSourceWidthForReadback  = sourceTexture != null ? sourceTexture.width  : runtimeInputResolution.x;
+        pendingSourceHeightForReadback = sourceTexture != null ? sourceTexture.height : runtimeInputResolution.y;
+        pendingGtForReadback           = pendingGroundTruth;
+        pendingGroundTruth             = null;
+        pendingInferenceStartForReadback = inferenceStartTime;
 
-        Tensor<float> readableTensor = outputTensor.ReadbackAndClone() as Tensor<float>;
-        if (readableTensor == null) {
-            RegisterRuntimeFailure("ONNX output readback failed", null, true);
-            return;
-        }
+        // 비동기 readback 시작 — GPU 스톨 없음 (IsReadbackRequestDone() 폴링으로 완료 감지)
+        outputTensor.ReadbackRequest();
+        pendingOutputTensor = outputTensor;
+        isWaitingReadback   = true;
+    }
 
-        RobotViewSegmentationResult parsed;
-        try {
-            parsed = RobotViewSegmentationPostProcessor.Parse(
-                readableTensor,
-                config,
-                sourceWidth,
-                sourceHeight,
-                pendingGroundTruth
-            );
-        }
-        finally {
-            readableTensor.Dispose();
-        }
+    void CompleteInferenceReadback()
+    {
+        Tensor<float> outputTensor = pendingOutputTensor;
 
-        latestGroundTruthForLatestResult = pendingGroundTruth;
+        RobotViewSegmentationResult parsed = RobotViewSegmentationPostProcessor.Parse(
+            outputTensor,
+            config,
+            pendingSourceWidthForReadback,
+            pendingSourceHeightForReadback,
+            pendingGtForReadback
+        );
+        // outputTensor은 worker 소유 — Dispose 불필요
+
+        latestGroundTruthForLatestResult = pendingGtForReadback;
 
         if (parsed.metrics != null) {
-            float elapsed = Mathf.Max(0.0001f, Time.realtimeSinceStartup - inferenceStartTime);
+            float elapsed = Mathf.Max(0.0001f, Time.realtimeSinceStartup - pendingInferenceStartForReadback);
             parsed.metrics.fps = 1f / elapsed;
             lastInferenceDurationMs = elapsed * 1000f;
             lastInferenceFps = parsed.metrics.fps;
@@ -971,7 +1003,6 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         UpdateLatestMaskSnapshot(parsed.maskTexture);
         ReplaceLatestResult(parsed);
-        pendingGroundTruth = null;
         successfulInferenceCount++;
         if (parsed.HasLiquid) {
             rawLiquidDetectionCount++;
@@ -1032,14 +1063,13 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         lastCompletedRealtime = Time.realtimeSinceStartup;
         SetRuntimeStatus(parsed.HasLiquid ? "Inference OK: liquid" : "Inference OK: no liquid");
 
-        // 추론 결과 로그 (항상 출력 — 진단용)
-        {
+        if (diagnosticLogging) {
             float thresh = config != null ? config.probabilityThreshold : -1f;
             float minPx  = config != null ? config.minLiquidPixelRatio  : -1f;
             Debug.Log($"[ONNX] 추론#{totalInferenceCount} conf={parsed.confidence:F3}(thresh={thresh:F3}) rawRatio={parsed.rawLiquidPixelRatio:F5}(minPx={minPx:F5}) liquid={parsed.HasLiquid} reject={parsed.rawRejectionReason} | 누적: 액체={rawLiquidDetectionCount} 없음={rawNoLiquidDetectionCount}");
         }
 
-        if (config != null && (config.computeGroundTruthMetrics || config.requireGroundTruthCoverage)) {
+        if (diagnosticLogging && config != null && (config.computeGroundTruthMetrics || config.requireGroundTruthCoverage)) {
             float recall = parsed.metrics != null ? parsed.metrics.recall : -1f;
             float gtRatio = parsed.metrics != null ? parsed.metrics.groundTruthLiquidPixelRatio : -1f;
             float predRatio = parsed.metrics != null ? parsed.metrics.predictedLiquidPixelRatio : -1f;
@@ -1075,14 +1105,23 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         if (texture == null)
             return 0;
 
-        var pixels = texture.GetPixels32();
-        int count = 0;
-        for (int i = 0; i < pixels.Length; i++) {
-            if (pixels[i].a > 0)
-                count++;
+        if (texture.format == TextureFormat.RGBA32) {
+            var pixels = texture.GetRawTextureData<Color32>();
+            int count = 0;
+            for (int i = 0; i < pixels.Length; i++) {
+                if (pixels[i].a > 0)
+                    count++;
+            }
+            return count;
         }
 
-        return count;
+        var pixelsFallback = texture.GetPixels32();
+        int countFallback = 0;
+        for (int i = 0; i < pixelsFallback.Length; i++) {
+            if (pixelsFallback[i].a > 0)
+                countFallback++;
+        }
+        return countFallback;
     }
 
     Tensor<float> PeekSegmentationOutput()
@@ -1194,6 +1233,9 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     {
         isExecuting = false;
         scheduleIterator = null;
+        isWaitingReadback = false;
+        pendingOutputTensor = null;
+        pendingGtForReadback = null;
         pendingGroundTruth = null;
         groundTruthAnalyzer?.Dispose();
         groundTruthAnalyzer = new RobotViewGroundTruthAnalyzer();

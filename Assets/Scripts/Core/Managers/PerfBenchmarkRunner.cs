@@ -1,0 +1,276 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Unity.Profiling;
+using UnityEngine;
+
+/// <summary>
+/// 성능 벤치마크 — before/after 비교용.
+/// 60초 동안 FPS, GC, 최대 프레임 시간을 수집하고 JSON으로 저장합니다.
+/// 마스크 회귀 검증을 위해 추론 입력 스냅샷 5장과 대응 마스크도 저장합니다.
+/// </summary>
+public class PerfBenchmarkRunner : MonoBehaviour
+{
+    [Header("Scenario")]
+    public int seed = 42;
+    public float warmupSeconds = 5f;
+    public float durationSeconds = 60f;
+    public string outputTag = "before";
+
+    [Header("References")]
+    public SimulationManager simulationManager;
+    public RobotViewSegmentationSentisDetector detector;
+    public RobotDownCameraController robotCamera;
+
+    [Header("State (read-only)")]
+    public bool isBenchmarkRunning;
+    [Range(0f, 1f)] public float progress;
+
+    [ContextMenu("Start Benchmark")]
+    public void StartBenchmark()
+    {
+        if (isBenchmarkRunning)
+        {
+            Debug.LogWarning("[Bench] 이미 실행 중.");
+            return;
+        }
+        StartCoroutine(RunBenchmarkCoroutine());
+    }
+
+    IEnumerator RunBenchmarkCoroutine()
+    {
+        isBenchmarkRunning = true;
+        progress = 0f;
+        Debug.Log($"[Bench] 시작: tag={outputTag} seed={seed} warmup={warmupSeconds}s duration={durationSeconds}s");
+
+        // 재현 가능한 시나리오 초기화
+        UnityEngine.Random.InitState(seed);
+        if (simulationManager != null)
+            simulationManager.InitializeScenario();
+
+        // 씬 안정화 대기 (2프레임)
+        yield return null;
+        yield return null;
+
+        if (detector != null)
+            detector.SetInferenceEnabled(true);
+
+        // GC 측정 시작 (warmup 전부터 — warmup 중 측정은 수집 제외)
+        var gcRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
+
+        float benchStart    = Time.realtimeSinceStartup;
+        float warmupEnd     = benchStart + warmupSeconds;
+        float collectEnd    = warmupEnd + durationSeconds;
+        float totalDuration = warmupSeconds + durationSeconds;
+
+        var frameMs  = new List<float>(4096);
+        var gcKbList = new List<float>(4096);
+
+        bool screenshotDone = false;
+        int lastSnapshotCount = 0;
+        const int snapshotTarget = 5;
+        var inputSnaps = new List<Texture2D>(snapshotTarget);
+        var maskSnaps  = new List<Texture2D>(snapshotTarget);
+
+        while (Time.realtimeSinceStartup < collectEnd)
+        {
+            float now = Time.realtimeSinceStartup;
+            progress = Mathf.Clamp01((now - benchStart) / totalDuration);
+            bool inWarmup = now < warmupEnd;
+
+            yield return null; // end-of-frame
+
+            if (inWarmup) continue;
+
+            float ms = Time.deltaTime * 1000f;
+            frameMs.Add(ms);
+            gcKbList.Add(gcRecorder.LastValue / 1024f); // bytes → KB
+
+            if (detector == null) continue;
+
+            // 첫 추론 완료 시 로봇 카메라 스크린샷
+            if (!screenshotDone && detector.HasCompletedInference)
+            {
+                SaveRobotCameraScreenshot();
+                screenshotDone = true;
+            }
+
+            // 추론 완료마다 입력+마스크 스냅샷 수집 (최대 5장)
+            int inferCount = detector.SuccessfulInferenceCount;
+            if (inputSnaps.Count < snapshotTarget && inferCount > lastSnapshotCount)
+            {
+                lastSnapshotCount = inferCount;
+                CaptureSnapshot(inputSnaps, maskSnaps);
+            }
+        }
+
+        gcRecorder.Dispose();
+
+        // 스냅샷 PNG 저장
+        SaveSnapshots(inputSnaps, maskSnaps);
+
+        // 메트릭 집계
+        int n = frameMs.Count;
+        frameMs.Sort(); // 오름차순 → p1 계산용
+
+        float sumMs = 0f;
+        float maxMs = 0f;
+        int hiccups = 0;
+        for (int i = 0; i < n; i++)
+        {
+            sumMs += frameMs[i];
+            if (frameMs[i] > maxMs) maxMs = frameMs[i];
+            if (frameMs[i] > 100f)  hiccups++;
+        }
+
+        float avgMs  = n > 0 ? sumMs / n : 0f;
+        float avgFps = avgMs > 0f ? 1000f / avgMs : 0f;
+        // p1 low fps: 하위 1% 프레임 속도 (99번째 백분위 프레임 시간)
+        float p1Ms   = n > 0 ? frameMs[Mathf.Min(n - 1, Mathf.FloorToInt(n * 0.99f))] : 0f;
+        float p1Fps  = p1Ms > 0f ? 1000f / p1Ms : 0f;
+
+        float gcSum = 0f;
+        for (int i = 0; i < gcKbList.Count; i++) gcSum += gcKbList[i];
+        float avgGcKb = gcKbList.Count > 0 ? gcSum / gcKbList.Count : 0f;
+
+        SaveResults(avgFps, p1Fps, hiccups, maxMs, avgGcKb, n);
+
+        progress = 1f;
+        isBenchmarkRunning = false;
+        Debug.Log($"[Bench] 완료: avgFps={avgFps:F1} p1Fps={p1Fps:F1} hiccups={hiccups} maxMs={maxMs:F1}ms avgGcKb={avgGcKb:F1}KB/fr");
+    }
+
+    // ── 스냅샷 ──────────────────────────────────────────────────────────
+
+    void CaptureSnapshot(List<Texture2D> inputs, List<Texture2D> masks)
+    {
+        // 추론 입력 텍스처 (ONNX에 들어간 크기)
+        RenderTexture srcRT = detector != null ? detector.DebugInputTexture : null;
+        if (srcRT != null)
+        {
+            int w = srcRT.width, h = srcRT.height;
+            var snap = new Texture2D(w, h, TextureFormat.RGB24, false);
+            RenderTexture prev = RenderTexture.active;
+            RenderTexture.active = srcRT;
+            snap.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            snap.Apply(false, false);
+            RenderTexture.active = prev;
+            inputs.Add(snap);
+        }
+        else
+        {
+            inputs.Add(null);
+        }
+
+        // 최신 마스크 스냅샷 복사
+        Texture2D maskSrc = detector != null ? detector.LatestResultMaskSnapshot : null;
+        if (maskSrc != null)
+        {
+            var snap = new Texture2D(maskSrc.width, maskSrc.height, maskSrc.format, false);
+            snap.LoadRawTextureData(maskSrc.GetRawTextureData<byte>());
+            snap.Apply(false, false);
+            masks.Add(snap);
+        }
+        else
+        {
+            masks.Add(null);
+        }
+    }
+
+    void SaveSnapshots(List<Texture2D> inputs, List<Texture2D> masks)
+    {
+        string dir = GetOutputDir();
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            if (inputs[i] != null)
+            {
+                File.WriteAllBytes(Path.Combine(dir, $"{outputTag}_input_{i}.png"), inputs[i].EncodeToPNG());
+                Destroy(inputs[i]);
+            }
+            if (masks[i] != null)
+            {
+                File.WriteAllBytes(Path.Combine(dir, $"{outputTag}_mask_{i}.png"), masks[i].EncodeToPNG());
+                Destroy(masks[i]);
+            }
+        }
+        if (inputs.Count > 0)
+            Debug.Log($"[Bench] 스냅샷 {inputs.Count}장 저장: {dir}");
+    }
+
+    // ── 로봇 카메라 스크린샷 ─────────────────────────────────────────────
+
+    void SaveRobotCameraScreenshot()
+    {
+        // 1순위: 로봇 카메라 직접 참조
+        RenderTexture rt = robotCamera != null ? robotCamera.targetTexture : null;
+        // 2순위: 디텍터의 디버그 입력 텍스처
+        if (rt == null && detector != null)
+            rt = detector.DebugInputTexture;
+
+        if (rt == null)
+        {
+            Debug.LogWarning("[Bench] 로봇 카메라 텍스처 없음 — 스크린샷 생략");
+            return;
+        }
+
+        var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+        RenderTexture prev = RenderTexture.active;
+        RenderTexture.active = rt;
+        tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+        tex.Apply(false, false);
+        RenderTexture.active = prev;
+
+        string path = Path.Combine(GetOutputDir(), $"{outputTag}_robot_camera.png");
+        File.WriteAllBytes(path, tex.EncodeToPNG());
+        Destroy(tex);
+        Debug.Log($"[Bench] 로봇 카메라 스크린샷 저장: {path}");
+    }
+
+    // ── 결과 JSON 저장 ───────────────────────────────────────────────────
+
+    void SaveResults(float avgFps, float p1Fps, int hiccups, float maxMs, float avgGcKb, int frameCount)
+    {
+        int inferCount     = detector != null ? detector.SuccessfulInferenceCount : -1;
+        int failCount      = detector != null ? detector.FailedInferenceCount     : -1;
+        float lastInferMs  = detector != null ? detector.LastInferenceDurationMs  : -1f;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("{");
+        sb.AppendLine($"  \"tag\": \"{EscapeJson(outputTag)}\",");
+        sb.AppendLine($"  \"seed\": {seed},");
+        sb.AppendLine($"  \"warmupSeconds\": {warmupSeconds},");
+        sb.AppendLine($"  \"durationSeconds\": {durationSeconds},");
+        sb.AppendLine($"  \"frameCount\": {frameCount},");
+        sb.AppendLine($"  \"avgFps\": {avgFps:F2},");
+        sb.AppendLine($"  \"p1LowFps\": {p1Fps:F2},");
+        sb.AppendLine($"  \"hiccupCount\": {hiccups},");
+        sb.AppendLine($"  \"maxFrameMs\": {maxMs:F2},");
+        sb.AppendLine($"  \"avgGcKbPerFrame\": {avgGcKb:F2},");
+        sb.AppendLine($"  \"inferenceCount\": {inferCount},");
+        sb.AppendLine($"  \"inferenceFailCount\": {failCount},");
+        sb.AppendLine($"  \"lastInferenceDurationMs\": {lastInferMs:F2},");
+        sb.AppendLine($"  \"capturedAt\": \"{DateTime.UtcNow:o}\"");
+        sb.Append("}");
+
+        string dir  = GetOutputDir();
+        string path = Path.Combine(dir, $"{outputTag}.json");
+        File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+        Debug.Log($"[Bench] 결과 저장: {path}");
+    }
+
+    // ── 유틸리티 ─────────────────────────────────────────────────────────
+
+    string GetOutputDir()
+    {
+        string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "outputs", "perf"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    static string EscapeJson(string s)
+    {
+        return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    }
+}

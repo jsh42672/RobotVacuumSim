@@ -113,6 +113,7 @@ public sealed class RobotViewDatasetCaptureService
     private Texture2D groundTruthMaskTexture;
     private Texture2D segmentationMaskTexture;
     private int frameIndex;
+    private Color32[] resizeBuffer;
 
     public string SessionDirectory { get; }
     public Vector2Int ExportResolution => exportResolution;
@@ -409,17 +410,31 @@ public sealed class RobotViewDatasetCaptureService
 
         EnsureMaskTexture(ref target, width, height, textureName);
 
-        Color32[] sourcePixels = source.GetPixels32();
-        Color32[] resizedPixels = new Color32[width * height];
-        for (int y = 0; y < height; y++) {
-            int sourceY = Mathf.Clamp(Mathf.FloorToInt((y + 0.5f) * source.height / height), 0, source.height - 1);
-            for (int x = 0; x < width; x++) {
-                int sourceX = Mathf.Clamp(Mathf.FloorToInt((x + 0.5f) * source.width / width), 0, source.width - 1);
-                resizedPixels[y * width + x] = sourcePixels[sourceY * source.width + sourceX];
+        int resizeLen = width * height;
+        if (resizeBuffer == null || resizeBuffer.Length != resizeLen)
+            resizeBuffer = new Color32[resizeLen];
+
+        if (source.format == TextureFormat.RGBA32) {
+            var sourcePixels = source.GetRawTextureData<Color32>();
+            for (int y = 0; y < height; y++) {
+                int sourceY = Mathf.Clamp(Mathf.FloorToInt((y + 0.5f) * source.height / height), 0, source.height - 1);
+                for (int x = 0; x < width; x++) {
+                    int sourceX = Mathf.Clamp(Mathf.FloorToInt((x + 0.5f) * source.width / width), 0, source.width - 1);
+                    resizeBuffer[y * width + x] = sourcePixels[sourceY * source.width + sourceX];
+                }
+            }
+        } else {
+            Color32[] sourcePixels = source.GetPixels32();
+            for (int y = 0; y < height; y++) {
+                int sourceY = Mathf.Clamp(Mathf.FloorToInt((y + 0.5f) * source.height / height), 0, source.height - 1);
+                for (int x = 0; x < width; x++) {
+                    int sourceX = Mathf.Clamp(Mathf.FloorToInt((x + 0.5f) * source.width / width), 0, source.width - 1);
+                    resizeBuffer[y * width + x] = sourcePixels[sourceY * source.width + sourceX];
+                }
             }
         }
 
-        target.SetPixels32(resizedPixels);
+        target.SetPixels32(resizeBuffer);
         target.Apply(false, false);
         File.WriteAllBytes(path, target.EncodeToPNG());
     }

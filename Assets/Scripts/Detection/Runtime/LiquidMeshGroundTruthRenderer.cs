@@ -14,8 +14,10 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
     readonly List<Renderer> rendererBuffer = new List<Renderer>(16);
     bool warnedMissingShader;
     float lastRenderDebugLogTime = float.NegativeInfinity;
+    bool isReadbackPending;
+    bool readbackReady;
 
-    public Texture2D Render(Camera sourceCamera, int width, int height)
+    public Texture2D Render(Camera sourceCamera, int width, int height, bool logEnabled = false)
     {
         if (sourceCamera == null || width <= 0 || height <= 0) {
             Debug.LogWarning($"[GTMask] Skip render: invalid input camera={(sourceCamera != null)} size={width}x{height}");
@@ -53,16 +55,28 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
             cmd.Dispose();
         }
 
-        RenderTexture prev = RenderTexture.active;
-        RenderTexture.active = maskRenderTexture;
-        readbackTexture.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-        readbackTexture.Apply(false, false);
-        RenderTexture.active = prev;
+        // GPU 렌더는 같은 프레임에서 완료 — CPU readback만 비동기로 지연
+        if (!isReadbackPending) {
+            isReadbackPending = true;
+            int capturedW = width;
+            int capturedH = height;
+            AsyncGPUReadback.Request(maskRenderTexture, 0, TextureFormat.RGBA32, request => {
+                isReadbackPending = false;
+                if (request.hasError) return;
+                if (readbackTexture == null
+                    || readbackTexture.width  != capturedW
+                    || readbackTexture.height != capturedH) return;
+                readbackTexture.LoadRawTextureData(request.GetData<Color32>());
+                readbackTexture.Apply(false, false);
+                FlipTextureY(readbackTexture, capturedW, capturedH);
+                readbackReady = true;
+            });
+        }
 
-        FlipTextureY(readbackTexture, width, height);
-        LogRenderSummary(width, height);
+        if (logEnabled) LogRenderSummary(width, height);
 
-        return readbackTexture;
+        // 이전 프레임의 readback 결과를 즉시 반환 (첫 프레임은 null)
+        return readbackReady ? readbackTexture : null;
     }
 
     void CollectLiquidRenderers()
@@ -133,29 +147,55 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
         if (tex == null)
             return 0;
 
-        Color32[] pixels = tex.GetPixels32();
-        int count = 0;
-        for (int i = 0; i < pixels.Length; i++) {
-            if (pixels[i].a > 0)
-                count++;
+        // readbackTexture는 항상 RGBA32 (EnsureResources 참조) → 힙 할당 없는 NativeArray 경로
+        if (tex.format == TextureFormat.RGBA32) {
+            var pixels = tex.GetRawTextureData<Color32>();
+            int count = 0;
+            for (int i = 0; i < pixels.Length; i++) {
+                if (pixels[i].a > 0)
+                    count++;
+            }
+            return count;
         }
 
-        return count;
+        Color32[] pixelsFallback = tex.GetPixels32();
+        int countFallback = 0;
+        for (int i = 0; i < pixelsFallback.Length; i++) {
+            if (pixelsFallback[i].a > 0)
+                countFallback++;
+        }
+        return countFallback;
     }
 
     static void FlipTextureY(Texture2D tex, int width, int height)
     {
-        Color32[] pixels = tex.GetPixels32();
+        // readbackTexture는 항상 RGBA32 → NativeArray 인플레이스 반전 (Color32[] 배열 할당 없음)
+        if (tex.format == TextureFormat.RGBA32) {
+            var pixels = tex.GetRawTextureData<Color32>();
+            for (int y = 0; y < height / 2; y++) {
+                int rowA = y * width;
+                int rowB = (height - 1 - y) * width;
+                for (int x = 0; x < width; x++) {
+                    Color32 tmp = pixels[rowA + x];
+                    pixels[rowA + x] = pixels[rowB + x];
+                    pixels[rowB + x] = tmp;
+                }
+            }
+            tex.Apply(false, false);
+            return;
+        }
+
+        Color32[] pixelsFallback = tex.GetPixels32();
         for (int y = 0; y < height / 2; y++) {
             int rowA = y * width;
             int rowB = (height - 1 - y) * width;
             for (int x = 0; x < width; x++) {
-                Color32 tmp = pixels[rowA + x];
-                pixels[rowA + x] = pixels[rowB + x];
-                pixels[rowB + x] = tmp;
+                Color32 tmp = pixelsFallback[rowA + x];
+                pixelsFallback[rowA + x] = pixelsFallback[rowB + x];
+                pixelsFallback[rowB + x] = tmp;
             }
         }
-        tex.SetPixels32(pixels);
+        tex.SetPixels32(pixelsFallback);
         tex.Apply(false, false);
     }
 
@@ -181,6 +221,8 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
 
     public void Dispose()
     {
+        isReadbackPending = false;
+        readbackReady = false;
         DestroyObject(maskMaterial);
         maskMaterial = null;
         DestroyObject(maskRenderTexture, releaseRT: true);

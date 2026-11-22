@@ -61,7 +61,7 @@ public sealed class RobotViewGroundTruthAnalyzer : IDisposable
     private float liquidCacheTime = -999f;
     private const float LiquidCacheTtl = 1.0f; // 1초마다 갱신 (씬 변경 대응)
 
-    public RobotViewAnalysisResult Analyze(Camera robotCamera, RenderTexture sourceTexture)
+    public RobotViewAnalysisResult Analyze(Camera robotCamera, RenderTexture sourceTexture, bool logEnabled = false)
     {
         RobotViewAnalysisResult result = new RobotViewAnalysisResult();
         if (robotCamera == null || sourceTexture == null) {
@@ -73,7 +73,7 @@ public sealed class RobotViewGroundTruthAnalyzer : IDisposable
         result.width = width;
         result.height = height;
 
-        result.maskTexture = meshRenderer.Render(robotCamera, width, height);
+        result.maskTexture = meshRenderer.Render(robotCamera, width, height, logEnabled);
 
         GameObject[] liquidObjects = FindTaggedLiquidObjects();
         for (int i = 0; i < liquidObjects.Length; i++) {
