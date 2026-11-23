@@ -92,6 +92,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public RobotViewInputDebugStats LastInputDebugStats => lastInputDebugStats;
     public RobotViewAnalysisResult LatestGroundTruthForLatestResult => latestGroundTruthForLatestResult;
     public Texture2D LatestResultMaskSnapshot => latestResultMaskSnapshot;
+    // 가장 최근 GT readback이 완료된 Unity 프레임 번호 (-1 = 아직 없음)
+    public int LastGTReadbackFrame => groundTruthAnalyzer.LastGTReadbackFrame;
     public bool HasBestMetrics => hasBestMetrics;
     public RobotViewSegmentationMetrics BestMetrics => bestMetrics;
     public bool HasAccumulatedMetrics => accumulatedMetricsFrameCount > 0;

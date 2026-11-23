@@ -1,0 +1,159 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &5411869114737627012
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 8882721368260957368}
+  - component: {fileID: 928397199771754082}
+  - component: {fileID: 4894363108846705409}
+  m_Layer: 0
+  m_Name: LiquidMesh
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &8882721368260957368
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5411869114737627012}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0.7071068, y: 0, z: 0, w: 0.7071068}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 924910857994784681}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!33 &928397199771754082
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5411869114737627012}
+  m_Mesh: {fileID: 10210, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!23 &4894363108846705409
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5411869114737627012}
+  m_Enabled: 1
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 3785c60781ebec84c86ba83cb417e875, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 1
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!1 &6195722230939100403
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 924910857994784681}
+  - component: {fileID: 7771326911759800082}
+  m_Layer: 0
+  m_Name: FlatLiquid_Cola
+  m_TagString: Liquid
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &924910857994784681
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6195722230939100403}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 8882721368260957368}
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &7771326911759800082
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6195722230939100403}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c5474cb41e9c000439d2b02210e9f550, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FlatLiquidController
+  liquidType: 1
+  maskTextures:
+  - {fileID: 2800000, guid: b28c3515f508c264f83c1e08c2357a79, type: 3}
+  - {fileID: 2800000, guid: fa7b06d20f6f3524d8e70c118c49eedd, type: 3}
+  - {fileID: 2800000, guid: 7a787c8c688dd9c4b87f4d5eaec3aa80, type: 3}
+  - {fileID: 2800000, guid: f004caa9cdcc6f34dab269ffcf93e5d3, type: 3}
+  - {fileID: 2800000, guid: 5322b143327068149aedf4bd3038a7d2, type: 3}
+  - {fileID: 2800000, guid: 83898a1131a7d1643ba4309fc555800c, type: 3}
+  - {fileID: 2800000, guid: 2f2171b42984c2d4d93ebb27250393fa, type: 3}
+  - {fileID: 2800000, guid: cb2706a12b8d4f3478410ffba4e58286, type: 3}
+  - {fileID: 2800000, guid: 27cb76dd350b5944dbc6290333741165, type: 3}
+  - {fileID: 2800000, guid: 751e9d39926b7464d94b60527ae75aac, type: 3}
+  - {fileID: 2800000, guid: 3f04aa29d11413c4fa39246abb972397, type: 3}
+  - {fileID: 2800000, guid: 78c139fafb39b3b4eaa0c857a481b6f9, type: 3}
+  - {fileID: 2800000, guid: cd035ea1a2e657a45add7cb3b044dc99, type: 3}
+  - {fileID: 2800000, guid: e2c928e69e387ee4282870a5d7e409f2, type: 3}
+  - {fileID: 2800000, guid: 5d8a821ccba3c8a4fac1ad1c3513a975, type: 3}
+  - {fileID: 2800000, guid: e7e5293b113a63c41b4fc8b3f63da713, type: 3}
+  - {fileID: 2800000, guid: 2731ff6be0fc95f4bafacf515ef59ee0, type: 3}
+  - {fileID: 2800000, guid: 6887e56baeb0614459cfb6a1a63bd10d, type: 3}
+  - {fileID: 2800000, guid: ec52f66ece8754246bcec8aef71141e4, type: 3}
+  - {fileID: 2800000, guid: a50ce2971c0f0704697956dba488b0aa, type: 3}

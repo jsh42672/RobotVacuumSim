@@ -8,14 +8,23 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
     const string LiquidTag = "Liquid";
     const string ShaderName = "Hidden/LiquidGroundTruthMask";
 
+    static readonly int GTMaskTexId  = Shader.PropertyToID("_GTMaskTex");
+    static readonly int GTUseMaskId  = Shader.PropertyToID("_GTUseMask");
+    static readonly int MaskTexId    = Shader.PropertyToID("_MaskTex");
+
     Material maskMaterial;
     RenderTexture maskRenderTexture;
     Texture2D readbackTexture;
-    readonly List<Renderer> rendererBuffer = new List<Renderer>(16);
+    readonly List<Renderer> rendererBuffer    = new List<Renderer>(16);
+    // 플랫 액체 렌더러: (Renderer, 마스크 텍스처) 쌍
+    readonly List<(Renderer r, Texture mask)> flatRenderers = new List<(Renderer, Texture)>(8);
     bool warnedMissingShader;
     float lastRenderDebugLogTime = float.NegativeInfinity;
     bool isReadbackPending;
     bool readbackReady;
+
+    // 가장 최근에 readback이 완료된 Unity 프레임 번호 (-1 = 아직 없음)
+    public int LastReadbackFrame { get; private set; } = -1;
 
     public Texture2D Render(Camera sourceCamera, int width, int height, bool logEnabled = false)
     {
@@ -41,6 +50,8 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
                 GL.GetGPUProjectionMatrix(sourceCamera.projectionMatrix, true)
             );
 
+            // ── Metaball 렌더러: 마스크 없이 흰색 전체 ──────────────────────────
+            cmd.SetGlobalFloat(GTUseMaskId, 0f);
             foreach (Renderer r in rendererBuffer) {
                 if (r == null || !r.enabled || !r.gameObject.activeInHierarchy)
                     continue;
@@ -48,6 +59,22 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
                 for (int sm = 0; sm < subCount; sm++)
                     cmd.DrawRenderer(r, maskMaterial, sm, 0);
             }
+
+            // ── FlatLiquid 렌더러: 마스크 텍스처로 클립 ─────────────────────────
+            foreach ((Renderer r, Texture mask) in flatRenderers) {
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy)
+                    continue;
+                if (mask != null) {
+                    cmd.SetGlobalTexture(GTMaskTexId, mask);
+                    cmd.SetGlobalFloat(GTUseMaskId, 1f);
+                } else {
+                    cmd.SetGlobalFloat(GTUseMaskId, 0f);
+                }
+                int subCount = GetSubMeshCount(r);
+                for (int sm = 0; sm < subCount; sm++)
+                    cmd.DrawRenderer(r, maskMaterial, sm, 0);
+            }
+            cmd.SetGlobalFloat(GTUseMaskId, 0f);
 
             Graphics.ExecuteCommandBuffer(cmd);
         }
@@ -70,6 +97,7 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
                 readbackTexture.Apply(false, false);
                 FlipTextureY(readbackTexture, capturedW, capturedH);
                 readbackReady = true;
+                LastReadbackFrame = Time.frameCount;
             });
         }
 
@@ -82,14 +110,27 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
     void CollectLiquidRenderers()
     {
         rendererBuffer.Clear();
+        flatRenderers.Clear();
         try {
             GameObject[] liquidObjects = GameObject.FindGameObjectsWithTag(LiquidTag);
             foreach (GameObject go in liquidObjects) {
                 if (go == null || !go.activeInHierarchy) continue;
                 Renderer[] renderers = go.GetComponentsInChildren<Renderer>(false);
                 foreach (Renderer r in renderers) {
-                    if (r != null && r.enabled)
+                    if (r == null || !r.enabled) continue;
+
+                    // FlatLiquidController가 있으면 별도 목록에 마스크와 함께 보관
+                    FlatLiquidController flatCtrl = r.GetComponentInParent<FlatLiquidController>();
+                    if (flatCtrl != null) {
+                        // RandomizeMask가 r.material로 인스턴스를 만들어 두었으므로
+                        // sharedMaterial에서 현재 마스크를 읽는다.
+                        Texture mask = r.sharedMaterial != null
+                            ? r.sharedMaterial.GetTexture(MaskTexId)
+                            : null;
+                        flatRenderers.Add((r, mask));
+                    } else {
                         rendererBuffer.Add(r);
+                    }
                 }
             }
         }
@@ -139,7 +180,7 @@ public sealed class LiquidMeshGroundTruthRenderer : IDisposable
 
         lastRenderDebugLogTime = now;
         int paintedPixels = CountPaintedPixels(readbackTexture);
-        Debug.Log($"[GTMask] Rendered size={width}x{height} renderers={rendererBuffer.Count} paintedPixels={paintedPixels} shaderReady={(maskMaterial != null)}");
+        Debug.Log($"[GTMask] Rendered size={width}x{height} metaball={rendererBuffer.Count} flat={flatRenderers.Count} paintedPixels={paintedPixels} shaderReady={(maskMaterial != null)}");
     }
 
     static int CountPaintedPixels(Texture2D tex)

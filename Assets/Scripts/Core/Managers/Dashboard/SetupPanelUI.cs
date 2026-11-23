@@ -162,6 +162,7 @@ public class SetupPanelUI : MonoBehaviour
     bool  fixedColorTemperatureEnabled;
     float fixedColorTemperatureK = 5000f;
     GameObject[] cachedLiquidPrefabs;
+    public LiquidManager.LiquidStyle configuredLiquidStyle = LiquidManager.LiquidStyle.Flat;
 
     // ?? Unity ?쇱씠?꾩궗?댄겢 ?????????????????????????????????????????????
     void Awake()
@@ -897,6 +898,7 @@ public class SetupPanelUI : MonoBehaviour
             liquidRandomizer.SetAllowedTypes(
                 water: IsLiquidTypeSelected(0),
                 cola:  IsLiquidTypeSelected(1));
+            liquidRandomizer.SetLiquidStyle(configuredLiquidStyle);
         }
         if (simulationManager != null && simulationManager.liquidRandomizer != null
             && simulationManager.liquidRandomizer != liquidRandomizer) {
@@ -906,6 +908,7 @@ public class SetupPanelUI : MonoBehaviour
             simulationManager.liquidRandomizer.SetAllowedTypes(
                 water: IsLiquidTypeSelected(0),
                 cola:  IsLiquidTypeSelected(1));
+            simulationManager.liquidRandomizer.SetLiquidStyle(configuredLiquidStyle);
         }
         if (furnitureRandomizer != null) {
             furnitureRandomizer.furnitureCount    = configuredFurnitureCount;

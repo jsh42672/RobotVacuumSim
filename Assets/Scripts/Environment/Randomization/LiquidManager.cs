@@ -4,10 +4,17 @@ using UnityEngine.AI;
 
 public class LiquidManager : MonoBehaviour
 {
+    public enum LiquidStyle { Metaball, Flat }
+
     [Header("Liquid Prefabs")]
     [Tooltip("각 프리팹이 하나의 형태 변형입니다. 스폰 시 랜덤 선택됩니다.\n" +
              "새 형태 추가 = 프리팹 하나 더 만들어서 배열에 추가.")]
     public GameObject[] liquidPrefabs;
+
+    [Header("Liquid Style")]
+    [Tooltip("Metaball: 기존 메타볼 액체만. Flat: 플랫 셰이더 액체만.\n" +
+             "SetLiquidStyle() 또는 liquidStyle 필드를 코드에서 직접 설정 가능.")]
+    public LiquidStyle liquidStyle = LiquidStyle.Flat;
 
     [Header("Liquid Type Selection")]
     [Tooltip("스폰 시 허용할 액체 종류를 선택합니다.\n" +
@@ -107,6 +114,13 @@ public class LiquidManager : MonoBehaviour
             return;
         }
 
+        GameObject[] activePrefabs = FilterPrefabsByStyle(liquidPrefabs, liquidStyle);
+        if (activePrefabs.Length == 0)
+        {
+            Debug.LogWarning($"[LiquidManager] No prefabs match liquidStyle={liquidStyle}. Check liquidPrefabs array.");
+            return;
+        }
+
         var allowedPresets = BuildAllowedPresets();
 
         liquidCountMin = Mathf.Clamp(liquidCountMin, 1, 30);
@@ -135,7 +149,7 @@ public class LiquidManager : MonoBehaviour
                 continue;
             }
 
-            GameObject prefab = liquidPrefabs[Random.Range(0, liquidPrefabs.Length)];
+            GameObject prefab = activePrefabs[Random.Range(0, activePrefabs.Length)];
             float yaw = Random.Range(0f, 360f);
             Quaternion rotation = Quaternion.Euler(0f, yaw, 0f) * prefab.transform.rotation;
 
@@ -174,7 +188,7 @@ public class LiquidManager : MonoBehaviour
 
         string mode = spawnOnNavPath ? "NavPath" : "Random";
         Debug.Log($"[LiquidManager] Spawned {_spawned.Count}/{count} liquids. " +
-                  $"Mode: {mode} | Presets: {string.Join(", ", allowedPresets)}");
+                  $"Mode: {mode} | Style: {liquidStyle} | Presets: {string.Join(", ", allowedPresets)}");
     }
 
     // ── 랜덤 배치 (기존 방식) ─────────────────────────────────────────────────
@@ -505,6 +519,25 @@ public class LiquidManager : MonoBehaviour
             (list[i], list[j]) = (list[j], list[i]);
         }
     }
+
+    // ── LiquidStyle 필터 ──────────────────────────────────────────────────────
+
+    /// <summary>liquidStyle에 따라 프리팹 배열을 필터링합니다.</summary>
+    private static GameObject[] FilterPrefabsByStyle(GameObject[] prefabs, LiquidStyle style)
+    {
+        var result = new List<GameObject>();
+        foreach (var p in prefabs)
+        {
+            if (p == null) continue;
+            bool isFlat = p.GetComponent<FlatLiquidController>() != null;
+            if (style == LiquidStyle.Flat    &&  isFlat) result.Add(p);
+            if (style == LiquidStyle.Metaball && !isFlat) result.Add(p);
+        }
+        return result.ToArray();
+    }
+
+    /// <summary>코드/벤치마크/대시보드에서 스타일을 설정합니다.</summary>
+    public void SetLiquidStyle(LiquidStyle style) => liquidStyle = style;
 
     // ── FlatLiquid 헬퍼 ───────────────────────────────────────────────────────
 

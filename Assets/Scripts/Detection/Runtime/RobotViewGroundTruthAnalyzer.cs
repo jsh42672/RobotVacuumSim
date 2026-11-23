@@ -116,6 +116,9 @@ public sealed class RobotViewGroundTruthAnalyzer : IDisposable
         return result;
     }
 
+    // 가장 최근 GT readback이 완료된 Unity 프레임 번호 (-1 = 아직 없음)
+    public int LastGTReadbackFrame => meshRenderer.LastReadbackFrame;
+
     public void InvalidateLiquidCache() => liquidCacheTime = -999f;
 
     public void Dispose()

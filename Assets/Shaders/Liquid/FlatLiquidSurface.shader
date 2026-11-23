@@ -26,6 +26,8 @@ Shader "Custom/FlatLiquidSurface"
         _EdgeWidth      ("Edge Highlight Width", Range(0.001, 0.05)) = 0.012
         // 메니스커스 외부 기울기 (0=없음, 1=강하게)
         _MeniscusTilt   ("Meniscus Tilt",        Range(0, 2.0))  = 0.65
+        // GT 모드: 1=마스크 범위를 흰색 솔리드로 출력 (세그멘테이션 어노테이션용)
+        [Toggle] _GTMode        ("GT Mode (white mask)", Float) = 0
         // 디버그: 1=OpaqueTexture 원본만 출력
         [Toggle] _DebugOpaqueOnly ("Debug: Opaque Only", Float) = 0
         [HideInInspector] _ZOffset ("Z Offset", Float) = 0
@@ -81,6 +83,7 @@ Shader "Custom/FlatLiquidSurface"
                 float  _EdgeWidth;
                 float  _MeniscusTilt;
                 float  _UseMaskTex;
+                float  _GTMode;
                 float  _DebugOpaqueOnly;
             CBUFFER_END
 
@@ -140,6 +143,10 @@ Shader "Custom/FlatLiquidSurface"
                 // ── 마스크 ────────────────────────────────────────────
                 float maskAlpha = SAMPLE_TEXTURE2D(_MaskTex, sampler_MaskTex, input.uv).r;
                 clip(maskAlpha - 0.02);
+
+                // ── GT 모드: 세그멘테이션 어노테이션 흰색 출력 ───────
+                if (_GTMode > 0.5)
+                    return half4(1.0, 1.0, 1.0, 1.0);
 
                 // ── 화면 UV ──────────────────────────────────────────
                 float2 screenUV = input.screenPos.xy / input.screenPos.w;
