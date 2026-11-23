@@ -140,20 +140,33 @@ public class LiquidManager : MonoBehaviour
             Quaternion rotation = Quaternion.Euler(0f, yaw, 0f) * prefab.transform.rotation;
 
             GameObject spawned = Instantiate(prefab, spawnPosition, rotation, liquidParent);
-
-            float scl = Random.Range(Mathf.Min(scaleMin, scaleMax), Mathf.Max(scaleMin, scaleMax));
-            Vector3 origScale = spawned.transform.localScale;
-            spawned.transform.localScale = new Vector3(origScale.x * scl, origScale.y, origScale.z * scl);
-
-            if (spawnOnNavPath)
-                AlignLiquidVisualCenterToPath(spawned, spawnPosition);
-
             spawned.tag = "Liquid";
 
-            ApplyRandomPreset(spawned, allowedPresets);
+            if (spawned.TryGetComponent(out FlatLiquidController flatCtrl))
+            {
+                // ── FlatLiquid 처리 ───────────────────────────────────
+                flatCtrl.liquidType = PickFlatLiquidType();
+                var sysRng = new System.Random(Random.Range(int.MinValue, int.MaxValue));
+                flatCtrl.RandomizeMask(sysRng);
+                flatCtrl.RandomizeTransform(sysRng);
+                if (flatCtrl.liquidType == FlatLiquidController.LiquidType.Cola)
+                    SetFlatLiquidColaTint(spawned);
+            }
+            else
+            {
+                // ── 기존 Metaball 처리 ────────────────────────────────
+                float scl = Random.Range(Mathf.Min(scaleMin, scaleMax), Mathf.Max(scaleMin, scaleMax));
+                Vector3 origScale = spawned.transform.localScale;
+                spawned.transform.localScale = new Vector3(origScale.x * scl, origScale.y, origScale.z * scl);
 
-            if (spawned.TryGetComponent(out MetaballLiquidFloorContact floorContact))
-                floorContact.ContactOffset = floorSinkOffset;
+                if (spawnOnNavPath)
+                    AlignLiquidVisualCenterToPath(spawned, spawnPosition);
+
+                ApplyRandomPreset(spawned, allowedPresets);
+
+                if (spawned.TryGetComponent(out MetaballLiquidFloorContact floorContact))
+                    floorContact.ContactOffset = floorSinkOffset;
+            }
 
             _spawned.Add(spawned);
             placedPositions.Add(spawnPosition);
@@ -492,6 +505,30 @@ public class LiquidManager : MonoBehaviour
             (list[i], list[j]) = (list[j], list[i]);
         }
     }
+
+    // ── FlatLiquid 헬퍼 ───────────────────────────────────────────────────────
+
+    private FlatLiquidController.LiquidType PickFlatLiquidType()
+    {
+        var types = new System.Collections.Generic.List<FlatLiquidController.LiquidType>();
+        if (allowWater) types.Add(FlatLiquidController.LiquidType.Water);
+        if (allowCola)  types.Add(FlatLiquidController.LiquidType.Cola);
+        if (types.Count == 0) return FlatLiquidController.LiquidType.Water;
+        return types[Random.Range(0, types.Count)];
+    }
+
+    private static readonly int LiquidColorId   = Shader.PropertyToID("_LiquidColor");
+    private static readonly int DarkenAmountId   = Shader.PropertyToID("_DarkenAmount");
+
+    private void SetFlatLiquidColaTint(GameObject go)
+    {
+        var r = go.GetComponentInChildren<Renderer>();
+        if (r == null) return;
+        r.material.SetColor(LiquidColorId,  new Color(0.35f, 0.18f, 0.05f, 1f));
+        r.material.SetFloat(DarkenAmountId, 0.90f);
+    }
+
+    // ── Metaball 헬퍼 ─────────────────────────────────────────────────────────
 
     private void ApplyRandomPreset(
         GameObject spawned,
