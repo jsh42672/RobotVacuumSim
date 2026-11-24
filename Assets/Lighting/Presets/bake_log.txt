@@ -1,0 +1,8 @@
+11:32:29 원본: floor=FineGraniteThinTile_Albedo wall=Wall2_Mat ceil=Wall_Mat ambient=Flat/0.90 skybox=Default-Skybox
+11:32:31 Room4: 조명 4+1, 프로브 144, 반사 4x3x4, 품질 HQ → 베이크 시작
+11:32:48 Room4: 베이크 완료 0.3분, lightmaps=3, probes=144, 품질=HQ
+11:32:48 Room8: 조명 9+1, 프로브 576, 반사 8x3x8, 품질 HQ → 베이크 시작
+11:33:11 Room8: 베이크 완료 0.4분, lightmaps=2, probes=576, 품질=HQ
+11:33:12 Room12: 조명 9+1, 프로브 1156, 반사 12x3x12, 품질 HQ → 베이크 시작
+11:33:45 Room12: 베이크 완료 0.5분, lightmaps=2, probes=1156, 품질=HQ
+11:33:51 done: Room4 0.3분, lightmaps=3, probes=144, 품질=HQ | Room8 0.4분, lightmaps=2, probes=576, 품질=HQ | Room12 0.5분, lightmaps=2, probes=1156, 품질=HQ

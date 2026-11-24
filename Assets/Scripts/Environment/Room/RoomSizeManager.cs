@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Unity.AI.Navigation;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
 
 /// <summary>
 /// 방 크기를 동적으로 변경하고 관련 시스템에 반영합니다.
@@ -44,6 +45,19 @@ public class RoomSizeManager : MonoBehaviour
     public Transform editModePreviewCamera;  // RobotView_EditModePreviewCamera
     public Transform robotTransform;         // Robot Transform
 
+    // ── 베이크된 방 씬 (Room4/Room8/Room12, additive) ───────────────────
+    [Header("Baked Room Scenes")]
+    [Tooltip("Play 중 방 크기별 베이크 씬을 additive 로 불러와 라이트맵·Light Probe·반사 프로브를 사용. " +
+             "MainScene 의 방 구조는 물리·NavMesh 용으로 남고 화면에서는 숨김. 천장 조명·Fill 은 베이크됨(실시간 끔).")]
+    public bool useBakedRoomScenes = true;
+    public string roomScenePrefix = "Room";
+
+    string loadedRoomScene;
+    string pendingRoomScene;
+    public bool IsBakedRoomActive => !string.IsNullOrEmpty(loadedRoomScene);
+    public bool IsRoomScenePending => !string.IsNullOrEmpty(pendingRoomScene);
+    public string LoadedRoomScene => loadedRoomScene;
+
     // 런타임에 동적으로 생성된 천장 조명 목록
     private readonly List<GameObject> _dynLightObjects = new List<GameObject>();
 
@@ -78,7 +92,9 @@ public class RoomSizeManager : MonoBehaviour
     void Awake()
     {
         // Inspector 미할당 시 Lights 자식에서 Spot/Fill 조명 자동 탐색
-        if (lightsRoot != null && (ceilingLights == null || ceilingLights.Length == 0))
+        // 씬에 null 만 든 배열로 저장된 경우도 비어 있는 것으로 보고 자동 탐색
+        bool noLights = ceilingLights == null || System.Array.TrueForAll(ceilingLights, l => l == null);
+        if (lightsRoot != null && noLights)
         {
             var all = lightsRoot.GetComponentsInChildren<Light>();
             var spots = new List<Light>();
@@ -166,6 +182,8 @@ public class RoomSizeManager : MonoBehaviour
             ceiling.localRotation = Quaternion.Euler(0f, 90f, 90f);
         }
 
+        if (BakedRoomsEnabled) RequestRoomScene((int)S);
+
         // 연관 시스템 업데이트 ──────────────────────────────────────────
         UpdateRobotPosition();
         UpdateLights(S);
@@ -213,6 +231,10 @@ public class RoomSizeManager : MonoBehaviour
         }
         _dynLightObjects.Clear();
 
+        // 베이크 방 씬 사용 시: 천장 조명·Fill 은 방 씬에 Baked 로 들어 있음 → 실시간 조명 생성 안 함.
+        // 실시간 그림자 조명은 Key 스팟 1개만 남김.
+        bool baked = BakedRoomsEnabled;
+
         // ── N×N 그리드 생성 ─────────────────────────────────────────
         //   4×4  → 2×2 (간격 S/3)
         //   8×8  → 2×2 (간격 S/3)
@@ -223,7 +245,7 @@ public class RoomSizeManager : MonoBehaviour
         lightRange      = Mathf.Max(3.2f, step * 2.15f);
         float intensity = S <= 4f ? 0.85f : S < 10f ? 0.78f : 0.68f;
 
-        for (int row = 0; row < N; row++)
+        for (int row = 0; row < N && !baked; row++)
         {
             for (int col = 0; col < N; col++)
             {
@@ -282,7 +304,11 @@ public class RoomSizeManager : MonoBehaviour
                 }
                 else if (nm == "RealtimeSpot_Fill")
                 {
-                    lt.gameObject.SetActive(true);
+                    // 베이크 방 씬에 BakedSpot_Fill 로 들어 있음 → 실시간 Fill 은 끔 (LightingManager 가 다시 켜지 않도록 표시)
+                    var marker = lt.GetComponent<BakedRoomReplacedLight>();
+                    if (baked && marker == null) lt.gameObject.AddComponent<BakedRoomReplacedLight>();
+                    else if (!baked && marker != null) Destroy(marker);
+                    lt.gameObject.SetActive(!baked);
                     lt.transform.localPosition = spotFillPos;
                     lt.range = lightRange;
                 }
@@ -293,6 +319,60 @@ public class RoomSizeManager : MonoBehaviour
 
         Debug.Log($"[RoomSizeManager] 조명 그리드 {N}×{N} 생성 " +
                   $"(step={step:F1}, range={lightRange:F1}, areaW={areaW:F1})");
+    }
+
+    // ── 베이크 방 씬 로드 ─────────────────────────────────────────────────
+    bool BakedRoomsEnabled => useBakedRoomScenes && Application.isPlaying;
+
+    public static string RoomSceneName(string prefix, int size) => prefix + size;
+
+    void RequestRoomScene(int size)
+    {
+        string sceneName = RoomSceneName(roomScenePrefix, size);
+        if (sceneName == loadedRoomScene || sceneName == pendingRoomScene) return;
+        if (!Application.CanStreamedLevelBeLoaded(sceneName))
+        {
+            Debug.LogWarning($"[RoomSizeManager] 베이크 방 씬 '{sceneName}' 없음(Build Settings 확인) → 실시간 방 사용");
+            return;
+        }
+        pendingRoomScene = sceneName;
+        var op = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Additive);
+        op.completed += _ => OnRoomSceneLoaded(sceneName);
+    }
+
+    void OnRoomSceneLoaded(string sceneName)
+    {
+        if (pendingRoomScene != sceneName)
+        {
+            // 로드 중에 다른 크기가 요청됨 → 이 씬은 버림
+            SceneManager.UnloadSceneAsync(sceneName);
+            return;
+        }
+        pendingRoomScene = null;
+
+        // 이전 방 씬 해제 (미러 소유권 때문에 새 방 바인딩 전에 해제 요청)
+        string previous = loadedRoomScene;
+        Scene scene = SceneManager.GetSceneByName(sceneName);
+        Transform office = floorPlane != null ? floorPlane.parent : null;
+        int bound = 0;
+        foreach (var root in scene.GetRootGameObjects())
+        {
+            foreach (var mirror in root.GetComponentsInChildren<RoomVisualMirror>(true))
+            {
+                Transform src = office != null ? office.Find(mirror.sourceName) : null;
+                var srcRenderer = src != null ? src.GetComponent<Renderer>() : null;
+                if (srcRenderer != null) { mirror.Bind(srcRenderer); bound++; }
+                else Debug.LogWarning($"[RoomSizeManager] 미러 원본 없음: {mirror.sourceName}");
+            }
+        }
+        LightProbes.TetrahedralizeAsync();
+        loadedRoomScene = sceneName;
+        if (!string.IsNullOrEmpty(previous) && previous != sceneName)
+        {
+            var unload = SceneManager.UnloadSceneAsync(previous);
+            if (unload != null) unload.completed += _ => LightProbes.TetrahedralizeAsync();
+        }
+        Debug.Log($"[RoomSizeManager] 베이크 방 씬 적용: {sceneName} (미러 {bound}개)");
     }
 
     static void DestroyLightObject(GameObject go)
@@ -398,3 +478,6 @@ public class RoomSizeManager : MonoBehaviour
     [ContextMenu("Apply 12x12")]
     public void ApplyLarge() => ApplySize(RoomSize.Large12x12);
 }
+
+/// <summary>베이크 방 씬이 대체한 실시간 조명 표시. LightingManager 는 이 조명을 켜지 않는다.</summary>
+public sealed class BakedRoomReplacedLight : MonoBehaviour { }

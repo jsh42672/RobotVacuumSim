@@ -620,6 +620,12 @@ public class LightingManager : MonoBehaviour
                 continue;
             }
 
+            // 베이크 방 씬이 대체한 조명(Fill 등)은 켜지 않음
+            if (lightComponent.GetComponent<BakedRoomReplacedLight>() != null) {
+                lightComponent.gameObject.SetActive(false);
+                continue;
+            }
+
             float ratio = i < realtimeLightBaseIntensities.Count ? realtimeLightBaseIntensities[i] / maxBaseIntensity : 1f;
             lightComponent.gameObject.SetActive(true);
             lightComponent.enabled = true;
