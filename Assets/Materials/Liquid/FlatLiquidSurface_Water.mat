@@ -29,30 +29,40 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _NormalMap:
-        m_Texture: {fileID: 0}
-        m_Scale: {x: 1, y: 1}
+        m_Texture: {fileID: 2800000, guid: 6095bb0344f4a09448154cb60ccb3d63, type: 3}
+        m_Scale: {x: 6, y: 6}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _DarkenAmount: 0.45
+    - _DarkenAmount: 0.08
     - _DebugOpaqueOnly: 0
     - _EdgeFade: 0.12
-    - _EdgeHighlight: 0.2
+    - _EdgeHighlight: 0
     - _EdgeWidth: 0.012
     - _FresnelF0: 0.02
     - _GTMode: 0
-    - _MeniscusTilt: 0.65
-    - _NormalStrength: 0.08
+    - _GlintStrength: 0.05
+    - _GlintThreshold: 20
+    - _MeniscusTilt: 0
+    - _NormalStrength: 0.3
     - _Opacity: 0.92
+    - _ReflectionBlur: 3
+    - _ReflectionContrast: 0.5
     - _ReflectionDistort: 0.015
-    - _ReflectionMin: 0.15
-    - _ReflectionStrength: 2.5
+    - _ReflectionMin: 0.03
+    - _ReflectionStrength: 1
+    - _RefractionStrength: 0.006
+    - _RimBrightness: 2.5
+    - _RimPx: 3
+    - _RimTilt: 1.5
     - _Smoothness: 0.93
+    - _SpecLightSmooth: 0.95
+    - _SpecLightStrength: 3
     - _SpecularStrength: 1.2
     - _UseMaskTex: 1
     - _ZOffset: 0
     m_Colors:
-    - _LiquidColor: {r: 0.95, g: 0.97, b: 1, a: 1}
+    - _LiquidColor: {r: 1, g: 1, b: 1, a: 1}
     - _ReflectionTint: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

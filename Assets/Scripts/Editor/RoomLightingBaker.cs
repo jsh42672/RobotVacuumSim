@@ -72,6 +72,7 @@ public static class RoomLightingBaker
         log.Clear(); results.Clear();
         EditorSceneManager.SaveOpenScenes();
         EnsureFolder("Assets", "Lighting"); EnsureFolder("Assets/Lighting", "Presets"); EnsureFolder("Assets/Scenes", "Rooms");
+        fixtureMat = null;
         var main = EditorSceneManager.OpenScene(MainScenePath, OpenSceneMode.Single);
         src = ReadSource(main);
         if (src == null) { Status = "error: 원본 읽기 실패"; return; }
@@ -211,6 +212,7 @@ public static class RoomLightingBaker
             var l = go.AddComponent<Light>();
             l.type = LightType.Point; l.range = range; l.intensity = ceilI * BakedLightBoost; l.color = new Color(0.97f, 0.97f, 0.96f);
             l.shadows = LightShadows.Soft; l.shapeRadius = 0.08f; l.lightmapBakeType = LightmapBakeType.Baked;
+            MakeFixture(lights, go.transform.position);
         }
         {
             var go = new GameObject("BakedSpot_Fill");
@@ -262,6 +264,34 @@ public static class RoomLightingBaker
             results[S] = "bake start failed";
             NextSize();
         }
+    }
+
+    // 발광 천장 조명 기구(원판). GI 기여 없음(라이트맵 영향 X), 반사 프로브·Planar Reflection 에 밝은 점으로 보임
+    public const float FixtureEmission = 60f;
+    static Material fixtureMat;
+    static void MakeFixture(Transform parent, Vector3 lightPos)
+    {
+        if (fixtureMat == null)
+        {
+            string path = PresetDir + "/CeilingFixture_Emissive.mat";
+            fixtureMat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (fixtureMat == null) { fixtureMat = new Material(Shader.Find("Universal Render Pipeline/Lit")); AssetDatabase.CreateAsset(fixtureMat, path); }
+            fixtureMat.SetColor("_BaseColor", Color.white);
+            fixtureMat.EnableKeyword("_EMISSION");
+            fixtureMat.SetColor("_EmissionColor", new Color(1f, 0.98f, 0.94f) * FixtureEmission);
+            fixtureMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            EditorUtility.SetDirty(fixtureMat);
+        }
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
+        go.name = "CeilingFixture";
+        go.transform.SetParent(parent, false);
+        go.transform.position = new Vector3(lightPos.x, WorldWallH - 0.012f, lightPos.z);
+        go.transform.localScale = new Vector3(0.32f, 0.01f, 0.32f);
+        var r = go.GetComponent<MeshRenderer>();
+        r.sharedMaterial = fixtureMat;
+        r.shadowCastingMode = ShadowCastingMode.Off;
+        GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.ReflectionProbeStatic);
     }
 
     static void MakeCube(Transform parent, string name, Material mat, Vector3 lp, Vector3 ls, Quaternion lr)

@@ -366,6 +366,7 @@ public class RoomSizeManager : MonoBehaviour
             }
         }
         LightProbes.TetrahedralizeAsync();
+        PublishSpecLights(scene);
         loadedRoomScene = sceneName;
         if (!string.IsNullOrEmpty(previous) && previous != sceneName)
         {
@@ -373,6 +374,23 @@ public class RoomSizeManager : MonoBehaviour
             if (unload != null) unload.completed += _ => LightProbes.TetrahedralizeAsync();
         }
         Debug.Log($"[RoomSizeManager] 베이크 방 씬 적용: {sceneName} (미러 {bound}개)");
+    }
+
+    // 액체 셰이더 전용 스펙큘러 조명: 베이크된 천장 조명 위치를 전역 배열로 전달
+    // (실시간 조명을 추가하지 않으므로 바닥·가구 밝기에는 영향 없음. 물 표면 점 반짝임용)
+    public const int MaxSpecLights = 16;
+    static readonly int s_SpecLightPosId = Shader.PropertyToID("_SpecLightPos");
+    static readonly int s_SpecLightCountId = Shader.PropertyToID("_SpecLightCount");
+    static void PublishSpecLights(Scene scene)
+    {
+        var arr = new Vector4[MaxSpecLights];
+        int n = 0;
+        foreach (var root in scene.GetRootGameObjects())
+            foreach (var l in root.GetComponentsInChildren<Light>(true))
+                if (n < MaxSpecLights && l.name.StartsWith("CeilLight_"))
+                    arr[n++] = new Vector4(l.transform.position.x, l.transform.position.y, l.transform.position.z, l.intensity);
+        Shader.SetGlobalVectorArray(s_SpecLightPosId, arr);
+        Shader.SetGlobalFloat(s_SpecLightCountId, n);
     }
 
     static void DestroyLightObject(GameObject go)

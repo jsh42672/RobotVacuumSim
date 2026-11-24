@@ -50,7 +50,8 @@ public sealed class FloorPlanarReflection : MonoBehaviour
             if (reflRT != null) { reflRT.Release(); Destroy(reflRT); }
             reflRT = new RenderTexture(res, res, 24, RenderTextureFormat.ARGBHalf)
             {
-                name = "FloorPlanarReflRT", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, useMipMap = false
+                // 밉맵: 액체 셰이더가 거칠기만큼 흐린 반사를 읽음(_ReflectionBlur), 렌더 후 자동 생성
+                name = "FloorPlanarReflRT", filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp, useMipMap = true, autoGenerateMips = true
             };
             reflRT.Create();
         }

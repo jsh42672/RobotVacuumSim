@@ -35,6 +35,10 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     public string outputRoot = "outputs/eval_set";
     public int seedStart = 0;
     public int seedCount = 10;
+    [Tooltip("false = Metaball 생략(Empty·Flat 만). 사실감 지표 세트 등")]
+    public bool includeMetaball = true;
+    [Tooltip("true = Flat 액체를 물만 (콜라 제외)")]
+    public bool flatWaterOnly = false;
 
     [Header("Furniture (시야·반사에 보이도록)")]
     public FurnitureManager furnitureManager;
@@ -51,6 +55,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     public RenderQualityPreset qualityPreset = RenderQualityPreset.Offline;
 
     [Header("Capture Settings")]
+    [Tooltip("RGB PNG 를 sRGB 로 저장 (true, 11/24 a안). false = 예전 선형 값 저장")]
+    public bool saveSrgbPng = true;
     public int exportWidth  = 512;
     public int exportHeight = 512;
 
@@ -191,6 +197,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         yield return new WaitForSeconds(initWaitSeconds);
 
         if (!ResolveFloorKeys()) { running = false; yield break; }
+        if (flatWaterOnly && liquidManager != null) { liquidManager.allowWater = true; liquidManager.allowCola = false; }
         SnapshotLighting();
         if (robotCameraCtrl != null) robotCameraCtrl.ApplyQualityPreset(qualityPreset);
         if (furnitureManager == null) furnitureManager = FindAnyObjectByType<FurnitureManager>();
@@ -262,9 +269,13 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                         liquidRandState = UnityEngine.Random.state;
                         if (!pointOk) continue;
 
-                        yield return CalibrateScale(LiquidManager.LiquidStyle.Metaball,
-                            liquidWorldPos, liquidRandState, targetRatio, posePos, poseRot);
-                        mbCal = lastCalib;
+                        if (includeMetaball)
+                        {
+                            yield return CalibrateScale(LiquidManager.LiquidStyle.Metaball,
+                                liquidWorldPos, liquidRandState, targetRatio, posePos, poseRot);
+                            mbCal = lastCalib;
+                        }
+                        else mbCal = new CalibResult { ok = true };
                         // 마지막 시도는 Metaball 이 실패해도 Flat 을 같은 위치로 보정
                         // (그렇지 않으면 Flat 이 scale 0 → 빈 GT 로 캡처됨)
                         if (!mbCal.ok && attempt < MaxPlacementAttempts - 1) continue;
@@ -298,6 +309,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
                     // ── Metaball ──────────────────────────────────────────
                     if (!running) yield break;
+                    if (includeMetaball) {
                     UnityEngine.Random.state = liquidRandState;
                     PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Metaball, mbCal.scale);
                     BoostMetaballVisibility();
@@ -308,6 +320,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                         seed, poseIdx, posePos, poseRot,
                         liquidWorldPos, mbCal.scale, hasLiquid: true,
                         baseName + "_rgb.png", baseName + "_gt.png");
+                    }
 
                     // ── Flat ──────────────────────────────────────────────
                     if (!running) yield break;
@@ -471,7 +484,24 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             Destroy(rt);
         }
 
+        // 색공간(a안, 11/24): 로봇 카메라 RT 는 선형 값 → PNG 는 sRGB 로 인코딩해 저장 (모델 입력·실사 사진과 같은 공간)
+        if (saveSrgbPng) EncodeLinearToSrgbInPlace(captureRgbTex);
         File.WriteAllBytes(path, captureRgbTex.EncodeToPNG());
+    }
+
+    // 선형 8bit → sRGB 8bit (디텍터 convertLinearToSrgb 와 같은 변환, 룩업 테이블)
+    static byte[] s_LinToSrgb;
+    static void EncodeLinearToSrgbInPlace(Texture2D tex)
+    {
+        if (s_LinToSrgb == null)
+        {
+            s_LinToSrgb = new byte[256];
+            for (int i = 0; i < 256; i++)
+                s_LinToSrgb[i] = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.LinearToGammaSpace(i / 255f) * 255f), 0, 255);
+        }
+        var data = tex.GetRawTextureData<byte>();   // RGB24
+        for (int i = 0; i < data.Length; i++) data[i] = s_LinToSrgb[data[i]];
+        tex.Apply(false, false);
     }
 
     // ── GT 캡처: CommandBuffer 동기 렌더 + FlipY ─────────────────────────────

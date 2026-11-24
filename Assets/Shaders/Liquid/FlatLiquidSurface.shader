@@ -33,6 +33,17 @@ Shader "Custom/FlatLiquidSurface"
         _ReflectionDistort ("Reflection Distortion",      Range(0, 0.1))  = 0.015
         _ReflectionTint    ("Reflection Tint",            Color)          = (1, 1, 1, 1)
         _ReflectionMin     ("Reflection Min Weight",      Range(0, 1))    = 0.0
+        // 물 사실감(11/24): 기본값 = 기존 동작(콜라 유지). 물 머티리얼에서만 사용
+        _ReflectionBlur    ("Reflection Blur (mip)",      Range(0, 6))    = 0
+        _ReflectionContrast("Reflection Contrast",        Range(0, 1))    = 1
+        _RefractionStrength("Refraction Offset",          Range(0, 0.05)) = 0
+        _RimPx             ("Meniscus Rim Width (px)",    Range(0, 6))    = 0
+        _RimTilt           ("Meniscus Rim Tilt",          Range(0, 3))    = 1.2
+        _RimBrightness     ("Meniscus Rim Brightness",    Range(0, 3))    = 0
+        _GlintThreshold    ("Glint Threshold (HDR)",      Range(0, 8))    = 1.5
+        _GlintStrength     ("Glint Strength",             Range(0, 4))    = 0
+        _SpecLightStrength ("Ceiling Spec-only Lights",   Range(0, 20))   = 0
+        _SpecLightSmooth   ("Spec-only Smoothness",       Range(0.5, 1))  = 0.97
         [Toggle] _GTMode        ("GT Mode (white mask)", Float) = 0
         // 디버그: 1=OpaqueTexture 원본만 출력
         [Toggle] _DebugOpaqueOnly ("Debug: Opaque Only", Float) = 0
@@ -79,6 +90,9 @@ Shader "Custom/FlatLiquidSurface"
             // 공유 바닥 Planar Reflection (FloorPlanarReflection 이 로봇 카메라 렌더 순간에만 설정)
             TEXTURE2D(_FloorPlanarReflTex); SAMPLER(sampler_FloorPlanarReflTex);
             float _FloorPlanarReflActive;
+            // 천장 조명 위치(베이크 조명) — 액체 전용 스펙큘러 (RoomSizeManager.PublishSpecLights)
+            float4 _SpecLightPos[16];
+            float  _SpecLightCount;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _MaskTex_ST;
@@ -101,6 +115,17 @@ Shader "Custom/FlatLiquidSurface"
                 float  _ReflectionDistort;
                 float4 _ReflectionTint;
                 float  _ReflectionMin;
+                float  _ReflectionBlur;
+                float  _ReflectionContrast;
+                float  _RefractionStrength;
+                float  _RimPx;
+                float  _RimTilt;
+                float  _RimBrightness;
+                float  _GlintThreshold;
+                float  _GlintStrength;
+                float  _SpecLightStrength;
+                float  _SpecLightSmooth;
+                float4 _MaskTex_TexelSize;
             CBUFFER_END
 
             struct Attributes
@@ -198,7 +223,27 @@ Shader "Custom/FlatLiquidSurface"
                         outwardUV.x * _MeniscusTilt * meniscusBand,
                         outwardUV.y * _MeniscusTilt * meniscusBand,
                         1.0));
-                    tangentNormal = normalize(lerp(tangentNormal, meniscusTN, saturate(meniscusBand)));
+                    if (_RimPx <= 0.0)
+                        tangentNormal = normalize(lerp(tangentNormal, meniscusTN, saturate(meniscusBand)));
+                }
+
+                // ── 메니스커스 테두리 (마스크 경계 안쪽 1~3px, 마스크 기울기 방향으로 노멀 기울임) ──
+                // GT 경계(mask = _EdgeFade*0.5) 에서 안쪽으로 _RimPx 화면 픽셀 폭
+                float rimBand = 0.0;
+                if (_RimPx > 0.0)
+                {
+                    float2 du = float2(_MaskTex_TexelSize.x * 2.0, 0);
+                    float2 dv = float2(0, _MaskTex_TexelSize.y * 2.0);
+                    float2 g = float2(
+                        SAMPLE_TEXTURE2D(_MaskTex, sampler_MaskTex, input.uv + du).r - SAMPLE_TEXTURE2D(_MaskTex, sampler_MaskTex, input.uv - du).r,
+                        SAMPLE_TEXTURE2D(_MaskTex, sampler_MaskTex, input.uv + dv).r - SAMPLE_TEXTURE2D(_MaskTex, sampler_MaskTex, input.uv - dv).r);
+                    float gl = length(g);
+                    float2 outward = gl > 1e-5 ? -g / gl : float2(0, 0);
+                    float edge0 = _EdgeFade * 0.5;
+                    float pxw = max(fwidth(maskAlpha), 1e-4) * _RimPx;
+                    rimBand = saturate(1.0 - (maskAlpha - edge0) / pxw) * step(edge0 * 0.5, maskAlpha);
+                    float3 rimTN = normalize(float3(outward * _RimTilt, 1.0));
+                    tangentNormal = normalize(lerp(tangentNormal, rimTN, rimBand));
                 }
 
                 // ── TBN 변환 ──────────────────────────────────────────
@@ -218,7 +263,11 @@ Shader "Custom/FlatLiquidSurface"
 
                 // ── 베이스: OpaqueTexture × (1-darken) × tint ────────
                 // DarkenAmount=0.87 → opaqueColor × 0.13 → 주변 대비 ~87% 어둡게
-                float3 baseColor = opaqueColor * (1.0 - _DarkenAmount) * _LiquidColor.rgb;
+                // 굴절: 미세 노멀로 바닥 무늬가 살짝 어긋남 (_RefractionStrength=0 이면 기존과 동일)
+                float3 refracted = _RefractionStrength > 0.0
+                    ? SampleSceneColor(screenUV + tangentNormal.xy * _RefractionStrength)
+                    : opaqueColor;
+                float3 baseColor = refracted * (1.0 - _DarkenAmount) * _LiquidColor.rgb;
 
                 // ── 그림자 ───────────────────────────────────────────
                 #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
@@ -247,16 +296,41 @@ Shader "Custom/FlatLiquidSurface"
                     }
                 #endif
 
+                // ── 천장 조명 스펙큘러 전용(실시간 조명 아님) → 미세 노멀이 맞는 곳에 점 반짝임 ──
+                if (_SpecLightStrength > 0.0)
+                {
+                    int cnt = (int)_SpecLightCount;
+                    // Blinn-Phong 정규화 (p+8)/(8π): 매끈할수록 작고 밝은 점
+                    float specNorm = (exp2(_SpecLightSmooth * 10.0 + 1.0) + 8.0) / 25.1327;
+                    for (int k = 0; k < cnt; k++)
+                    {
+                        float3 toL = _SpecLightPos[k].xyz - input.positionWS;
+                        float d2 = max(dot(toL, toL), 0.01);
+                        specular += CalcSpecular(normalWS, viewDir, toL * rsqrt(d2), float3(1.0, 0.98, 0.94),
+                            _SpecLightPos[k].w / d2, _SpecLightSmooth) * (_SpecLightStrength * specNorm);
+                    }
+                }
+
                 // ── 반사 (프레넬 Schlick, 물 F0=0.02) ─────────────────
                 // 로봇 카메라: 공유 바닥 Planar Reflection (벽·조명·천장이 비침)
                 // 메인/탑뷰 카메라: 베이크 반사 프로브 (box projection)
                 float perceptualRoughness = 1.0 - _Smoothness;
                 float3 reflDir = reflect(-viewDir, normalWS);
                 float3 reflColor;
+                float3 glint = 0;
                 if (_FloorPlanarReflActive > 0.5)
                 {
                     float2 reflUV = screenUV + tangentNormal.xy * _ReflectionDistort;
-                    reflColor = SAMPLE_TEXTURE2D(_FloorPlanarReflTex, sampler_FloorPlanarReflTex, reflUV).rgb;
+                    // 흐린 반사: 밉맵 레벨(_ReflectionBlur) + 대비 축소(평균색 쪽으로)
+                    reflColor = SAMPLE_TEXTURE2D_LOD(_FloorPlanarReflTex, sampler_FloorPlanarReflTex, reflUV, _ReflectionBlur).rgb;
+                    float3 reflAvg = SAMPLE_TEXTURE2D_LOD(_FloorPlanarReflTex, sampler_FloorPlanarReflTex, reflUV, 7.0).rgb;
+                    reflColor = lerp(reflAvg, reflColor, _ReflectionContrast);
+                    // 반짝임: 선명한 반사에서 밝은 점(천장 조명 기구)만 추려 더함 — 미세 노멀로 여러 점
+                    if (_GlintStrength > 0.0)
+                    {
+                        float3 sharp = SAMPLE_TEXTURE2D_LOD(_FloorPlanarReflTex, sampler_FloorPlanarReflTex, reflUV, 0).rgb;
+                        glint = max(sharp - _GlintThreshold, 0.0) * _GlintStrength;
+                    }
                 }
                 else
                 {
@@ -267,7 +341,9 @@ Shader "Custom/FlatLiquidSurface"
                 float reflW = saturate(max(_ReflectionMin, schlick) * _ReflectionStrength);
 
                 // 투과(굴절된 바닥) 와 반사를 프레넬로 섞음 + 스펙큘러(헤드라이트·Key 스팟)
-                float3 finalColor = lerp(baseColor, reflColor, reflW) + specular;
+                float3 finalColor = lerp(baseColor, reflColor, reflW) + specular + glint * reflW;
+                // 메니스커스 테두리: 기울어진 노멀이 받은 반사·스펙큘러를 얇은 밝은 선으로
+                finalColor += rimBand * _RimBrightness * (reflColor * 0.6 + specular + 0.05);
 
                 // ── 가장자리 페이드 ───────────────────────────────────
                 float edgeFade = smoothstep(0.0, _EdgeFade, maskAlpha);

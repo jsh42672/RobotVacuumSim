@@ -20,6 +20,10 @@ public sealed class EvalReplayRunner : MonoBehaviour
     public string outRoot     = "outputs/eval";
     public float inferenceTimeoutSeconds = 15f;
     public bool savePredPng = true;
+    [Tooltip("평가 세트 PNG 가 sRGB 저장(11/24 이후, true) 인지 선형 저장(eval_set_run3 등, false) 인지")]
+    public bool pngIsSrgb = true;
+    [Tooltip("비우면 SegFormer·DeepLabV3+ 모두. 'SegFormer' 또는 'DeepLabV3Plus' 로 하나만")]
+    public string modelFilter = "";
 
     [Header("State (read-only)")]
     public bool   isRunning;
@@ -62,7 +66,8 @@ public sealed class EvalReplayRunner : MonoBehaviour
         {
             var c = detector.modelSlots[i].config;
             if (c != null && (c.modelType == RobotViewSegmentationModelType.SegFormer ||
-                              c.modelType == RobotViewSegmentationModelType.DeepLabV3Plus))
+                              c.modelType == RobotViewSegmentationModelType.DeepLabV3Plus) &&
+                (string.IsNullOrEmpty(modelFilter) || c.modelType.ToString() == modelFilter))
                 slots.Add(i);
         }
         totalCount = samples.Count * slots.Count;
@@ -95,7 +100,8 @@ public sealed class EvalReplayRunner : MonoBehaviour
                 var s = samples[si];
                 status = modelKey + " " + (si + 1) + "/" + samples.Count;
 
-                var tex = new Texture2D(2, 2, TextureFormat.ARGB32, false, !replayRT.sRGB);
+                // sRGB PNG: sRGB 텍스처로 읽어 선형 RT 로 Blit → 실행 중 로봇 카메라 RT(선형 값)와 같은 입력
+                var tex = new Texture2D(2, 2, TextureFormat.ARGB32, false, pngIsSrgb ? false : !replayRT.sRGB);
                 tex.LoadImage(File.ReadAllBytes(s.rgbPath));
                 Graphics.Blit(tex, replayRT);
                 Destroy(tex);
