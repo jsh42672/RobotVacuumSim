@@ -3,13 +3,16 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
 /// 평가 세트 캡처 — RGB + GT PNG 저장 (모델 무관, 동기 캡처).
-/// 뷰포트 좌표 기반 액체 배치, Metaball·Flat 동일 위치/크기/회전.
+/// - 뷰포트 좌표 기반 액체 배치, Metaball·Flat 동일 위치/크기/회전
+/// - RobotDownCameraController.RenderNow() 사용 → Opaque Texture 정상 캡처
+/// - GT ReadPixels 후 FlipY → RGB 와 동일 top-origin 방향으로 저장
 /// </summary>
 [DisallowMultipleComponent]
 public sealed class EvalSetCaptureRunner : MonoBehaviour
@@ -31,14 +34,37 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     public int exportWidth  = 512;
     public int exportHeight = 512;
 
+    [Header("Fixed Conditions")]
+    [Tooltip("캡처 시작 전 다른 컴포넌트(SetupPanelUI, LightingManager 등) 초기화 대기 시간")]
+    public float initWaitSeconds = 0.5f;
+    [Tooltip("모든 캡처에서 RobotHeadLight ON, 이 세기로 고정")]
+    public float headLightIntensity = 2.47f;
+    [Tooltip("Metaball _LiquidLightingOpacityMultiplier 고정값 (Flat 셰이더는 이 값을 쓰지 않으므로 1 = 동일 조건)")]
+    public float metaballOpacityMult = 1.0f;
+
     // ── 내부 상수 ──────────────────────────────────────────────────────────────
-    static readonly string[] FloorKeys = { "tile", "laminate", "plank", "basic" };
+    // 바닥 키는 실제 floorMaterials[] 머티리얼 이름에서 결정 (FloorKeyFromMaterial)
     const int FloorCount = 4;
     const int SeedCount  = 10;
     const int PoseCount  = 5;
 
-    static readonly float[] PoseDeltaX   = {  0f,  0.10f, -0.10f,  0f,   0f   };
-    static readonly float[] PoseDeltaYaw = {  0f,  0f,     0f,    +5f,  -5f   };
+    // 포즈 변형: 전후(로봇 forward) ±10cm, 회전 ±5°, 좌우(로봇 right) ±3cm 이내 (현재 0)
+    static readonly float[] PoseDeltaFwd  = {  0f,  0.10f, -0.10f,  0f,   0f   };
+    static readonly float[] PoseDeltaSide = {  0f,  0f,     0f,     0f,   0f   };
+    static readonly float[] PoseDeltaYaw  = {  0f,  0f,     0f,    +5f,  -5f   };
+    const float MaxSideOffset = 0.03f;
+
+    // 액체 배치 화면 영역 (헤드라이트가 닿는 영역). viewport 좌표, y 는 아래에서부터
+    const float LiquidVxMin = 0.35f, LiquidVxMax = 0.65f;
+    const float LiquidVyMin = 0.10f, LiquidVyMax = 0.35f;
+
+    // 크기 정규화: 목표 GT 면적(화면 비율) ±30%, 측정하며 최대 3회 스케일 보정
+    const float TargetRatioMin = 0.05f, TargetRatioMax = 0.20f;
+    const float TargetTolerance = 0.30f;
+    const int   MaxScaleCorrections = 3;
+    const int   MaxPlacementAttempts = 6;
+    const float MinLiquidScale = 0.3f, MaxLiquidScale = 10f;
+    const float DefaultLiquidScale = 3.0f;
 
     const string OutRoot  = "outputs/eval_set";
     const string CheckDir = "outputs/eval_set/check";
@@ -48,28 +74,68 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         "style,floor_idx,floor_key,floor_name,seed,pose,has_liquid," +
         "gt_ratio,gt_cx,gt_cy," +
         "light_dir,light_spot,light_area,light_point," +
+        "head_on,head_intensity,ambient_intensity,floor_mat,metaball_opacity_mult,gt_center_err_px," +
         "robot_x,robot_y,robot_z,robot_yaw," +
-        "liquid_x,liquid_y,liquid_z,skipped,rgb_path,gt_path";
+        "liquid_x,liquid_y,liquid_z,liquid_scale," +
+        "target_ratio,scale_iters,place_attempts,size_ok,gt_edge," +
+        "skipped,rgb_path,gt_path";
 
     // GT 셰이더 프로퍼티 ID
-    static readonly int s_GTUseMaskId = Shader.PropertyToID("_GTUseMask");
-    static readonly int s_GTMaskTexId = Shader.PropertyToID("_GTMaskTex");
-    static readonly int s_MaskTexId   = Shader.PropertyToID("_MaskTex");
+    static readonly int s_GTUseMaskId       = Shader.PropertyToID("_GTUseMask");
+    static readonly int s_GTMaskTexId       = Shader.PropertyToID("_GTMaskTex");
+    static readonly int s_MaskTexId         = Shader.PropertyToID("_MaskTex");
+    // Metaball 가시성 보정 (Metaball_CheapWater.mat 에서 _VisibilityBoost=0 으로 저장)
+    static readonly int s_VisibilityBoostId = Shader.PropertyToID("_VisibilityBoost");
+    static readonly int s_FresnelMinId      = Shader.PropertyToID("_FresnelMin");
+    static readonly int s_FresnelMaxId      = Shader.PropertyToID("_FresnelMax");
+    static readonly int s_BodyAlphaId       = Shader.PropertyToID("_BodyAlpha");
+    static readonly int s_OpacityMultId     = Shader.PropertyToID("_LiquidLightingOpacityMultiplier");
 
     // ── 런타임 상태 ────────────────────────────────────────────────────────────
     Texture2D captureRgbTex;
     Material  gtMaskMaterial;
     int       totalCaptured;
     bool      running;
+    RobotDownCameraController robotCameraCtrl;
+
+    // 고정 조명 스냅샷 (초기화 대기 후 1회 저장, 매 캡처 직전 재적용)
+    struct LightSnapshot
+    {
+        public Light light;
+        public bool  goActive, enabled, useColorTemperature;
+        public float intensity, colorTemperature;
+        public Color color;
+    }
+    readonly List<LightSnapshot> lightSnapshots = new List<LightSnapshot>();
+    Light headLight;
+    AmbientMode ambientModeSnap;
+    Color ambientLightSnap;
+    float ambientIntensitySnap, reflectionIntensitySnap;
+
+    // 현재 (floor, seed) 의 고정 바닥 상태 (머티리얼 + smoothness property block)
+    Material floorMatFixed;
+    MaterialPropertyBlock floorMpbFixed;
+    string[] floorKeys;
+
+    // 크기 보정 결과
+    struct CalibResult { public float scale, ratio; public int iters; public bool edge, ok; }
+    struct SizeInfo    { public float target; public int iters, attempts; public bool ok; }
+    CalibResult lastCalib;
+    SizeInfo    curSize;
+    // 스타일별 "GT 비율 / scale²" 추정치 (첫 스케일 추정용, 이전 포즈 결과로 갱신)
+    float areaPerScale2Metaball = float.NaN, areaPerScale2Flat = float.NaN;
 
     readonly List<string>    checkRgbPaths  = new List<string>();
     readonly List<string>    checkGtPaths   = new List<string>();
+    readonly List<float>     checkGtRatios  = new List<float>();
     readonly List<Texture2D> checkPredMasks = new List<Texture2D>();
 
     // ──────────────────────────────────────────────────────────────────────────
 
     void Start()
     {
+        if (robotCamera != null)
+            robotCameraCtrl = robotCamera.GetComponent<RobotDownCameraController>();
         if (autoStart) StartCapture();
     }
 
@@ -85,7 +151,17 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     IEnumerator RunCapture()
     {
         EnsureDirectories();
-        EnsureCsvHeader();
+        // 매 실행마다 CSV 초기화
+        File.WriteAllText(CsvPath, CsvHeader + Environment.NewLine);
+
+        // 다른 컴포넌트 Start()(SetupPanelUI 바닥/방 크기 적용, LightingManager 조명 적용) 완료 대기.
+        // 대기 없이 시작하면 첫 포즈가 이전 바닥 머티리얼로 캡처됨.
+        yield return null;
+        yield return null;
+        yield return new WaitForSeconds(initWaitSeconds);
+
+        if (!ResolveFloorKeys()) { running = false; yield break; }
+        SnapshotLighting();
 
         for (int floorIdx = 0; floorIdx < FloorCount && running; floorIdx++)
         {
@@ -96,13 +172,15 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                 Vector3 seedPos; Quaternion seedRot;
                 if (!TryGetSeedPose(out seedPos, out seedRot)) continue;
 
-                // 뷰포트 좌표 → 액체 월드 위치 (seed별 고정, 모든 pose 공유)
-                float vx = UnityEngine.Random.Range(0.3f, 0.7f);
-                float vy = UnityEngine.Random.Range(0.15f, 0.45f);
-                Vector3 liquidWorldPos = ViewportToFloor(vx, vy);
+                // 바닥: (floor, seed) 당 1회 적용 후 머티리얼 + smoothness 고정
+                // (ApplyMaterialIndex 는 호출마다 smoothness 를 새로 랜덤 → 매 캡처 호출 금지)
+                floorManager.ApplyMaterialIndex(floorIdx);
+                floorMatFixed = floorManager.floorRenderer.sharedMaterial;
+                floorMpbFixed = new MaterialPropertyBlock();
+                floorManager.floorRenderer.GetPropertyBlock(floorMpbFixed);
 
-                // 액체 Random 상태 저장 (Metaball·Flat 동일 rotation/size 보장)
-                UnityEngine.Random.State liquidRandState = UnityEngine.Random.state;
+                string floorKey  = floorKeys[floorIdx];
+                string floorName = floorManager.ResolveFloorLabel(floorIdx);
 
                 for (int poseIdx = 0; poseIdx < PoseCount && running; poseIdx++)
                 {
@@ -112,42 +190,89 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                         seedRot.eulerAngles.y + PoseDeltaYaw[poseIdx],
                         seedRot.eulerAngles.z);
                     SetRobotPose(posePos, poseRot);
-                    floorManager.ApplyMaterialIndex(floorIdx);
 
-                    string floorKey  = FloorKeys[floorIdx];
-                    string floorName = floorManager.ResolveFloorLabel(floorIdx);
-                    string baseName  = $"{floorKey}_s{seed:D2}_p{poseIdx}";
+                    // 목표 GT 면적: (floor, seed, pose) 마다 seed 로 결정 (화면의 5~20%)
+                    int poseSeed = seed * 1000 + floorIdx * 100 + 10 + poseIdx;
+                    UnityEngine.Random.InitState(poseSeed);
+                    float targetRatio = UnityEngine.Random.Range(TargetRatioMin, TargetRatioMax);
+
+                    // 액체 배치: 포즈마다 화면 좌표(헤드라이트 영역)로 선택 → 현재 포즈 카메라로 바닥 교차.
+                    // Metaball·Flat 은 같은 화면 점 / 회전·형상(liquidRandState) 공유, 스케일은 각자 목표 면적에 맞춤.
+                    // GT 가 화면 가장자리에 닿거나 면적 보정 실패 시 위치를 다시 고른다.
+                    Vector3 liquidWorldPos = Vector3.zero;
+                    UnityEngine.Random.State liquidRandState = default;
+                    CalibResult mbCal = default, flatCal = default;
+                    int placeAttempts = 0;
+                    for (int attempt = 0; attempt < MaxPlacementAttempts && running; attempt++)
+                    {
+                        placeAttempts = attempt + 1;
+                        UnityEngine.Random.InitState(poseSeed * 31 + 7919 * attempt + 1);
+                        float vx = UnityEngine.Random.Range(LiquidVxMin, LiquidVxMax);
+                        float vy = UnityEngine.Random.Range(LiquidVyMin, LiquidVyMax);
+                        liquidWorldPos  = ViewportToFloor(vx, vy);
+                        liquidRandState = UnityEngine.Random.state;
+
+                        yield return CalibrateScale(LiquidManager.LiquidStyle.Metaball,
+                            liquidWorldPos, liquidRandState, targetRatio, posePos, poseRot);
+                        mbCal = lastCalib;
+                        // 마지막 시도는 Metaball 이 실패해도 Flat 을 같은 위치로 보정
+                        // (그렇지 않으면 Flat 이 scale 0 → 빈 GT 로 캡처됨)
+                        if (!mbCal.ok && attempt < MaxPlacementAttempts - 1) continue;
+
+                        yield return CalibrateScale(LiquidManager.LiquidStyle.Flat,
+                            liquidWorldPos, liquidRandState, targetRatio, posePos, poseRot);
+                        flatCal = lastCalib;
+                        if (flatCal.ok) break;
+                    }
+                    if (!running) yield break;
+                    if (!mbCal.ok || !flatCal.ok)
+                        Debug.LogWarning("[EvalCapture] 크기/가장자리 보정 실패: floor=" + floorIdx + " seed=" + seed +
+                                         " pose=" + poseIdx + " target=" + targetRatio.ToString("F3") +
+                                         " mb=" + mbCal.ratio.ToString("F3") + (mbCal.edge ? "(edge)" : "") +
+                                         " flat=" + flatCal.ratio.ToString("F3") + (flatCal.edge ? "(edge)" : ""));
+
+                    string baseName  = floorKey + "_s" + seed.ToString("D2") + "_p" + poseIdx;
+
+                    // 순서: Empty → Metaball → Flat
+                    // (check 모드에서 어느 지점에서 끊겨도 모든 액체 샘플에 같은 자세의 빈 장면이 존재)
+
+                    // ── Empty ─────────────────────────────────────────────
+                    ClearLiquid();
+                    yield return null;
+                    curSize = new SizeInfo { target = targetRatio, iters = 0, attempts = placeAttempts, ok = mbCal.ok && flatCal.ok };
+                    yield return CaptureAndRecord(
+                        "Empty", floorIdx, floorKey, floorName,
+                        seed, poseIdx, posePos, poseRot,
+                        liquidWorldPos, float.NaN, hasLiquid: false,
+                        baseName + "_empty_rgb.png", baseName + "_empty_gt.png");
 
                     // ── Metaball ──────────────────────────────────────────
+                    if (!running) yield break;
                     UnityEngine.Random.state = liquidRandState;
-                    PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Metaball);
-                    yield return null; // Start() 실행 대기
+                    PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Metaball, mbCal.scale);
+                    BoostMetaballVisibility();
+                    yield return WaitForLiquidMesh(30);
+                    curSize = new SizeInfo { target = targetRatio, iters = mbCal.iters, attempts = placeAttempts, ok = mbCal.ok };
                     yield return CaptureAndRecord(
                         "Metaball", floorIdx, floorKey, floorName,
                         seed, poseIdx, posePos, poseRot,
-                        liquidWorldPos, hasLiquid: true,
+                        liquidWorldPos, mbCal.scale, hasLiquid: true,
                         baseName + "_rgb.png", baseName + "_gt.png");
 
                     // ── Flat ──────────────────────────────────────────────
                     if (!running) yield break;
-                    UnityEngine.Random.state = liquidRandState;
-                    PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Flat);
+                    ClearLiquid();
                     yield return null;
+                    UnityEngine.Random.state = liquidRandState;
+                    PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Flat, flatCal.scale);
+                    yield return null;
+                    curSize = new SizeInfo { target = targetRatio, iters = flatCal.iters, attempts = placeAttempts, ok = flatCal.ok };
                     yield return CaptureAndRecord(
                         "Flat", floorIdx, floorKey, floorName,
                         seed, poseIdx, posePos, poseRot,
-                        liquidWorldPos, hasLiquid: true,
+                        liquidWorldPos, flatCal.scale, hasLiquid: true,
                         baseName + "_rgb.png", baseName + "_gt.png");
-
-                    // ── Empty ─────────────────────────────────────────────
                     if (!running) yield break;
-                    ClearLiquid();
-                    yield return null;
-                    yield return CaptureAndRecord(
-                        "Empty", floorIdx, floorKey, floorName,
-                        seed, poseIdx, posePos, poseRot,
-                        liquidWorldPos, hasLiquid: false,
-                        baseName + "_empty_rgb.png", baseName + "_empty_gt.png");
                 }
                 ClearLiquid();
             }
@@ -155,17 +280,18 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
         if (running)
         {
-            Debug.Log($"[EvalCapture] 완료: 총 {totalCaptured}장 캡처");
+            Debug.Log("[EvalCapture] 완료: 총 " + totalCaptured + "장 캡처");
             running = false;
         }
     }
 
-    // 1 조건 동기 캡처 + CSV 기록
+    // 1 조건 동기 캡처 + 검증 + CSV 기록
     IEnumerator CaptureAndRecord(
         string styleName, int floorIdx, string floorKey, string floorName,
         int seed, int poseIdx,
         Vector3 posePos, Quaternion poseRot,
-        Vector3 liquidWorldPos, bool hasLiquid,
+        Vector3 liquidWorldPos, float liquidScale,
+        bool hasLiquid,
         string rgbFilename, string gtFilename)
     {
         string styleDir = Path.Combine(OutRoot, styleName);
@@ -174,15 +300,24 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         string rgbPath = Path.Combine(styleDir, rgbFilename);
         string gtPath  = Path.Combine(styleDir, gtFilename);
 
-        // 동기 RGB 캡처
+        // ── 캡처 직전 조건 재적용 (이후 RGB·GT 렌더까지 동기 → 프레임 사이 변경 없음) ──
+        // 대기 프레임 동안 로봇 이동·바닥 변경·LightingManager 의 조명/액체 property 갱신이 일어날 수 있음
+        SetRobotPose(posePos, poseRot);
+        EnforceFloor();
+        ApplyFixedLighting();
+        float mbOpacity = hasLiquid && styleName == "Metaball" ? ApplyMetaballOpacity() : float.NaN;
+
+        // ── 동기 RGB 캡처 (RenderNow → Opaque Texture 정상 작동) ──────────
         CaptureRgbSync(rgbPath);
 
-        // 동기 GT 캡처
+        // ── 동기 GT 캡처 (FlipY 적용 → top-origin 방향) ──────────────────
         float gtRatio = 0f; int gtCx = -1, gtCy = -1;
+        bool  skipped = false, gtEdge = false;
         Texture2D gtTex = CaptureGtSync(hasLiquid);
         if (gtTex != null)
         {
             ComputeGtStats(gtTex, out gtRatio, out gtCx, out gtCy);
+            gtEdge = GtTouchesEdge(gtTex);
             File.WriteAllBytes(gtPath, gtTex.EncodeToPNG());
             Destroy(gtTex);
         }
@@ -191,21 +326,46 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             SaveBlackPng(gtPath);
         }
 
-        // 조명 세기 (타입별)
-        GetLightIntensities(out float lDir, out float lSpot, out float lArea, out float lPoint);
+        // ── skipped: 액체 샘플인데 GT 가 비었을 때만 ─────────────────────────
+        if (hasLiquid && gtRatio <= 0f) skipped = true;
 
-        // CSV 기록
+        // ── 참고값: 액체 배치점(화면) ↔ GT 중심 거리 (판정에 사용하지 않음) ──
+        // 액체 형상이 배치점 기준 비대칭이므로 거리가 커도 GT 자체는 정상일 수 있음
+        float gtCenterErr = float.NaN;
+        if (hasLiquid && gtRatio > 0f && gtCx >= 0 && gtCy >= 0)
+        {
+            Vector3 vp = robotCamera.WorldToViewportPoint(liquidWorldPos);
+            if (vp.z > 0f)
+            {
+                float sx      = vp.x * exportWidth;
+                float sy_top  = (1f - vp.y) * exportHeight; // viewport y=0 at bottom → top-origin
+                gtCenterErr   = Mathf.Sqrt((gtCx - sx) * (gtCx - sx) + (gtCy - sy_top) * (gtCy - sy_top));
+            }
+        }
+
+        // ── 조명 세기 ─────────────────────────────────────────────────────
+        GetLightIntensities(out float lDir, out float lSpot, out float lArea, out float lPoint);
+        bool  headOn  = headLight != null && headLight.isActiveAndEnabled;
+        float headI   = headLight != null ? headLight.intensity : 0f;
+        string floorMat = floorManager.floorRenderer.sharedMaterial != null
+            ? floorManager.floorRenderer.sharedMaterial.name : "";
+
+        // ── CSV ───────────────────────────────────────────────────────────
         AppendCsvRow(styleName, floorIdx, floorKey, floorName, seed, poseIdx, hasLiquid,
                      gtRatio, gtCx, gtCy, lDir, lSpot, lArea, lPoint,
-                     posePos, poseRot.eulerAngles.y, liquidWorldPos, false,
+                     headOn, headI, RenderSettings.ambientIntensity, floorMat, mbOpacity,
+                     gtCenterErr,
+                     posePos, poseRot.eulerAngles.y, liquidWorldPos, liquidScale,
+                     curSize, gtEdge, skipped,
                      rgbPath, gtPath);
         totalCaptured++;
 
-        // check 버퍼 채우기
+        // ── check 버퍼 ───────────────────────────────────────────────────
         if (checkFrameLimit > 0 && checkRgbPaths.Count < checkFrameLimit)
         {
             checkRgbPaths.Add(rgbPath);
             checkGtPaths.Add(gtPath);
+            checkGtRatios.Add(gtRatio);
 
             if (checkRgbPaths.Count == checkFrameLimit)
             {
@@ -220,31 +380,46 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         yield return null;
     }
 
-    // ── 동기 RGB 캡처 ─────────────────────────────────────────────────────────
+    // ── RGB 캡처: RobotDownCameraController.RenderNow() 사용 ─────────────────
+    // → disabled 카메라에서도 _CameraOpaqueTexture 정상 캡처됨 (Flat 검은 구멍 방지)
     void CaptureRgbSync(string path)
     {
         if (robotCamera == null) return;
-        EnsureRgbTex();
 
-        var rt   = new RenderTexture(exportWidth, exportHeight, 24, RenderTextureFormat.ARGB32);
-        var prev = robotCamera.targetTexture;
-        robotCamera.targetTexture = rt;
-        robotCamera.Render();
-
-        RenderTexture.active = rt;
-        captureRgbTex.ReadPixels(new Rect(0, 0, exportWidth, exportHeight), 0, 0);
-        captureRgbTex.Apply(false, false);
-        RenderTexture.active = null;
-
-        robotCamera.targetTexture = prev;
-        rt.Release();
-        Destroy(rt);
+        if (robotCameraCtrl != null)
+        {
+            robotCameraCtrl.ApplyDisplayTextureResolution(exportWidth);
+            robotCameraCtrl.RenderNow();
+            var rt = robotCameraCtrl.targetTexture;
+            if (rt == null) return;
+            EnsureRgbTex(rt.width, rt.height);
+            RenderTexture.active = rt;
+            captureRgbTex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+            captureRgbTex.Apply(false, false);
+            RenderTexture.active = null;
+        }
+        else
+        {
+            // fallback: direct camera.Render (Flat 액체 opaque texture 미보장)
+            EnsureRgbTex(exportWidth, exportHeight);
+            var rt   = new RenderTexture(exportWidth, exportHeight, 24, RenderTextureFormat.ARGB32);
+            var prev = robotCamera.targetTexture;
+            robotCamera.targetTexture = rt;
+            robotCamera.Render();
+            RenderTexture.active = rt;
+            captureRgbTex.ReadPixels(new Rect(0, 0, exportWidth, exportHeight), 0, 0);
+            captureRgbTex.Apply(false, false);
+            RenderTexture.active = null;
+            robotCamera.targetTexture = prev;
+            rt.Release();
+            Destroy(rt);
+        }
 
         File.WriteAllBytes(path, captureRgbTex.EncodeToPNG());
     }
 
-    // ── 동기 GT 캡처 ─────────────────────────────────────────────────────────
-    // ReadPixels 는 D3D11 에서 Y-flip 을 자동으로 처리함 → 수동 Flip 불필요
+    // ── GT 캡처: CommandBuffer 동기 렌더 + FlipY ─────────────────────────────
+    // ReadPixels on D3D11 RT: 이미지가 뒤집혀 있으므로 FlipY 필수
     Texture2D CaptureGtSync(bool hasLiquid)
     {
         if (robotCamera == null) return null;
@@ -277,8 +452,17 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                             var flat = r.GetComponentInParent<FlatLiquidController>();
                             if (flat != null)
                             {
-                                Texture mask = r.sharedMaterial != null
-                                    ? r.sharedMaterial.GetTexture(s_MaskTexId) : null;
+                                // instance material (_MaskTex 가 설정돼 있음)
+                                Texture mask = null;
+                                if (r.sharedMaterial != null)
+                                    mask = r.sharedMaterial.GetTexture(s_MaskTexId);
+                                // instance material 에서도 시도
+                                if (mask == null && r.HasPropertyBlock() == false)
+                                {
+                                    var instMat = r.material;
+                                    if (instMat != null) mask = instMat.GetTexture(s_MaskTexId);
+                                    // instance 생성 방지: material 프로퍼티는 이미 접근함
+                                }
                                 if (mask != null)
                                 {
                                     cmd.SetGlobalTexture(s_GTMaskTexId, mask);
@@ -314,11 +498,279 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         RenderTexture.active = null;
         rt.Release();
         Destroy(rt);
+
+        // D3D11 CommandBuffer RT: y=0 at visual TOP after ReadPixels — flip to match RGB top-origin
+        FlipTextureY(gtTex);
+
         return gtTex;
     }
 
+    // ── 크기 보정: GT 비율을 측정하며 목표 ±30% 로 스케일 조정 (최대 3회 보정) ──
+    // 면적 ∝ scale² 가정으로 scale *= sqrt(target / measured). 결과는 lastCalib 에 저장.
+    IEnumerator CalibrateScale(LiquidManager.LiquidStyle style, Vector3 worldPos,
+                               UnityEngine.Random.State randState, float target,
+                               Vector3 posePos, Quaternion poseRot)
+    {
+        bool isMb = style == LiquidManager.LiquidStyle.Metaball;
+        float k = isMb ? areaPerScale2Metaball : areaPerScale2Flat;
+        float s = float.IsNaN(k) || k <= 0f ? DefaultLiquidScale : Mathf.Sqrt(target / k);
+        s = Mathf.Clamp(s, MinLiquidScale, MaxLiquidScale);
+
+        var res = new CalibResult { scale = s, ratio = 0f, iters = 0, edge = false, ok = false };
+        for (int iter = 0; iter <= MaxScaleCorrections && running; iter++)
+        {
+            ClearLiquid();
+            yield return null;
+            UnityEngine.Random.state = randState;
+            PlaceLiquidAt(worldPos, style, s);
+            if (isMb) { BoostMetaballVisibility(); yield return WaitForLiquidMesh(30); }
+            else yield return null;
+
+            SetRobotPose(posePos, poseRot);
+            float ratio = 0f; bool edge = false;
+            Texture2D gt = CaptureGtSync(true);
+            if (gt != null)
+            {
+                ComputeGtStats(gt, out ratio, out _, out _);
+                edge = GtTouchesEdge(gt);
+                Destroy(gt);
+            }
+
+            res.scale = s; res.ratio = ratio; res.iters = iter; res.edge = edge;
+            if (ratio <= 0f)
+            {
+                // 화면에 안 잡힘 → 위치 문제. 다시 고르도록 실패 처리
+                break;
+            }
+            float kNew = ratio / (s * s);
+            if (isMb) areaPerScale2Metaball = kNew; else areaPerScale2Flat = kNew;
+
+            bool inTol = Mathf.Abs(ratio - target) <= target * TargetTolerance;
+            if (inTol) { res.ok = !edge; break; }
+            if (iter == MaxScaleCorrections) break;
+
+            float sNext = Mathf.Clamp(s * Mathf.Sqrt(target / ratio), MinLiquidScale, MaxLiquidScale);
+            if (Mathf.Approximately(sNext, s)) break; // 스케일 한계 도달
+            s = sNext;
+        }
+        ClearLiquid();
+        yield return null;
+        lastCalib = res;
+    }
+
+    // GT 가 화면 가장자리(1px 테두리)에 닿는지
+    static bool GtTouchesEdge(Texture2D tex)
+    {
+        int W = tex.width, H = tex.height;
+        Color32[] pix = tex.GetPixels32();
+        for (int x = 0; x < W; x++)
+            if (pix[x].r > 127 || pix[(H - 1) * W + x].r > 127) return true;
+        for (int y = 0; y < H; y++)
+            if (pix[y * W].r > 127 || pix[y * W + W - 1].r > 127) return true;
+        return false;
+    }
+
+    // ── Metaball 메시 생성 대기 ───────────────────────────────────────────────
+    IEnumerator WaitForLiquidMesh(int maxFrames = 30)
+    {
+        for (int f = 0; f < maxFrames; f++)
+        {
+            bool ready = false;
+            foreach (var go in GameObject.FindGameObjectsWithTag("Liquid"))
+            {
+                if (go == null || !go.activeInHierarchy) continue;
+                var r  = go.GetComponentInChildren<Renderer>(false);
+                var mf = go.GetComponentInChildren<MeshFilter>(false);
+                if (r  != null && r.bounds.size.sqrMagnitude > 0.001f &&
+                    mf != null && mf.sharedMesh != null && mf.sharedMesh.vertexCount > 0)
+                { ready = true; break; }
+            }
+            if (ready) yield break;
+            yield return null;
+        }
+    }
+
+    // ── Metaball 가시성 보정 ──────────────────────────────────────────────────
+    // Metaball_CheapWater.mat 에서 _VisibilityBoost=0 으로 저장돼 있어
+    // PropertyBlock 덮어쓰기로 렌더러마다 보정한다
+    // MetaballLiquidVariant.SetWaterProperties 가 _VisibilityBoost 를 PropertyBlock 에 설정하지 않아
+    // 기본 mat 의 0 값이 사용됨. FresnelMin=0.012(ClearWater) 에 VisibilityBoost=0 → 거의 불투명도 0.
+    void BoostMetaballVisibility()
+    {
+        foreach (var go in GameObject.FindGameObjectsWithTag("Liquid"))
+        {
+            if (go == null || !go.activeInHierarchy) continue;
+            foreach (var r in go.GetComponentsInChildren<Renderer>(false))
+            {
+                if (r == null || !r.enabled) continue;
+                if (r.sharedMaterial == null ||
+                    !r.sharedMaterial.shader.name.Contains("Cheap Water")) continue;
+                var mpb = new MaterialPropertyBlock();
+                r.GetPropertyBlock(mpb);
+                mpb.SetFloat(s_VisibilityBoostId, 1.45f);
+                // FresnelMin/Max/BodyAlpha 도 명시적으로 설정해 eval 이미지에서 보이도록 함
+                mpb.SetFloat(s_FresnelMinId, 0.42f);
+                mpb.SetFloat(s_FresnelMaxId, 0.72f);
+                mpb.SetFloat(s_BodyAlphaId,  0.45f);
+                r.SetPropertyBlock(mpb);
+            }
+        }
+    }
+
+    // ── Metaball 불투명도 배율 고정 ──────────────────────────────────────────
+    // LightingManager.ApplyCurrentLiquidLighting 이 프로파일 값(예: 0.55)을 매번 덮어쓰므로 캡처 직전 재적용.
+    // 반환값: 실제 렌더러에 적용된 값 (CSV 기록용)
+    float ApplyMetaballOpacity()
+    {
+        float applied = float.NaN;
+        foreach (var go in GameObject.FindGameObjectsWithTag("Liquid"))
+        {
+            if (go == null || !go.activeInHierarchy) continue;
+            foreach (var r in go.GetComponentsInChildren<Renderer>(false))
+            {
+                if (r == null || !r.enabled || r.sharedMaterial == null ||
+                    !r.sharedMaterial.shader.name.Contains("Cheap Water")) continue;
+                var mpb = new MaterialPropertyBlock();
+                r.GetPropertyBlock(mpb);
+                mpb.SetFloat(s_OpacityMultId, metaballOpacityMult);
+                r.SetPropertyBlock(mpb);
+                r.GetPropertyBlock(mpb);
+                applied = mpb.GetFloat(s_OpacityMultId);
+            }
+        }
+        return applied;
+    }
+
+    // ── 바닥 키: 실제 머티리얼 이름 기준 + 4종 서로 다른지 검증 ──────────────
+    bool ResolveFloorKeys()
+    {
+        var mats = floorManager != null ? floorManager.floorMaterials : null;
+        if (mats == null || mats.Length < FloorCount)
+        {
+            Debug.LogError("[EvalCapture] floorMaterials 가 " + FloorCount + "개 미만");
+            return false;
+        }
+        floorKeys = new string[FloorCount];
+        var sb = new StringBuilder("[EvalCapture] 바닥 키:");
+        for (int i = 0; i < FloorCount; i++)
+        {
+            if (mats[i] == null) { Debug.LogError("[EvalCapture] floorMaterials[" + i + "] null"); return false; }
+            floorKeys[i] = FloorKeyFromMaterial(mats[i].name);
+            sb.Append(" [" + i + "]=" + mats[i].name + "→" + floorKeys[i]);
+        }
+        for (int i = 0; i < FloorCount; i++)
+        for (int j = i + 1; j < FloorCount; j++)
+        {
+            if (mats[i] == mats[j] || floorKeys[i] == floorKeys[j])
+            {
+                Debug.LogError("[EvalCapture] 바닥 [" + i + "] 와 [" + j + "] 가 같은 머티리얼/키: " + floorKeys[i]);
+                return false;
+            }
+        }
+        Debug.Log(sb.ToString());
+        return true;
+    }
+
+    static string FloorKeyFromMaterial(string matName)
+    {
+        string n = matName.ToLowerInvariant();
+        if (n.Contains("plank"))    return "plank";
+        if (n.Contains("granite"))  return "granite";   // "FineGraniteThinTile" — tile 보다 먼저 검사
+        if (n.Contains("laminate")) return "laminate";
+        if (n.Contains("tile"))     return "tile";
+        return "basic";
+    }
+
+    void EnforceFloor()
+    {
+        var fr = floorManager != null ? floorManager.floorRenderer : null;
+        if (fr == null || floorMatFixed == null) return;
+        fr.sharedMaterial = floorMatFixed;
+        if (floorMpbFixed != null) fr.SetPropertyBlock(floorMpbFixed);
+    }
+
+    // ── 조명 고정 ─────────────────────────────────────────────────────────────
+    void SnapshotLighting()
+    {
+        var lm = FindAnyObjectByType<LightingManager>();
+        headLight = lm != null ? lm.robotHeadLight : null;
+        if (headLight == null && robotTransform != null)
+        {
+            var t = robotTransform.Find("RobotHeadLight");
+            if (t != null) headLight = t.GetComponent<Light>();
+        }
+        if (headLight == null) Debug.LogWarning("[EvalCapture] RobotHeadLight 를 찾지 못함");
+
+        lightSnapshots.Clear();
+        foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Include))
+        {
+            if (l == null || l == headLight) continue;
+            lightSnapshots.Add(new LightSnapshot
+            {
+                light = l,
+                goActive = l.gameObject.activeSelf,
+                enabled = l.enabled,
+                useColorTemperature = l.useColorTemperature,
+                intensity = l.intensity,
+                colorTemperature = l.colorTemperature,
+                color = l.color
+            });
+        }
+        ambientModeSnap         = RenderSettings.ambientMode;
+        ambientLightSnap        = RenderSettings.ambientLight;
+        ambientIntensitySnap    = RenderSettings.ambientIntensity;
+        reflectionIntensitySnap = RenderSettings.reflectionIntensity;
+        Debug.Log("[EvalCapture] 조명 스냅샷: " + lightSnapshots.Count + "개 + RobotHeadLight ON " +
+                  headLightIntensity.ToString("F2", CultureInfo.InvariantCulture));
+    }
+
+    void ApplyFixedLighting()
+    {
+        var known = new HashSet<Light>();
+        foreach (var s in lightSnapshots)
+        {
+            if (s.light == null) continue;
+            known.Add(s.light);
+            if (s.light.gameObject.activeSelf != s.goActive) s.light.gameObject.SetActive(s.goActive);
+            s.light.enabled             = s.enabled;
+            s.light.useColorTemperature = s.useColorTemperature;
+            s.light.colorTemperature    = s.colorTemperature;
+            s.light.color               = s.color;
+            s.light.intensity           = s.intensity;
+        }
+        // 스냅샷 이후 새로 생긴 조명(재생성된 CeilLight 등)은 꺼서 조건 고정
+        foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
+            if (l != null && l != headLight && !known.Contains(l) && l.enabled)
+            {
+                l.enabled = false;
+                Debug.LogWarning("[EvalCapture] 스냅샷에 없는 조명 비활성화: " + l.name);
+            }
+
+        if (headLight != null)
+        {
+            if (!headLight.gameObject.activeSelf) headLight.gameObject.SetActive(true);
+            headLight.enabled   = true;
+            headLight.intensity = headLightIntensity;
+        }
+
+        bool ambientChanged =
+            RenderSettings.ambientMode != ambientModeSnap ||
+            RenderSettings.ambientLight != ambientLightSnap ||
+            !Mathf.Approximately(RenderSettings.ambientIntensity, ambientIntensitySnap) ||
+            !Mathf.Approximately(RenderSettings.reflectionIntensity, reflectionIntensitySnap);
+        RenderSettings.ambientMode         = ambientModeSnap;
+        RenderSettings.ambientLight        = ambientLightSnap;
+        RenderSettings.ambientIntensity    = ambientIntensitySnap;
+        RenderSettings.reflectionIntensity = reflectionIntensitySnap;
+        if (ambientChanged)
+        {
+            DynamicGI.UpdateEnvironment();
+            Debug.LogWarning("[EvalCapture] ambient 가 스냅샷과 달라 재적용");
+        }
+    }
+
     // ── 액체 배치 ─────────────────────────────────────────────────────────────
-    void PlaceLiquidAt(Vector3 worldPos, LiquidManager.LiquidStyle style)
+    void PlaceLiquidAt(Vector3 worldPos, LiquidManager.LiquidStyle style, float scale)
     {
         ClearLiquid();
         liquidManager.SetLiquidStyle(style);
@@ -329,11 +781,14 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         liquidManager.Randomize();
         liquidManager.liquidCountMin = prevMin;
         liquidManager.liquidCountMax = prevMax;
-        // 생성된 액체(루트 오브젝트)를 worldPos 로 이동
+        // 생성된 액체(루트) 위치 보정 + 스케일 적용
         foreach (var go in GameObject.FindGameObjectsWithTag("Liquid"))
         {
             if (go != null && go.transform.parent == null)
-                go.transform.position = new Vector3(worldPos.x, worldPos.y, worldPos.z);
+            {
+                go.transform.position   = new Vector3(worldPos.x, worldPos.y, worldPos.z);
+                go.transform.localScale = go.transform.localScale * scale;
+            }
         }
     }
 
@@ -344,7 +799,6 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     }
 
     // ── 뷰포트 좌표 → 바닥 평면 교차 ─────────────────────────────────────────
-    // vx: 0.3~0.7 (화면 가로), vy: 0.15~0.45 (화면 아래 기준 위쪽)
     Vector3 ViewportToFloor(float vx, float vy)
     {
         if (robotCamera == null) return new Vector3(0f, 0.005f, 0f);
@@ -353,7 +807,6 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         float enter;
         if (plane.Raycast(ray, out enter) && enter > 0.01f)
             return ray.GetPoint(enter);
-        // fallback: 카메라 직하방
         Vector3 pos = robotCamera.transform.position;
         return new Vector3(pos.x, 0.005f, pos.z);
     }
@@ -371,7 +824,10 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     Vector3 ApplyPoseOffset(Vector3 basePos, Quaternion baseRot, int poseIdx)
     {
-        return basePos + (baseRot * Vector3.right) * PoseDeltaX[poseIdx];
+        float side = Mathf.Clamp(PoseDeltaSide[poseIdx], -MaxSideOffset, MaxSideOffset);
+        return basePos
+             + (baseRot * Vector3.forward) * PoseDeltaFwd[poseIdx]
+             + (baseRot * Vector3.right)   * side;
     }
 
     void SetRobotPose(Vector3 pos, Quaternion rot)
@@ -381,7 +837,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         robotTransform.rotation = rot;
     }
 
-    // ── GT 통계 (r > 127 = 액체 픽셀) ────────────────────────────────────────
+    // ── GT 통계 (top-origin 텍스처, r > 127 = 액체 픽셀) ────────────────────
     static void ComputeGtStats(Texture2D tex, out float ratio, out int cx, out int cy)
     {
         ratio = 0f; cx = -1; cy = -1;
@@ -394,7 +850,26 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             if (pix[i].r > 127) { sumX += i % W; sumY += i / W; white++; }
         }
         ratio = (float)white / (W * H);
-        if (white > 0) { cx = (int)(sumX / white); cy = (int)(sumY / white); }
+        if (white > 0) { cx = (int)(sumX / white); cy = H - 1 - (int)(sumY / white); } // top-origin
+    }
+
+    // ── Y 반전 (D3D11 RT ReadPixels 보정) ────────────────────────────────────
+    static void FlipTextureY(Texture2D tex)
+    {
+        int W = tex.width, H = tex.height;
+        var pix = tex.GetRawTextureData<Color32>(); // RGBA32 전용
+        for (int y = 0; y < H / 2; y++)
+        {
+            int rowA = y * W;
+            int rowB = (H - 1 - y) * W;
+            for (int x = 0; x < W; x++)
+            {
+                Color32 tmp = pix[rowA + x];
+                pix[rowA + x] = pix[rowB + x];
+                pix[rowB + x] = tmp;
+            }
+        }
+        tex.Apply(false, false);
     }
 
     // ── check 이미지 저장 ─────────────────────────────────────────────────────
@@ -405,7 +880,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
         for (int i = 0; i < checkRgbPaths.Count; i++)
         {
-            string outPath = Path.Combine(CheckDir, $"check_{i:D3}.png");
+            string outPath = Path.Combine(CheckDir, "check_" + i.ToString("D3") + ".png");
             Texture2D pred = i < checkPredMasks.Count ? checkPredMasks[i] : null;
             yield return BuildCheckImage(checkRgbPaths[i], checkGtPaths[i], pred, outPath);
         }
@@ -464,13 +939,15 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                 else Destroy(loadTex);
             }
             outPredMasks.Add(cloned);
-            Debug.Log($"[EvalCapture] Replay {i + 1}/{rgbPaths.Count}: pred={(cloned != null ? "ok" : "null")}");
+            Debug.Log("[EvalCapture] Replay " + (i + 1) + "/" + rgbPaths.Count + ": pred=" + (cloned != null ? "ok" : "null"));
         }
 
         detector.inferenceEnabled = wasEnabled;
         detector.ClearExternalSourceTexture();
     }
 
+    // check 이미지 합성: RGB + GT 초록 외곽선 + pred 빨강 외곽선
+    // GT PNG 는 이미 top-origin 방향으로 저장돼 있으므로 변환 없이 그대로 사용
     IEnumerator BuildCheckImage(string rgbPath, string gtPath, Texture2D predMaskTex, string outPath)
     {
         byte[] rgbBytes = File.Exists(rgbPath) ? File.ReadAllBytes(rgbPath) : null;
@@ -488,7 +965,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
         var outPix = (Color32[])rgbPix.Clone();
 
-        // GT 외곽선 (초록)
+        // GT 외곽선 (초록) — top-origin 좌표 그대로
         bool[] gtMask = new bool[W * H];
         for (int j = 0; j < gtPix.Length && j < gtMask.Length; j++)
             gtMask[j] = gtPix[j].r > 127;
@@ -537,28 +1014,42 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     void ReportCheckPaths()
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"[EvalCapture] check 이미지 {checkRgbPaths.Count}장 저장:");
+        sb.AppendLine("[EvalCapture] check 이미지 " + checkRgbPaths.Count + "장 저장:");
         for (int i = 0; i < checkRgbPaths.Count; i++)
-            sb.AppendLine($"  {Path.Combine(CheckDir, $"check_{i:D3}.png")}");
-        sb.AppendLine($"[EvalCapture] metadata.csv: {CsvPath}");
+            sb.AppendLine("  " + Path.Combine(CheckDir, "check_" + i.ToString("D3") + ".png"));
+        sb.AppendLine("[EvalCapture] metadata.csv: " + CsvPath);
+
+        // GT 비율 분포 (liquid 샘플만)
+        var liquidRatios = checkGtRatios.Where(r => r > 0f).OrderBy(r => r).ToList();
+        if (liquidRatios.Count > 0)
+        {
+            float med = liquidRatios[liquidRatios.Count / 2];
+            sb.AppendLine(
+                "[EvalCapture] gt_ratio 분포 (n=" + liquidRatios.Count + "): " +
+                "min=" + (liquidRatios[0] * 100f).ToString("F2") + "% " +
+                "mid=" + (med * 100f).ToString("F2") + "% " +
+                "max=" + (liquidRatios[liquidRatios.Count - 1] * 100f).ToString("F2") + "%");
+        }
+        else
+        {
+            sb.AppendLine("[EvalCapture] gt_ratio 분포: 액체 샘플 없음");
+        }
+
         Debug.Log(sb.ToString());
     }
 
     // ── CSV ───────────────────────────────────────────────────────────────────
-    void EnsureCsvHeader()
-    {
-        if (!File.Exists(CsvPath))
-            File.WriteAllText(CsvPath, CsvHeader + Environment.NewLine);
-    }
-
     void AppendCsvRow(
         string style, int floorIdx, string floorKey, string floorName,
         int seed, int pose, bool hasLiquid,
         float gtRatio, int gtCx, int gtCy,
         float lDir, float lSpot, float lArea, float lPoint,
+        bool headOn, float headIntensity, float ambientIntensity, string floorMat, float mbOpacity,
+        float gtCenterErr,
         Vector3 robotPos, float robotYaw,
-        Vector3 liquidPos, bool skipped,
-        string rgbPath, string gtPath)
+        Vector3 liquidPos, float liquidScale,
+        SizeInfo size, bool gtEdge,
+        bool skipped, string rgbPath, string gtPath)
     {
         string line = string.Join(",",
             style,
@@ -572,8 +1063,20 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             gtCx.ToString(CultureInfo.InvariantCulture),
             gtCy.ToString(CultureInfo.InvariantCulture),
             Fmt(lDir), Fmt(lSpot), Fmt(lArea), Fmt(lPoint),
+            headOn.ToString(CultureInfo.InvariantCulture),
+            Fmt(headIntensity),
+            Fmt(ambientIntensity),
+            EscCsv(floorMat),
+            float.IsNaN(mbOpacity) ? "" : Fmt(mbOpacity),
+            float.IsNaN(gtCenterErr) ? "" : gtCenterErr.ToString("0.#", CultureInfo.InvariantCulture),
             Fmt(robotPos.x), Fmt(robotPos.y), Fmt(robotPos.z), Fmt(robotYaw),
             Fmt(liquidPos.x), Fmt(liquidPos.y), Fmt(liquidPos.z),
+            float.IsNaN(liquidScale) ? "" : Fmt(liquidScale),
+            Fmt(size.target),
+            hasLiquid ? size.iters.ToString(CultureInfo.InvariantCulture) : "",
+            size.attempts.ToString(CultureInfo.InvariantCulture),
+            size.ok.ToString(CultureInfo.InvariantCulture),
+            gtEdge.ToString(CultureInfo.InvariantCulture),
             skipped.ToString(CultureInfo.InvariantCulture),
             EscCsv(rgbPath), EscCsv(gtPath)
         );
@@ -583,19 +1086,25 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     // ── 유틸 ──────────────────────────────────────────────────────────────────
     void EnsureDirectories()
     {
+        // 매 실행마다 새 출력 폴더. 기존 출력은 삭제하지 않고 타임스탬프 폴더로 이름 변경
+        // (Play 재진입 시 의도치 않게 이전 결과를 지우는 것 방지)
+        if (Directory.Exists(OutRoot))
+        {
+            string backup = OutRoot + "_prev_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+            Directory.Move(OutRoot, backup);
+            Debug.Log("[EvalCapture] 기존 출력 이동: " + backup);
+        }
         Directory.CreateDirectory(Path.Combine(OutRoot, "Metaball"));
         Directory.CreateDirectory(Path.Combine(OutRoot, "Flat"));
         Directory.CreateDirectory(Path.Combine(OutRoot, "Empty"));
         Directory.CreateDirectory(CheckDir);
     }
 
-    void EnsureRgbTex()
+    void EnsureRgbTex(int w, int h)
     {
-        if (captureRgbTex != null
-            && captureRgbTex.width  == exportWidth
-            && captureRgbTex.height == exportHeight) return;
+        if (captureRgbTex != null && captureRgbTex.width == w && captureRgbTex.height == h) return;
         if (captureRgbTex != null) Destroy(captureRgbTex);
-        captureRgbTex = new Texture2D(exportWidth, exportHeight, TextureFormat.RGB24, false, false);
+        captureRgbTex = new Texture2D(w, h, TextureFormat.RGB24, false, false);
     }
 
     void EnsureGtMaskMaterial()
@@ -630,7 +1139,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             {
                 case LightType.Directional: dir   += lt.intensity; break;
                 case LightType.Spot:        spot  += lt.intensity; break;
-                case LightType.Rectangle:        area  += lt.intensity; break;
+                case LightType.Rectangle:   area  += lt.intensity; break;
                 case LightType.Point:       point += lt.intensity; break;
             }
         }
@@ -651,7 +1160,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     {
         if (string.IsNullOrEmpty(s)) return string.Empty;
         if (s.Contains(",") || s.Contains("\""))
-            return $"\"{s.Replace("\"", "\"\"")}\"";
+            return "\"" + s.Replace("\"", "\"\"") + "\"";
         return s;
     }
 

@@ -117,6 +117,11 @@ public class PerfBenchmarkRunner : MonoBehaviour
 
         var frameMs  = new List<float>(4096);
         var gcKbList = new List<float>(4096);
+        // GPU 프레임 시간 (FrameTimingManager) — 로봇 카메라 렌더 프레임 / 아닌 프레임 분리
+        var gpuRobot = new List<float>(1024);
+        var gpuOther = new List<float>(4096);
+        var frameTimings = new FrameTiming[1];
+        bool statsReset = false;
 
         bool screenshotDone   = false;
         bool maskCheckDone    = !liquidFixedMode; // liquidFixedMode일 때만 체크
@@ -133,7 +138,16 @@ public class PerfBenchmarkRunner : MonoBehaviour
 
             yield return null; // end-of-frame
 
+            FrameTimingManager.CaptureFrameTimings();
             if (inWarmup) continue;
+            if (!statsReset) { RobotDownCameraController.ResetRenderStats(); statsReset = true; }
+
+            // 직전 완료 프레임의 GPU 시간 (1~2 프레임 지연 → 로봇 렌더 프레임 판정은 근사)
+            if (FrameTimingManager.GetLatestTimings(1, frameTimings) > 0 && frameTimings[0].gpuFrameTime > 0)
+            {
+                bool robotFrame = RobotDownCameraController.LastRenderFrame >= Time.frameCount - 2;
+                (robotFrame ? gpuRobot : gpuOther).Add((float)frameTimings[0].gpuFrameTime);
+            }
 
             float ms = Time.deltaTime * 1000f;
             frameMs.Add(ms);
@@ -205,6 +219,7 @@ public class PerfBenchmarkRunner : MonoBehaviour
         for (int i = 0; i < gcKbList.Count; i++) gcSum += gcKbList[i];
         float avgGcKb = gcKbList.Count > 0 ? gcSum / gcKbList.Count : 0f;
 
+        extraJson = BuildExtraJson(frameMs, gpuRobot, gpuOther);
         SaveResults(avgFps, p1Fps, hiccups, maxMs, avgGcKb, n, inferCountBaseline, failCountBaseline);
 
         progress = 1f;
@@ -395,6 +410,7 @@ public class PerfBenchmarkRunner : MonoBehaviour
         sb.AppendLine($"  \"inferenceCount\": {inferCount},");
         sb.AppendLine($"  \"inferenceFailCount\": {failCount},");
         sb.AppendLine($"  \"lastInferenceDurationMs\": {lastInferMs:F2},");
+        if (!string.IsNullOrEmpty(extraJson)) sb.Append(extraJson);
         sb.AppendLine($"  \"capturedAt\": \"{DateTime.UtcNow:o}\"");
         sb.Append("}");
 
@@ -403,6 +419,34 @@ public class PerfBenchmarkRunner : MonoBehaviour
         File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
         Debug.Log($"[Bench] 결과 저장: {path}");
     }
+
+    string extraJson;
+
+    // 프레임 시간 분포, GPU 시간, 로봇 카메라 렌더 비용
+    static string BuildExtraJson(List<float> sortedFrameMs, List<float> gpuRobot, List<float> gpuOther)
+    {
+        var ci = System.Globalization.CultureInfo.InvariantCulture;
+        int n = sortedFrameMs.Count;
+        float P(List<float> l, float q) => l.Count > 0 ? l[Mathf.Min(l.Count - 1, Mathf.FloorToInt(l.Count * q))] : -1f;
+        float Avg(List<float> l) { if (l.Count == 0) return -1f; double s = 0; foreach (var v in l) s += v; return (float)(s / l.Count); }
+        gpuRobot.Sort(); gpuOther.Sort();
+        int rc = RobotDownCameraController.RenderCount;
+        double cpu = RobotDownCameraController.TotalRenderCpuMs;
+        var sb = new StringBuilder();
+        sb.AppendLine("  \"frameMsAvg\": " + Avg(sortedFrameMs).ToString("F3", ci) + ",");
+        sb.AppendLine("  \"frameMsP50\": " + P(sortedFrameMs, 0.5f).ToString("F3", ci) + ",");
+        sb.AppendLine("  \"frameMsP99\": " + P(sortedFrameMs, 0.99f).ToString("F3", ci) + ",");
+        sb.AppendLine("  \"gpuMsAvgAll\": " + Avg(Concat(gpuRobot, gpuOther)).ToString("F3", ci) + ",");
+        sb.AppendLine("  \"gpuMsAvgRobotRenderFrames\": " + Avg(gpuRobot).ToString("F3", ci) + ",");
+        sb.AppendLine("  \"gpuMsAvgOtherFrames\": " + Avg(gpuOther).ToString("F3", ci) + ",");
+        sb.AppendLine("  \"gpuSamples\": " + (gpuRobot.Count + gpuOther.Count) + ",");
+        sb.AppendLine("  \"robotCamRenderCount\": " + rc + ",");
+        sb.AppendLine("  \"robotCamRenderHz\": " + (n > 0 ? rc / (Avg(sortedFrameMs) * n / 1000f) : 0f).ToString("F2", ci) + ",");
+        sb.AppendLine("  \"robotCamRenderCpuMsAvg\": " + (rc > 0 ? cpu / rc : -1).ToString("F3", ci) + ",");
+        return sb.ToString();
+    }
+
+    static List<float> Concat(List<float> a, List<float> b) { var r = new List<float>(a); r.AddRange(b); return r; }
 
     // ── 유틸리티 ─────────────────────────────────────────────────────────
 

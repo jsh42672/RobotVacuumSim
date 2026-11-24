@@ -151,6 +151,12 @@ public class RobotDownCameraController : MonoBehaviour
         ApplyRenderScheduling();
     }
 
+    // ── 렌더 비용 통계 (벤치마크용) ─────────────────────────────────────
+    public static int   RenderCount   { get; private set; }
+    public static double TotalRenderCpuMs { get; private set; }
+    public static int   LastRenderFrame { get; private set; } = -1;
+    public static void ResetRenderStats() { RenderCount = 0; TotalRenderCpuMs = 0; }
+
     public bool RenderNow()
     {
         if (captureCamera == null) {
@@ -161,9 +167,13 @@ public class RobotDownCameraController : MonoBehaviour
             return false;
         }
 
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         captureCamera.targetTexture = targetTexture;
         captureCamera.Render();
         ApplyRenderScheduling();
+        TotalRenderCpuMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        RenderCount++;
+        LastRenderFrame = Time.frameCount;
         return true;
     }
 

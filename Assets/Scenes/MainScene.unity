@@ -6345,6 +6345,63 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 374822072}
   m_CullTransparentMesh: 1
+--- !u!1 &379616097
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 379616099}
+  - component: {fileID: 379616098}
+  m_Layer: 0
+  m_Name: EvalSetCaptureRunner
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &379616098
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 379616097}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2efac472e788ebf44beb991e8793aede, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EvalSetCaptureRunner
+  floorManager: {fileID: 2147000012}
+  liquidManager: {fileID: 2147000017}
+  robotStart: {fileID: 1052541163}
+  robotTransform: {fileID: 1052541158}
+  robotCamera: {fileID: 539199206}
+  detector: {fileID: 539199208}
+  checkFrameLimit: 10
+  autoStart: 0
+  exportWidth: 512
+  exportHeight: 512
+  initWaitSeconds: 0.5
+  headLightIntensity: 2.47
+  metaballOpacityMult: 1
+--- !u!4 &379616099
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 379616097}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &383032873
 GameObject:
   m_ObjectHideFlags: 0
@@ -8377,6 +8434,7 @@ MonoBehaviour:
   verboseLogging: 0
   collectInputDebugStats: 1
   logInputDebugStats: 1
+  diagnosticLogging: 0
 --- !u!1 &544480421
 GameObject:
   m_ObjectHideFlags: 0
@@ -21373,6 +21431,7 @@ MonoBehaviour:
   batchLiquidMinText: {fileID: 0}
   batchLiquidMaxText: {fileID: 0}
   speedChipsArray: []
+  configuredLiquidStyle: 1
 --- !u!1 &1471708990
 GameObject:
   m_ObjectHideFlags: 0
@@ -32932,7 +32991,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 8089704014555700672, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: liquidPrefabs.Array.size
-      value: 3
+      value: 5
       objectReference: {fileID: 0}
     - target: {fileID: 8089704014555700672, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: liquidMaterials.Array.size
@@ -32957,7 +33016,11 @@ PrefabInstance:
     - target: {fileID: 8089704014555700672, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'liquidPrefabs.Array.data[3]'
       value: 
-      objectReference: {fileID: 0}
+      objectReference: {fileID: 5890825264327097060, guid: fd363138a41266a4d97f8e882b841e31, type: 3}
+    - target: {fileID: 8089704014555700672, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: 'liquidPrefabs.Array.data[4]'
+      value: 
+      objectReference: {fileID: 6195722230939100403, guid: 88c97a5f0a61dd94a8200ccf6b1716ea, type: 3}
     - target: {fileID: 8089704014555700672, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'liquidMaterials.Array.data[0]'
       value: 
@@ -33061,3 +33124,4 @@ SceneRoots:
   - {fileID: 1261783461}
   - {fileID: 14434246}
   - {fileID: 1223976358}
+  - {fileID: 379616099}

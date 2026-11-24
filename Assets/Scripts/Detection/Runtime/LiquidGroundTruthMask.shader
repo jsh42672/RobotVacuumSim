@@ -44,9 +44,11 @@ Shader "Hidden/LiquidGroundTruthMask"
             {
                 if (_GTUseMask > 0.5)
                 {
-                    // 액체 셰이더의 clip 임계값(0.02)과 동일하게 맞춤
+                    // FlatLiquidSurface: edgeFade = smoothstep(0, _EdgeFade, mask).
+                    // 불투명도 50% 지점 → mask = _EdgeFade * 0.5 = 0.12 * 0.5 = 0.06
+                    // (FlatLiquidSurface_Water / _Cola 모두 _EdgeFade = 0.12)
                     float maskAlpha = SAMPLE_TEXTURE2D(_GTMaskTex, sampler_GTMaskTex, input.uv).r;
-                    clip(maskAlpha - 0.02);
+                    clip(maskAlpha - 0.06);
                 }
                 return half4(1.0h, 1.0h, 1.0h, 1.0h);
             }
