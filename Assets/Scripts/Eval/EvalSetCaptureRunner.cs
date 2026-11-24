@@ -30,6 +30,26 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     public int checkFrameLimit = 10;
     public bool autoStart = true;
 
+    [Header("Dataset")]
+    [Tooltip("출력 폴더. 평가 세트 outputs/eval_set, 학습 세트는 다른 폴더 + seedStart 100 이상")]
+    public string outputRoot = "outputs/eval_set";
+    public int seedStart = 0;
+    public int seedCount = 10;
+
+    [Header("Furniture (시야·반사에 보이도록)")]
+    public FurnitureManager furnitureManager;
+    public int furnitureMin = 3;
+    public int furnitureMax = 8;
+
+    [Header("Exposure (밝기 다양성, 결정 1a)")]
+    public float evMin = -2.0f;
+    public float evMax = 0.5f;
+    [Range(0f, 1f)] public float darkSceneProbability = 0.2f;
+    public float darkSceneEv = -2.5f;
+
+    [Header("Quality")]
+    public RenderQualityPreset qualityPreset = RenderQualityPreset.Offline;
+
     [Header("Capture Settings")]
     public int exportWidth  = 512;
     public int exportHeight = 512;
@@ -38,14 +58,13 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     [Tooltip("캡처 시작 전 다른 컴포넌트(SetupPanelUI, LightingManager 등) 초기화 대기 시간")]
     public float initWaitSeconds = 0.5f;
     [Tooltip("모든 캡처에서 RobotHeadLight ON, 이 세기로 고정")]
-    public float headLightIntensity = 2.47f;
+    public float headLightIntensity = 0.4f;
     [Tooltip("Metaball _LiquidLightingOpacityMultiplier 고정값 (Flat 셰이더는 이 값을 쓰지 않으므로 1 = 동일 조건)")]
     public float metaballOpacityMult = 1.0f;
 
     // ── 내부 상수 ──────────────────────────────────────────────────────────────
     // 바닥 키는 실제 floorMaterials[] 머티리얼 이름에서 결정 (FloorKeyFromMaterial)
     const int FloorCount = 4;
-    const int SeedCount  = 10;
     const int PoseCount  = 5;
 
     // 포즈 변형: 전후(로봇 forward) ±10cm, 회전 ±5°, 좌우(로봇 right) ±3cm 이내 (현재 0)
@@ -56,19 +75,27 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     // 액체 배치 화면 영역 (헤드라이트가 닿는 영역). viewport 좌표, y 는 아래에서부터
     const float LiquidVxMin = 0.35f, LiquidVxMax = 0.65f;
-    const float LiquidVyMin = 0.10f, LiquidVyMax = 0.35f;
+    const float LiquidVyMin = 0.25f, LiquidVyMax = 0.55f;
+    // 카메라(수평 거리) ↔ 액체 거리 범위 (m). 실사처럼 중간 거리
+    const float LiquidDistMin = 0.5f, LiquidDistMax = 1.5f;
+    const int   LiquidPointSamples = 80;
+    // 가구: 시야 안 배치 거리(액체보다 뒤), 로봇과 최소 거리, 시야 가림 판정
+    const float FurnViewDistMin = 1.8f, FurnViewDistMax = 4.5f;
+    const float FurnMinRobotDist = 2.0f, FurnMinSpacing = 0.9f, FurnWallMargin = 0.6f;
+    const float BlockNearDist = 0.6f, BlockMaxFraction = 0.25f;
+    const int   FurnitureRedraws = 5;
 
     // 크기 정규화: 목표 GT 면적(화면 비율) ±30%, 측정하며 최대 3회 스케일 보정
-    const float TargetRatioMin = 0.05f, TargetRatioMax = 0.20f;
+    const float TargetRatioMin = 0.02f, TargetRatioMax = 0.10f;
     const float TargetTolerance = 0.30f;
     const int   MaxScaleCorrections = 3;
     const int   MaxPlacementAttempts = 6;
     const float MinLiquidScale = 0.3f, MaxLiquidScale = 10f;
     const float DefaultLiquidScale = 3.0f;
 
-    const string OutRoot  = "outputs/eval_set";
-    const string CheckDir = "outputs/eval_set/check";
-    const string CsvPath  = "outputs/eval_set/metadata.csv";
+    string OutRoot  => outputRoot;
+    string CheckDir => outputRoot + "/check";
+    string CsvPath  => outputRoot + "/metadata.csv";
 
     const string CsvHeader =
         "style,floor_idx,floor_key,floor_name,seed,pose,has_liquid," +
@@ -78,6 +105,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         "robot_x,robot_y,robot_z,robot_yaw," +
         "liquid_x,liquid_y,liquid_z,liquid_scale," +
         "target_ratio,scale_iters,place_attempts,size_ok,gt_edge," +
+        "exposure_ev,exposure_base,dark_scene,furniture_n,furniture_redraws,cam_height,cam_pitch,quality," +
         "skipped,rgb_path,gt_path";
 
     // GT 셰이더 프로퍼티 ID
@@ -121,6 +149,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     struct CalibResult { public float scale, ratio; public int iters; public bool edge, ok; }
     struct SizeInfo    { public float target; public int iters, attempts; public bool ok; }
     CalibResult lastCalib;
+    float curEv; bool curDark; int curFurnN, curFurnRedraws;
+    readonly HashSet<Collider> furnitureColliders = new HashSet<Collider>();
     SizeInfo    curSize;
     // 스타일별 "GT 비율 / scale²" 추정치 (첫 스케일 추정용, 이전 포즈 결과로 갱신)
     float areaPerScale2Metaball = float.NaN, areaPerScale2Flat = float.NaN;
@@ -162,10 +192,12 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
         if (!ResolveFloorKeys()) { running = false; yield break; }
         SnapshotLighting();
+        if (robotCameraCtrl != null) robotCameraCtrl.ApplyQualityPreset(qualityPreset);
+        if (furnitureManager == null) furnitureManager = FindAnyObjectByType<FurnitureManager>();
 
         for (int floorIdx = 0; floorIdx < FloorCount && running; floorIdx++)
         {
-            for (int seed = 0; seed < SeedCount && running; seed++)
+            for (int seed = seedStart; seed < seedStart + seedCount && running; seed++)
             {
                 // seed 기반 Random 초기화 → 로봇 초기 포즈
                 UnityEngine.Random.InitState(seed * 1000 + floorIdx * 100);
@@ -182,6 +214,11 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                 string floorKey  = floorKeys[floorIdx];
                 string floorName = floorManager.ResolveFloorLabel(floorIdx);
 
+                // 가구 3~8개: 절반은 시야 안(액체보다 뒤), 나머지는 방 안 무작위. 시야를 가리면 다시 뽑기
+                ClearLiquid();
+                PlaceFurniture(seed, floorIdx, seedPos, seedRot);
+                yield return null;
+
                 for (int poseIdx = 0; poseIdx < PoseCount && running; poseIdx++)
                 {
                     Vector3 posePos = ApplyPoseOffset(seedPos, seedRot, poseIdx);
@@ -196,6 +233,12 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                     UnityEngine.Random.InitState(poseSeed);
                     float targetRatio = UnityEngine.Random.Range(TargetRatioMin, TargetRatioMax);
 
+                    // 노출: 포즈마다 seed 로 (Empty·Metaball·Flat 공통). 20% 어두운 장면(헤드라이트만 두드러짐)
+                    UnityEngine.Random.InitState(poseSeed * 7 + 3);
+                    curDark = UnityEngine.Random.value < darkSceneProbability;
+                    curEv = curDark ? darkSceneEv + UnityEngine.Random.Range(-0.2f, 0.2f)
+                                    : UnityEngine.Random.Range(evMin, evMax);
+
                     // 액체 배치: 포즈마다 화면 좌표(헤드라이트 영역)로 선택 → 현재 포즈 카메라로 바닥 교차.
                     // Metaball·Flat 은 같은 화면 점 / 회전·형상(liquidRandState) 공유, 스케일은 각자 목표 면적에 맞춤.
                     // GT 가 화면 가장자리에 닿거나 면적 보정 실패 시 위치를 다시 고른다.
@@ -207,10 +250,17 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                     {
                         placeAttempts = attempt + 1;
                         UnityEngine.Random.InitState(poseSeed * 31 + 7919 * attempt + 1);
-                        float vx = UnityEngine.Random.Range(LiquidVxMin, LiquidVxMax);
-                        float vy = UnityEngine.Random.Range(LiquidVyMin, LiquidVyMax);
-                        liquidWorldPos  = ViewportToFloor(vx, vy);
+                        // 화면 영역 + 거리 0.5~1.5m + 가구에 가리지 않음 조건을 만족하는 점을 표본 추출
+                        bool pointOk = false;
+                        for (int k = 0; k < LiquidPointSamples && !pointOk; k++)
+                        {
+                            float vx = UnityEngine.Random.Range(LiquidVxMin, LiquidVxMax);
+                            float vy = UnityEngine.Random.Range(LiquidVyMin, LiquidVyMax);
+                            liquidWorldPos = ViewportToFloor(vx, vy);
+                            pointOk = LiquidPointValid(liquidWorldPos);
+                        }
                         liquidRandState = UnityEngine.Random.state;
+                        if (!pointOk) continue;
 
                         yield return CalibrateScale(LiquidManager.LiquidStyle.Metaball,
                             liquidWorldPos, liquidRandState, targetRatio, posePos, poseRot);
@@ -305,6 +355,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         SetRobotPose(posePos, poseRot);
         EnforceFloor();
         ApplyFixedLighting();
+        CaptureExposure.Set(curEv);
         float mbOpacity = hasLiquid && styleName == "Metaball" ? ApplyMetaballOpacity() : float.NaN;
 
         // ── 동기 RGB 캡처 (RenderNow → Opaque Texture 정상 작동) ──────────
@@ -356,7 +407,12 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                      headOn, headI, RenderSettings.ambientIntensity, floorMat, mbOpacity,
                      gtCenterErr,
                      posePos, poseRot.eulerAngles.y, liquidWorldPos, liquidScale,
-                     curSize, gtEdge, skipped,
+                     curSize, gtEdge,
+                     curEv, curDark, curFurnN, curFurnRedraws,
+                     robotCamera != null ? robotCamera.transform.position.y - posePos.y + 0.03f : 0f,
+                     robotCamera != null ? robotCamera.transform.localEulerAngles.x : 0f,
+                     qualityPreset.ToString(),
+                     skipped,
                      rgbPath, gtPath);
         totalCaptured++;
 
@@ -558,6 +614,16 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         lastCalib = res;
     }
 
+    /// <summary>현재 장면 액체의 GT 비율(화면 대비) 측정 — 룩뎁·진단용</summary>
+    public float MeasureLiquidGtRatio()
+    {
+        var gt = CaptureGtSync(true);
+        if (gt == null) return 0f;
+        ComputeGtStats(gt, out float ratio, out _, out _);
+        Destroy(gt);
+        return ratio;
+    }
+
     // GT 가 화면 가장자리(1px 테두리)에 닿는지
     static bool GtTouchesEdge(Texture2D tex)
     {
@@ -750,7 +816,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         {
             if (!headLight.gameObject.activeSelf) headLight.gameObject.SetActive(true);
             headLight.enabled   = true;
-            headLight.intensity = headLightIntensity;
+            // 어두운 장면: 노출로 어두워진 만큼 헤드라이트를 보정 → 헤드라이트가 비춘 곳만 두드러짐
+            headLight.intensity = curDark ? headLightIntensity * Mathf.Pow(2f, -curEv) : headLightIntensity;
         }
 
         bool ambientChanged =
@@ -796,6 +863,94 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     {
         foreach (var go in GameObject.FindGameObjectsWithTag("Liquid"))
             if (go != null) Destroy(go);
+    }
+
+    // ── 가구 배치 ─────────────────────────────────────────────────────────────
+    // (floor, seed) 당 1회. 절반(올림)은 로봇 시야 안 1.8~4.5m(액체 최대 1.5m 보다 뒤 → 액체를 가리지 않음),
+    // 나머지는 방 안 무작위(로봇과 2m 이상). 시야의 25% 이상을 0.6m 안에서 가리면 다시 뽑기(최대 5회).
+    void PlaceFurniture(int seed, int floorIdx, Vector3 robotPos, Quaternion robotRot)
+    {
+        curFurnN = 0; curFurnRedraws = 0;
+        furnitureColliders.Clear();
+        if (furnitureManager == null || furnitureManager.furniturePrefabs == null || furnitureManager.furniturePrefabs.Length == 0) return;
+        var rsm = FindAnyObjectByType<RoomSizeManager>();
+        float half = (rsm != null ? rsm.CurrentSizeValue : 12f) * 0.5f - FurnWallMargin;
+        Vector3 fwd = Vector3.ProjectOnPlane(robotRot * Vector3.forward, Vector3.up).normalized;
+        Vector3 right = Vector3.Cross(Vector3.up, fwd);
+
+        for (int redraw = 0; redraw <= FurnitureRedraws; redraw++)
+        {
+            furnitureManager.ClearAll();
+            furnitureColliders.Clear();
+            UnityEngine.Random.InitState(seed * 1000 + floorIdx * 100 + 5 + redraw * 7777);
+            int n = UnityEngine.Random.Range(furnitureMin, furnitureMax + 1);
+            int inView = (n + 1) / 2;
+            var placed = new List<Vector3>();
+            for (int i = 0; i < n; i++)
+            {
+                for (int tries = 0; tries < 30; tries++)
+                {
+                    Vector3 p;
+                    if (i < inView)
+                    {
+                        float d = UnityEngine.Random.Range(FurnViewDistMin, FurnViewDistMax);
+                        p = robotPos + fwd * d + right * UnityEngine.Random.Range(-0.45f, 0.45f) * d;
+                    }
+                    else
+                    {
+                        p = new Vector3(UnityEngine.Random.Range(-half, half), 0f, UnityEngine.Random.Range(-half, half));
+                        if (Vector3.Distance(new Vector3(p.x, 0, p.z), new Vector3(robotPos.x, 0, robotPos.z)) < FurnMinRobotDist) continue;
+                    }
+                    if (Mathf.Abs(p.x) > half || Mathf.Abs(p.z) > half) continue;
+                    bool close = false;
+                    foreach (var q in placed) if (Vector3.Distance(p, q) < FurnMinSpacing) { close = true; break; }
+                    if (close) continue;
+                    var prefab = furnitureManager.furniturePrefabs[UnityEngine.Random.Range(0, furnitureManager.furniturePrefabs.Length)];
+                    var go = furnitureManager.SpawnAt(prefab, p, UnityEngine.Random.Range(0f, 360f));
+                    if (go != null) foreach (var c in go.GetComponentsInChildren<Collider>()) furnitureColliders.Add(c);
+                    placed.Add(p);
+                    break;
+                }
+            }
+            Physics.SyncTransforms();
+            curFurnN = placed.Count;
+            curFurnRedraws = redraw;
+            SetRobotPose(robotPos, robotRot);
+            if (ViewBlockedFraction() < BlockMaxFraction) return;
+        }
+        Debug.LogWarning("[EvalCapture] 가구가 시야를 가림 → 재배치 한도 초과 (seed " + seed + ")");
+    }
+
+    // 로봇 카메라 시야 격자 광선 중 가구에 0.6m 안에서 맞는 비율
+    float ViewBlockedFraction()
+    {
+        if (robotCamera == null || furnitureColliders.Count == 0) return 0f;
+        int blocked = 0, total = 0;
+        for (int iy = 0; iy < 8; iy++)
+        for (int ix = 0; ix < 12; ix++)
+        {
+            total++;
+            var ray = robotCamera.ViewportPointToRay(new Vector3((ix + 0.5f) / 12f, (iy + 0.5f) / 8f, 0f));
+            foreach (var hit in Physics.RaycastAll(ray, BlockNearDist))
+                if (furnitureColliders.Contains(hit.collider)) { blocked++; break; }
+        }
+        return (float)blocked / total;
+    }
+
+    // 액체 후보점: 카메라와 수평 거리 0.5~1.5m, 카메라→점 사이에 가구 없음, 가구 발치(0.5m) 밖
+    bool LiquidPointValid(Vector3 p)
+    {
+        if (robotCamera == null) return true;
+        Vector3 cam = robotCamera.transform.position;
+        float d = Vector2.Distance(new Vector2(cam.x, cam.z), new Vector2(p.x, p.z));
+        if (d < LiquidDistMin || d > LiquidDistMax) return false;
+        if (furnitureColliders.Count == 0) return true;
+        Vector3 target = p + Vector3.up * 0.02f;
+        foreach (var hit in Physics.RaycastAll(cam, (target - cam).normalized, Vector3.Distance(cam, target)))
+            if (furnitureColliders.Contains(hit.collider)) return false;
+        foreach (var c in Physics.OverlapSphere(p, 0.5f))
+            if (furnitureColliders.Contains(c)) return false;
+        return true;
     }
 
     // ── 뷰포트 좌표 → 바닥 평면 교차 ─────────────────────────────────────────
@@ -1049,6 +1204,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         Vector3 robotPos, float robotYaw,
         Vector3 liquidPos, float liquidScale,
         SizeInfo size, bool gtEdge,
+        float ev, bool dark, int furnN, int furnRedraws, float camHeight, float camPitch, string quality,
         bool skipped, string rgbPath, string gtPath)
     {
         string line = string.Join(",",
@@ -1077,6 +1233,9 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             size.attempts.ToString(CultureInfo.InvariantCulture),
             size.ok.ToString(CultureInfo.InvariantCulture),
             gtEdge.ToString(CultureInfo.InvariantCulture),
+            Fmt(ev), Fmt(CaptureExposure.BaseEv), dark.ToString(CultureInfo.InvariantCulture),
+            furnN.ToString(CultureInfo.InvariantCulture), furnRedraws.ToString(CultureInfo.InvariantCulture),
+            Fmt(camHeight), Fmt(camPitch), quality,
             skipped.ToString(CultureInfo.InvariantCulture),
             EscCsv(rgbPath), EscCsv(gtPath)
         );

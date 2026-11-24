@@ -947,8 +947,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 39525387}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.21643962, y: 0, z: 0, w: 0.976296}
-  m_LocalPosition: {x: 0, y: 0.06, z: 0.18}
+  m_LocalRotation: {x: 0.06975647, y: 0, z: 0, w: 0.9975641}
+  m_LocalPosition: {x: 0, y: 0.045, z: 0.21}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -966,9 +966,9 @@ Light:
   m_Type: 0
   m_Color: {r: 1, g: 0.76, b: 0.52, a: 1}
   m_Intensity: 0
-  m_Range: 3.5
-  m_SpotAngle: 55
-  m_InnerSpotAngle: 28
+  m_Range: 4
+  m_SpotAngle: 100
+  m_InnerSpotAngle: 20
   m_CookieSize2D: {x: 0.5, y: 0.5}
   m_Shadows:
     m_Type: 0
@@ -6382,10 +6382,21 @@ MonoBehaviour:
   detector: {fileID: 539199208}
   checkFrameLimit: 10
   autoStart: 0
+  outputRoot: outputs/eval_set
+  seedStart: 0
+  seedCount: 10
+  furnitureManager: {fileID: 2147000016}
+  furnitureMin: 3
+  furnitureMax: 8
+  evMin: -2
+  evMax: 0.5
+  darkSceneProbability: 0.2
+  darkSceneEv: -2.5
+  qualityPreset: 1
   exportWidth: 512
   exportHeight: 512
   initWaitSeconds: 0.5
-  headLightIntensity: 2.47
+  headLightIntensity: 0.4
   metaballOpacityMult: 1
 --- !u!4 &379616099
 Transform:
@@ -8263,8 +8274,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 539199202}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.095845714, y: 0, z: 0, w: 0.99539626}
-  m_LocalPosition: {x: 0.000000009546056, y: 0.100000374, z: 0.20000143}
+  m_LocalRotation: {x: 0.034899496, y: 0, z: 0, w: 0.99939084}
+  m_LocalPosition: {x: 0, y: 0.06, z: 0.22}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -8389,11 +8400,18 @@ MonoBehaviour:
   displayTextureResolution: 512
   autoCreateDisplayTexture: 0
   manualRenderOnlyInPlayMode: 1
+  renderHz: 4
+  syncInferenceInterval: 1
+  idleRenderWhenNoInference: 1
+  qualityPreset: 0
+  msaaSamples: 1
+  usePlanarReflection: 1
+  planarReflection: {fileID: 0}
   alignEveryFrame: 1
   driveTransformFromPoseFields: 0
   useCenteredDebugPose: 1
-  localOffset: {x: 0.000000009546056, y: 0.100000374, z: 0.20000143}
-  localEulerAngles: {x: 10.999997, y: 0, z: 0}
+  localOffset: {x: 0, y: 0.06, z: 0.22}
+  localEulerAngles: {x: 4, y: 0, z: 0}
   useOrthographic: 0
   orthographicSize: 0.5
   fieldOfView: 68
@@ -30913,8 +30931,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2106100001}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.00024160309, y: 0.9953931, z: -0.09584541, w: 0.002509145}
-  m_LocalPosition: {x: 0.0010082945, y: 0.12000038, z: -0.1999989}
+  m_LocalRotation: {x: 0.000087972905, y: 0.9993877, z: -0.034899384, w: 0.0025192145}
+  m_LocalPosition: {x: 0.0011091265, y: 0.08, z: -0.21999723}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -32845,6 +32863,38 @@ PrefabInstance:
       propertyPath: furnitureCountMin
       value: 1
       objectReference: {fileID: 0}
+    - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: furniturePrefabs.Array.size
+      value: 9
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: 'furniturePrefabs.Array.data[2]'
+      value: 
+      objectReference: {fileID: 7984564215093678724, guid: 4f179cec6e36f35469eb8b9e501188b8, type: 3}
+    - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: 'furniturePrefabs.Array.data[3]'
+      value: 
+      objectReference: {fileID: 7346007570198747666, guid: 1a88056c9d2d234458a3f9e421103eda, type: 3}
+    - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: 'furniturePrefabs.Array.data[4]'
+      value: 
+      objectReference: {fileID: 7797279479165541700, guid: baf84e6fa2cc1af47a4c4127ce6665e1, type: 3}
+    - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: 'furniturePrefabs.Array.data[5]'
+      value: 
+      objectReference: {fileID: 6821005598628444235, guid: eef2d1c06fa27f14c9e0b099cf050610, type: 3}
+    - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: 'furniturePrefabs.Array.data[6]'
+      value: 
+      objectReference: {fileID: 7331194900767779465, guid: 28cb9be7518e3354ea1b5e0ff9a68080, type: 3}
+    - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: 'furniturePrefabs.Array.data[7]'
+      value: 
+      objectReference: {fileID: 5496135824365398518, guid: e2b02760f8163194caaeddd9f03c29fd, type: 3}
+    - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
+      propertyPath: 'furniturePrefabs.Array.data[8]'
+      value: 
+      objectReference: {fileID: 153652734267166663, guid: 33aff573cf0ad1145b3221346230c8ed, type: 3}
     - target: {fileID: 6729559159405373907, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: primaryLight
       value: 
@@ -32871,7 +32921,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 6729559159405373907, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: robotHeadLightIntensity
-      value: 2.47
+      value: 0.4
       objectReference: {fileID: 0}
     - target: {fileID: 6729559159405373907, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: overrideColorTemperature
@@ -33113,6 +33163,8 @@ MonoBehaviour:
   mainCamera: {fileID: 1236176434}
   editModePreviewCamera: {fileID: 2106100002}
   robotTransform: {fileID: 1052541158}
+  useBakedRoomScenes: 1
+  roomScenePrefix: Room
   currentSize: 12
 --- !u!1660057539 &9223372036854775807
 SceneRoots:

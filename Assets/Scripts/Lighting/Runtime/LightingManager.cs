@@ -54,7 +54,7 @@ public class LightingManager : MonoBehaviour
 
     [Header("Robot Headlight")]
     public Light robotHeadLight;
-    [Range(0f, 5f)] public float robotHeadLightIntensity = 1.8f;
+    [Range(0f, 5f)] public float robotHeadLightIntensity = 0.4f;
 
     [Header("Liquid Sync")]
     public bool synchronizeLiquidAppearance = true;

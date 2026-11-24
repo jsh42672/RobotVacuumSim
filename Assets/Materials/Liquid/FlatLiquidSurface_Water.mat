@@ -34,18 +34,25 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _DarkenAmount: 0.65
+    - _DarkenAmount: 0.45
     - _DebugOpaqueOnly: 0
     - _EdgeFade: 0.12
     - _EdgeHighlight: 0.2
     - _EdgeWidth: 0.012
+    - _FresnelF0: 0.02
+    - _GTMode: 0
+    - _MeniscusTilt: 0.65
     - _NormalStrength: 0.08
     - _Opacity: 0.92
+    - _ReflectionDistort: 0.015
+    - _ReflectionMin: 0.15
+    - _ReflectionStrength: 2.5
     - _Smoothness: 0.93
     - _SpecularStrength: 1.2
     - _UseMaskTex: 1
     - _ZOffset: 0
     m_Colors:
-    - _LiquidColor: {r: 0.85, g: 0.9, b: 1, a: 1}
+    - _LiquidColor: {r: 0.95, g: 0.97, b: 1, a: 1}
+    - _ReflectionTint: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

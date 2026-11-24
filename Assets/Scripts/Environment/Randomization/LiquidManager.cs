@@ -186,9 +186,25 @@ public class LiquidManager : MonoBehaviour
             placedPositions.Add(spawnPosition);
         }
 
+        if (liquidStyle == LiquidStyle.Flat) DisableMetaballReflections();
+
         string mode = spawnOnNavPath ? "NavPath" : "Random";
         Debug.Log($"[LiquidManager] Spawned {_spawned.Count}/{count} liquids. " +
                   $"Mode: {mode} | Style: {liquidStyle} | Presets: {string.Join(", ", allowedPresets)}");
+    }
+
+    // Flat 모드: Metaball 전용 액체별 Planar Reflection·실시간 반사 프로브·보조 조명을 완전히 끔
+    // (Flat 은 로봇 카메라 공유 바닥 반사 + 베이크 반사 프로브 사용)
+    public static int DisableMetaballReflections()
+    {
+        int n = 0;
+        foreach (var c in FindObjectsByType<MetaballPlanarReflection>(FindObjectsInactive.Include))
+            if (c != null && c.enabled) { c.enabled = false; n++; }
+        foreach (var c in FindObjectsByType<MetaballReflectionLightRig>(FindObjectsInactive.Include))
+            if (c != null && c.enabled) { c.enabled = false; n++; }
+        foreach (var p in FindObjectsByType<ReflectionProbe>(FindObjectsInactive.Exclude))
+            if (p != null && p.gameObject.name == "Liquid Reflection Probe") { p.gameObject.SetActive(false); n++; }
+        return n;
     }
 
     // ── 랜덤 배치 (기존 방식) ─────────────────────────────────────────────────
@@ -553,12 +569,16 @@ public class LiquidManager : MonoBehaviour
     private static readonly int LiquidColorId   = Shader.PropertyToID("_LiquidColor");
     private static readonly int DarkenAmountId   = Shader.PropertyToID("_DarkenAmount");
 
+    public static readonly Color ColaTint = new Color(0.80f, 0.58f, 0.32f, 1f);
+    public const float ColaDarken = 0.45f;
+
     private void SetFlatLiquidColaTint(GameObject go)
     {
         var r = go.GetComponentInChildren<Renderer>();
         if (r == null) return;
-        r.material.SetColor(LiquidColorId,  new Color(0.35f, 0.18f, 0.05f, 1f));
-        r.material.SetFloat(DarkenAmountId, 0.90f);
+        // 투명한 갈색 (실사 marble_coke_1, pvc_coke_16 기준, 11/24 룩뎁 2차) — 머티리얼 값과 동일
+        r.material.SetColor(LiquidColorId,  ColaTint);
+        r.material.SetFloat(DarkenAmountId, ColaDarken);
     }
 
     // ── Metaball 헬퍼 ─────────────────────────────────────────────────────────

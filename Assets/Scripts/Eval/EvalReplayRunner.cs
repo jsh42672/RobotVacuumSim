@@ -71,7 +71,7 @@ public sealed class EvalReplayRunner : MonoBehaviour
         File.WriteAllText(resultsPath, ResultsHeader + Environment.NewLine);
 
         RenderTextureDescriptor desc = robotCamera.targetTexture.descriptor;
-        desc.depthBufferBits = 0; desc.mipCount = 1; desc.useMipMap = false;
+        desc.depthBufferBits = 0; desc.mipCount = 1; desc.useMipMap = false; desc.msaaSamples = 1;
         var replayRT = new RenderTexture(desc) { name = "EvalReplayRT" };
         replayRT.Create();
 

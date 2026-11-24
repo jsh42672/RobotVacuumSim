@@ -156,6 +156,18 @@ public class FurnitureManager : MonoBehaviour
         return floor;
     }
 
+    public IReadOnlyList<GameObject> Spawned => _spawnedFurniture;
+
+    /// <summary>지정 위치·방향에 가구 1개 생성 (캡처 러너가 시야 배치에 사용)</summary>
+    public GameObject SpawnAt(GameObject prefab, Vector3 position, float yaw)
+    {
+        if (prefab == null) return null;
+        var rot = Quaternion.Euler(0f, yaw, 0f) * prefab.transform.rotation;
+        var go = Instantiate(prefab, new Vector3(position.x, 0f, position.z), rot, furnitureParent);
+        _spawnedFurniture.Add(go);
+        return go;
+    }
+
     [ContextMenu("Test Randomize")]
     public void TestRandomize() => Randomize();
 

@@ -27,6 +27,12 @@ Shader "Custom/FlatLiquidSurface"
         // 메니스커스 외부 기울기 (0=없음, 1=강하게)
         _MeniscusTilt   ("Meniscus Tilt",        Range(0, 2.0))  = 0.65
         // GT 모드: 1=마스크 범위를 흰색 솔리드로 출력 (세그멘테이션 어노테이션용)
+        // 반사: 로봇 카메라 렌더 순간 = 공유 바닥 Planar Reflection, 그 외 카메라 = 반사 프로브(box projection)
+        _FresnelF0         ("Fresnel F0 (water 0.02)",    Range(0, 0.2))  = 0.02
+        _ReflectionStrength("Reflection Strength",        Range(0, 3))    = 1.0
+        _ReflectionDistort ("Reflection Distortion",      Range(0, 0.1))  = 0.015
+        _ReflectionTint    ("Reflection Tint",            Color)          = (1, 1, 1, 1)
+        _ReflectionMin     ("Reflection Min Weight",      Range(0, 1))    = 0.0
         [Toggle] _GTMode        ("GT Mode (white mask)", Float) = 0
         // 디버그: 1=OpaqueTexture 원본만 출력
         [Toggle] _DebugOpaqueOnly ("Debug: Opaque Only", Float) = 0
@@ -61,6 +67,8 @@ Shader "Custom/FlatLiquidSurface"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _SHADOWS_SOFT
             #pragma multi_compile_fog
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -68,6 +76,9 @@ Shader "Custom/FlatLiquidSurface"
 
             TEXTURE2D(_MaskTex);  SAMPLER(sampler_MaskTex);
             TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
+            // 공유 바닥 Planar Reflection (FloorPlanarReflection 이 로봇 카메라 렌더 순간에만 설정)
+            TEXTURE2D(_FloorPlanarReflTex); SAMPLER(sampler_FloorPlanarReflTex);
+            float _FloorPlanarReflActive;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _MaskTex_ST;
@@ -85,6 +96,11 @@ Shader "Custom/FlatLiquidSurface"
                 float  _UseMaskTex;
                 float  _GTMode;
                 float  _DebugOpaqueOnly;
+                float  _FresnelF0;
+                float  _ReflectionStrength;
+                float  _ReflectionDistort;
+                float4 _ReflectionTint;
+                float  _ReflectionMin;
             CBUFFER_END
 
             struct Attributes
@@ -231,17 +247,27 @@ Shader "Custom/FlatLiquidSurface"
                     }
                 #endif
 
-                // ── 반사 프로브 / 스카이박스 SH (프레넬 가중) ──────────
+                // ── 반사 (프레넬 Schlick, 물 F0=0.02) ─────────────────
+                // 로봇 카메라: 공유 바닥 Planar Reflection (벽·조명·천장이 비침)
+                // 메인/탑뷰 카메라: 베이크 반사 프로브 (box projection)
                 float perceptualRoughness = 1.0 - _Smoothness;
                 float3 reflDir = reflect(-viewDir, normalWS);
-                half3  envRefl = GlossyEnvironmentReflection(
-                    reflDir, input.positionWS, perceptualRoughness, 1.0h);
-                // 과노출 방지: HDR 클램프
-                float3 envReflCapped = min((float3)envRefl, 0.6);
-                // 메니스커스 엣지에서 프레넬 반사 강조
-                float3 probeContrib = envReflCapped * lerp(0.03, 0.15, fresnel);
+                float3 reflColor;
+                if (_FloorPlanarReflActive > 0.5)
+                {
+                    float2 reflUV = screenUV + tangentNormal.xy * _ReflectionDistort;
+                    reflColor = SAMPLE_TEXTURE2D(_FloorPlanarReflTex, sampler_FloorPlanarReflTex, reflUV).rgb;
+                }
+                else
+                {
+                    reflColor = GlossyEnvironmentReflection(reflDir, input.positionWS, perceptualRoughness, 1.0h);
+                }
+                reflColor *= _ReflectionTint.rgb;
+                float schlick = _FresnelF0 + (1.0 - _FresnelF0) * pow(1.0 - NdotV, 5.0);
+                float reflW = saturate(max(_ReflectionMin, schlick) * _ReflectionStrength);
 
-                float3 finalColor = baseColor + specular + probeContrib;
+                // 투과(굴절된 바닥) 와 반사를 프레넬로 섞음 + 스펙큘러(헤드라이트·Key 스팟)
+                float3 finalColor = lerp(baseColor, reflColor, reflW) + specular;
 
                 // ── 가장자리 페이드 ───────────────────────────────────
                 float edgeFade = smoothstep(0.0, _EdgeFade, maskAlpha);
