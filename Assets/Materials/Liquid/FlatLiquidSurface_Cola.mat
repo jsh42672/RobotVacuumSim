@@ -34,21 +34,64 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _AddLightNorm: 1
+    - _AddLightSpec: 1
+    - _BDistMax: 16
+    - _Caustic: 1.2
+    - _CausticBand: 0
+    - _CausticPx: 4
+    - _CausticWidth: 0.3
+    - _CoaxNoDarken: 1
+    - _Crescent: 0
+    - _CrescentDark: 0.8
+    - _CrescentPx: 6
     - _DarkenAmount: 0.45
+    - _DebugAlpha: 0
+    - _DebugCaustic: 0
     - _DebugOpaqueOnly: 0
+    - _DomeHeight: 0
     - _EdgeFade: 0.12
-    - _EdgeHighlight: 0.2
+    - _EdgeHighlight: 0
+    - _EdgePx: 1.5
     - _EdgeWidth: 0.012
+    - _FarDarkBase: 0.6
+    - _FarDarkWidth: 2.5
     - _FresnelF0: 0.02
     - _GTMode: 0
+    - _GlintStrength: 2
+    - _GlintThreshold: 0.35
+    - _MeniscusMM: 2.7
     - _MeniscusTilt: 0.65
     - _NormalStrength: 0
     - _Opacity: 0.92
+    - _PhysEdge: 0
+    - _PuddleScreenH: 0
+    - _ReflectionBlur: 0
+    - _ReflectionContrast: 1
     - _ReflectionDistort: 0.015
-    - _ReflectionMin: 0.03
-    - _ReflectionStrength: 0.6
+    - _ReflectionMin: 0
+    - _ReflectionStrength: 1
+    - _RefractionStrength: 0
+    - _RimBrightness: 1
+    - _RimLightWidth: 1
+    - _RimMaxAdd: 0.3
+    - _RimNoiseAngle: 0.8
+    - _RimNoiseFreq: 14
+    - _RimPx: 1.5
+    - _RimSmooth: 0.99
+    - _RimTilt: 1.5
+    - _RingDark: 0.8
+    - _RingPx: 1.5
     - _Smoothness: 0.93
+    - _SparkleFreq: 160
+    - _SpecLightSmooth: 0.95
+    - _SpecLightStrength: 6
     - _SpecularStrength: 1.2
+    - _ThickBright: 0.12
+    - _ThickDark: 0.35
+    - _ThickPx: 4
+    - _ThickRefract: 0.006
+    - _ThickTilt: 0
     - _UseMaskTex: 1
     - _ZOffset: 0
     m_Colors:

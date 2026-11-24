@@ -1,0 +1,19 @@
+{
+ "source": "ambientCG",
+ "id": "Granite002A",
+ "url": "https://ambientcg.com/view?id=Granite002A",
+ "license": "CC0",
+ "resolution": "4K",
+ "files": [
+  "Granite002A_4K-JPG.usdc",
+  "Granite002A_4K-JPG_Color.jpg",
+  "Granite002A_4K-JPG_Displacement.jpg",
+  "Granite002A_4K-JPG_NormalDX.jpg",
+  "Granite002A_4K-JPG_NormalGL.jpg",
+  "Granite002A_4K-JPG_Roughness.jpg",
+  "Granite002A_4K-JPG.blend",
+  "Granite002A_4K-JPG.mtlx",
+  "Granite002A_4K-JPG.tres",
+  "Granite002A.png"
+ ]
+}

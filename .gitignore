@@ -43,3 +43,7 @@ Assets/_Recovery/
 .claude/
 .codex/
 CLAUDE.local.md
+
+# M1: 룩뎁 4K 원본 텍스처 (2K 사본 Assets/Lookdev/Textures2K 사용, 원본은 로컬 보관)
+/Assets/Lookdev/Textures/
+/Assets/Lookdev/Textures.meta
