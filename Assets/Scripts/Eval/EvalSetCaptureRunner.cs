@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.Rendering;
 
 /// <summary>
@@ -68,6 +69,53 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     [Tooltip("Metaball _LiquidLightingOpacityMultiplier 고정값 (Flat 셰이더는 이 값을 쓰지 않으므로 1 = 동일 조건)")]
     public float metaballOpacityMult = 1.0f;
 
+    [Header("M1 조명·카메라 모델 (룩뎁 → MainScene)")]
+    [Tooltip("포즈마다 CaptureLightingModel.Draw 로 조명 표본(밝은 60% 1900~10000K / 어두운 40% 4000~6500K·주변 1/4~0·헤드라이트 강~매우 강)")]
+    public bool useLightingModel = true;
+    [Tooltip("자동 노출(올리는 건 +3 EV 까지) + 부분 자동 WB + 게인 노이즈. Empty 에서 정하고 같은 포즈의 Flat 에 그대로 사용")]
+    public bool useCameraModel = true;
+    [Tooltip("조명·반사가 바뀐 뒤 버리는 예열 렌더 수 (같은 설정 = 픽셀 동일)")]
+    public int warmupRenders = 2;
+    [Tooltip("확인용: 포즈마다 밝은/어두운 장면을 번갈아 (5:5)")]
+    public bool balanceBrightDark = false;
+    [Tooltip("0 = 제한 없음. 이 포즈 수만큼 찍고 종료 (check 모드·추론 없이)")]
+    public int maxPoses = 0;
+    [Tooltip("시작 전 M1 확인(반사 프로브·ACES 밝기·결정성·헤드라이트 반응) → outputRoot/m1_checks.txt")]
+    public bool runM1Checks = false;
+    int posesDone;
+    [Tooltip("조명 표본 적용 후 Empty·Flat 미리보기에서 GT 중 sRGB 평균차 > 6 인 비율이 이 값 미만이면 조명 다시 뽑기 (check_eval_set.py 와 같은 규칙)")]
+    public float minPreviewVisibility = 0.25f;
+    public int maxLightRedraws = 4;
+    int curLightRedraws; float curPreviewVis = float.NaN, lastPreviewVis;
+    public bool debugPreview = false; int previewCount;
+    [Tooltip("디버그: 이 바닥·포즈만 찍음 (-1 = 전부)")]
+    public int onlyFloorIdx = -1, onlyPoseIdx = -1;
+    [Tooltip("디버그: Flat 캡처 뒤 '이름:속성=값,속성=값;이름:...' 마다 물 머티리얼을 바꿔 다시 렌더 → Flat/ablate_이름_rgb.png")]
+    public string ablations = "";
+    [Tooltip("디버그: 조명 종류 강제 0=분포 1=밝음 2=어두움 (balanceBrightDark 보다 우선)")]
+    public int forceKind = 0;
+
+    [Header("D1 데이터 생성 (DataGenBatch)")]
+    [Tooltip("single = 기존(포즈당 액체 1종), eval_both = 스타일마다 물·콜라 둘 다(폴더 Flat_water 등), train_mix = 포즈마다 물/콜라 하나(콜라 비율 colaFraction)")]
+    public string variantMode = "single";
+    [Range(0f, 1f)] public float colaFraction = 0.3f;
+    [Tooltip("이어하기: 출력 폴더 유지, 파일이 다 있는 포즈는 건너뜀, CSV 이어쓰기")]
+    public bool resume = false;
+    [Tooltip("RGB 렌더 해상도(0 = exportWidth). 1024 → exportWidth(512) 로 박스 축소")]
+    public int renderResolution = 0;
+    [Tooltip("0 = 제한 없음. 이번 실행에서 이 장 수만큼 찍고 종료")]
+    public int maxImages = 0;
+    public string jobName = "";
+    [Tooltip("진행률·예상 종료 계산용 전체 장 수")]
+    public int expectedImages = 0;
+    public string progressLogPath = "";
+    public bool IsDone { get; private set; }
+    public bool Faulted { get; private set; }
+    public int ImagesThisRun => imagesThisRun;
+    int imagesThisRun, preexistingImages;
+    float runStartTime;
+    string curLiquidType = "";
+
     // ── 내부 상수 ──────────────────────────────────────────────────────────────
     // 바닥 키는 실제 floorMaterials[] 머티리얼 이름에서 결정 (FloorKeyFromMaterial)
     const int FloorCount = 4;
@@ -83,7 +131,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     const float LiquidVxMin = 0.35f, LiquidVxMax = 0.65f;
     const float LiquidVyMin = 0.25f, LiquidVyMax = 0.55f;
     // 카메라(수평 거리) ↔ 액체 거리 범위 (m). 실사처럼 중간 거리
-    const float LiquidDistMin = 0.5f, LiquidDistMax = 1.5f;
+    const float LiquidDistMin = 0.3f, LiquidDistMax = 1.5f;   // M1: 웅덩이-카메라 거리 0.3m 이상
     const int   LiquidPointSamples = 80;
     // 가구: 시야 안 배치 거리(액체보다 뒤), 로봇과 최소 거리, 시야 가림 판정
     const float FurnViewDistMin = 1.8f, FurnViewDistMax = 4.5f;
@@ -112,7 +160,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         "liquid_x,liquid_y,liquid_z,liquid_scale," +
         "target_ratio,scale_iters,place_attempts,size_ok,gt_edge," +
         "exposure_ev,exposure_base,dark_scene,furniture_n,furniture_redraws,cam_height,cam_pitch,quality," +
-        "skipped,rgb_path,gt_path";
+        "skipped,rgb_path,gt_path,light_kelvin,light_ambient,head_level,awb_strength,ae_ev,wb_r,wb_g,wb_b,noise_sigma,light_redraws,preview_visibility,liquid_type";
 
     // GT 셰이더 프로퍼티 ID
     static readonly int s_GTUseMaskId       = Shader.PropertyToID("_GTUseMask");
@@ -156,6 +204,9 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     struct SizeInfo    { public float target; public int iters, attempts; public bool ok; }
     CalibResult lastCalib;
     float curEv; bool curDark; int curFurnN, curFurnRedraws;
+    CaptureLightingModel.Sample curLight;
+    float curAe, curSigma = 0f, meterTarget = -1f; Color curGains = Color.white; int curNoiseSeed;
+    Material waterMaterial;
     readonly HashSet<Collider> furnitureColliders = new HashSet<Collider>();
     SizeInfo    curSize;
     // 스타일별 "GT 비율 / scale²" 추정치 (첫 스케일 추정용, 이전 포즈 결과로 갱신)
@@ -167,6 +218,13 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     readonly List<Texture2D> checkPredMasks = new List<Texture2D>();
 
     // ──────────────────────────────────────────────────────────────────────────
+
+    void OnEnable() { Application.logMessageReceived += OnLog; }
+    void OnDisable() { Application.logMessageReceived -= OnLog; }
+    void OnLog(string msg, string stack, LogType type)
+    {
+        if (running && type == LogType.Exception) { Faulted = true; Debug.LogWarning("[EvalCapture] 예외 감지 → 실패 표시 (DataGenBatch 가 이어하기로 재시작)"); }
+    }
 
     void Start()
     {
@@ -186,9 +244,22 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     // ── 메인 루프 ─────────────────────────────────────────────────────────────
     IEnumerator RunCapture()
     {
-        EnsureDirectories();
-        // 매 실행마다 CSV 초기화
-        File.WriteAllText(CsvPath, CsvHeader + Environment.NewLine);
+        if (resume)
+        {
+            Directory.CreateDirectory(OutRoot);
+            if (!File.Exists(CsvPath)) File.WriteAllText(CsvPath, CsvHeader + Environment.NewLine);
+            preexistingImages = Directory.Exists(OutRoot) ? Directory.GetFiles(OutRoot, "*_rgb.png", SearchOption.AllDirectories).Length : 0;
+        }
+        else
+        {
+            EnsureDirectories();
+            // 매 실행마다 CSV 초기화
+            File.WriteAllText(CsvPath, CsvHeader + Environment.NewLine);
+        }
+        runStartTime = Time.realtimeSinceStartup;
+        var skipSet = new HashSet<string>();
+        string skipPath = Path.Combine(OutRoot, "gen_skip.txt");
+        if (File.Exists(skipPath)) foreach (var l in File.ReadAllLines(skipPath)) if (l.Trim().Length > 0) skipSet.Add(l.Trim());
 
         // 다른 컴포넌트 Start()(SetupPanelUI 바닥/방 크기 적용, LightingManager 조명 적용) 완료 대기.
         // 대기 없이 시작하면 첫 포즈가 이전 바닥 머티리얼로 캡처됨.
@@ -197,13 +268,14 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         yield return new WaitForSeconds(initWaitSeconds);
 
         if (!ResolveFloorKeys()) { running = false; yield break; }
-        if (flatWaterOnly && liquidManager != null) { liquidManager.allowWater = true; liquidManager.allowCola = false; }
+        if ((flatWaterOnly || variantMode != "single") && liquidManager != null) { liquidManager.allowWater = true; liquidManager.allowCola = false; }
         SnapshotLighting();
         if (robotCameraCtrl != null) robotCameraCtrl.ApplyQualityPreset(qualityPreset);
         if (furnitureManager == null) furnitureManager = FindAnyObjectByType<FurnitureManager>();
 
         for (int floorIdx = 0; floorIdx < FloorCount && running; floorIdx++)
         {
+            if (onlyFloorIdx >= 0 && floorIdx != onlyFloorIdx) continue;
             for (int seed = seedStart; seed < seedStart + seedCount && running; seed++)
             {
                 // seed 기반 Random 초기화 → 로봇 초기 포즈
@@ -226,8 +298,16 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                 PlaceFurniture(seed, floorIdx, seedPos, seedRot);
                 yield return null;
 
+                if (runM1Checks) { runM1Checks = false; yield return M1Checks(seedPos, seedRot); }
                 for (int poseIdx = 0; poseIdx < PoseCount && running; poseIdx++)
                 {
+                    if (onlyPoseIdx >= 0 && poseIdx != onlyPoseIdx) continue;
+                    string baseName  = floorKey + "_s" + seed.ToString("D2") + "_p" + poseIdx;
+                    int poseSeedV = seed * 1000 + floorIdx * 100 + 10 + poseIdx;
+                    var variants = PoseVariants(poseSeedV);
+                    if (skipSet.Contains(baseName)) { Debug.LogWarning("[EvalCapture] 건너뜀(이전 실패 2회): " + baseName); continue; }
+                    if (resume && PoseFilesExist(baseName, variants)) { posesDone++; continue; }
+                    File.WriteAllText(Path.Combine(OutRoot, "gen_current.txt"), baseName);
                     Vector3 posePos = ApplyPoseOffset(seedPos, seedRot, poseIdx);
                     Quaternion poseRot = Quaternion.Euler(
                         seedRot.eulerAngles.x,
@@ -242,9 +322,19 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
                     // 노출: 포즈마다 seed 로 (Empty·Metaball·Flat 공통). 20% 어두운 장면(헤드라이트만 두드러짐)
                     UnityEngine.Random.InitState(poseSeed * 7 + 3);
-                    curDark = UnityEngine.Random.value < darkSceneProbability;
-                    curEv = curDark ? darkSceneEv + UnityEngine.Random.Range(-0.2f, 0.2f)
-                                    : UnityEngine.Random.Range(evMin, evMax);
+                    if (useLightingModel)
+                    {
+                        // M1: 조명 표본(색온도·주변 밝기·헤드라이트). 노출은 카메라 모델(자동 노출)이 정함
+                        curLight = CaptureLightingModel.Draw(new System.Random(unchecked(poseSeed * 73856093) ^ 19349663), forceKind > 0 ? forceKind : (balanceBrightDark ? (posesDone % 2 == 0 ? 1 : 2) : 0));
+                        curDark = curLight.dark; curEv = 0f;
+                        curNoiseSeed = poseSeed * 13 + 5;   // Empty·Flat 같은 노이즈
+                    }
+                    else
+                    {
+                        curDark = UnityEngine.Random.value < darkSceneProbability;
+                        curEv = curDark ? darkSceneEv + UnityEngine.Random.Range(-0.2f, 0.2f)
+                                        : UnityEngine.Random.Range(evMin, evMax);
+                    }
 
                     // 액체 배치: 포즈마다 화면 좌표(헤드라이트 영역)로 선택 → 현재 포즈 카메라로 바닥 교차.
                     // Metaball·Flat 은 같은 화면 점 / 회전·형상(liquidRandState) 공유, 스케일은 각자 목표 면적에 맞춤.
@@ -292,7 +382,21 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                                          " mb=" + mbCal.ratio.ToString("F3") + (mbCal.edge ? "(edge)" : "") +
                                          " flat=" + flatCal.ratio.ToString("F3") + (flatCal.edge ? "(edge)" : ""));
 
-                    string baseName  = floorKey + "_s" + seed.ToString("D2") + "_p" + poseIdx;
+                    // M1: 조명 가시성 미리보기 → 안 보이면 같은 종류(밝음/어두움)로 조명만 다시 뽑기
+                    curLightRedraws = 0; curPreviewVis = float.NaN;
+                    if (useLightingModel && useCameraModel && minPreviewVisibility > 0f)
+                    {
+                        int kind = curLight.dark ? 2 : 1;
+                        for (int lr = 0; lr <= maxLightRedraws && running; lr++)
+                        {
+                            yield return PreviewVisibility(liquidWorldPos, liquidRandState, flatCal.scale);
+                            curPreviewVis = lastPreviewVis;
+                            if (lastPreviewVis >= minPreviewVisibility || lr == maxLightRedraws) break;
+                            curLight = CaptureLightingModel.Draw(new System.Random(unchecked(poseSeed * 73856093 + 7919 * (lr + 1)) ^ 19349663), kind);
+                            curDark = curLight.dark;
+                            curLightRedraws = lr + 1;
+                        }
+                    }
 
                     // 순서: Empty → Metaball → Flat
                     // (check 모드에서 어느 지점에서 끊겨도 모든 액체 샘플에 같은 자세의 빈 장면이 존재)
@@ -308,15 +412,20 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                         baseName + "_empty_rgb.png", baseName + "_empty_gt.png");
 
                     // ── Metaball ──────────────────────────────────────────
+                    foreach (var vt in variants)
+                    {
+                    SetLiquidType(vt);
                     if (!running) yield break;
                     if (includeMetaball) {
+                    ClearLiquid();
+                    yield return null;
                     UnityEngine.Random.state = liquidRandState;
                     PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Metaball, mbCal.scale);
                     BoostMetaballVisibility();
                     yield return WaitForLiquidMesh(30);
                     curSize = new SizeInfo { target = targetRatio, iters = mbCal.iters, attempts = placeAttempts, ok = mbCal.ok };
                     yield return CaptureAndRecord(
-                        "Metaball", floorIdx, floorKey, floorName,
+                        StyleDir("Metaball", vt), floorIdx, floorKey, floorName,
                         seed, poseIdx, posePos, poseRot,
                         liquidWorldPos, mbCal.scale, hasLiquid: true,
                         baseName + "_rgb.png", baseName + "_gt.png");
@@ -331,11 +440,21 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                     yield return null;
                     curSize = new SizeInfo { target = targetRatio, iters = flatCal.iters, attempts = placeAttempts, ok = flatCal.ok };
                     yield return CaptureAndRecord(
-                        "Flat", floorIdx, floorKey, floorName,
+                        StyleDir("Flat", vt), floorIdx, floorKey, floorName,
                         seed, poseIdx, posePos, poseRot,
                         liquidWorldPos, flatCal.scale, hasLiquid: true,
                         baseName + "_rgb.png", baseName + "_gt.png");
                     if (!running) yield break;
+                    }
+                    SetLiquidType("");
+                    if (!string.IsNullOrEmpty(ablations)) RunAblations(baseName);
+                    posesDone++;
+                    if (maxPoses > 0 && posesDone >= maxPoses)
+                    {
+                        Debug.Log("[EvalCapture] maxPoses " + maxPoses + " 도달 → 종료 (총 " + totalCaptured + "장)");
+                        if (useLightingModel) { CaptureLightingModel.Restore(); CaptureExposure.AcesEvOffset = 0f; CaptureExposure.Set(0f); }
+                        running = false; IsDone = true; yield break;
+                    }
                 }
                 ClearLiquid();
             }
@@ -344,6 +463,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         if (running)
         {
             Debug.Log("[EvalCapture] 완료: 총 " + totalCaptured + "장 캡처");
+            IsDone = true;
+            if (useLightingModel) { CaptureLightingModel.Restore(); CaptureExposure.AcesEvOffset = 0f; CaptureExposure.Set(0f); }
             running = false;
         }
     }
@@ -368,8 +489,22 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         SetRobotPose(posePos, poseRot);
         EnforceFloor();
         ApplyFixedLighting();
-        CaptureExposure.Set(curEv);
-        float mbOpacity = hasLiquid && styleName == "Metaball" ? ApplyMetaballOpacity() : float.NaN;
+        if (useLightingModel)
+        {
+            if (waterMaterial == null) waterMaterial = FindWaterMaterial();
+            CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
+            CaptureLightingModel.RenderReflection(robotCamera);
+        }
+        if (useCameraModel && useLightingModel)
+        {
+            if (styleName == "Empty" || meterTarget < 0f) ComputeCameraModel();   // 같은 포즈의 액체 샘플은 Empty 의 노출·WB 그대로
+            CaptureExposure.SetWhiteBalanceGains(curGains);
+            CaptureExposure.Set(curAe);
+            curEv = curAe;
+        }
+        else CaptureExposure.Set(curEv);
+        WarmupRenders();
+        float mbOpacity = hasLiquid && styleName.StartsWith("Metaball") ? ApplyMetaballOpacity() : float.NaN;
 
         // ── 동기 RGB 캡처 (RenderNow → Opaque Texture 정상 작동) ──────────
         CaptureRgbSync(rgbPath);
@@ -428,6 +563,16 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                      skipped,
                      rgbPath, gtPath);
         totalCaptured++;
+        imagesThisRun++;
+        if (!string.IsNullOrEmpty(progressLogPath) && imagesThisRun % 100 == 0) WriteProgress();
+        if (maxImages > 0 && imagesThisRun >= maxImages)
+        {
+            Debug.Log("[EvalCapture] maxImages " + maxImages + " 도달 → 종료");
+            if (!string.IsNullOrEmpty(progressLogPath)) WriteProgress();
+            if (useLightingModel) { CaptureLightingModel.Restore(); CaptureExposure.AcesEvOffset = 0f; CaptureExposure.Set(0f); }
+            running = false; IsDone = true;
+            yield break;
+        }
 
         // ── check 버퍼 ───────────────────────────────────────────────────
         if (checkFrameLimit > 0 && checkRgbPaths.Count < checkFrameLimit)
@@ -457,15 +602,10 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
         if (robotCameraCtrl != null)
         {
-            robotCameraCtrl.ApplyDisplayTextureResolution(exportWidth);
+            robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);
             robotCameraCtrl.RenderNow();
-            var rt = robotCameraCtrl.targetTexture;
-            if (rt == null) return;
-            EnsureRgbTex(rt.width, rt.height);
-            RenderTexture.active = rt;
-            captureRgbTex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
-            captureRgbTex.Apply(false, false);
-            RenderTexture.active = null;
+            if (robotCameraCtrl.targetTexture == null) return;
+            ReadRtToCapture();
         }
         else
         {
@@ -486,6 +626,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
         // 색공간(a안, 11/24): 로봇 카메라 RT 는 선형 값 → PNG 는 sRGB 로 인코딩해 저장 (모델 입력·실사 사진과 같은 공간)
         if (saveSrgbPng) EncodeLinearToSrgbInPlace(captureRgbTex);
+        if (useCameraModel && useLightingModel && curSigma > 0f) CaptureLightingModel.ApplySensorNoise(captureRgbTex, curSigma, curNoiseSeed);
         File.WriteAllBytes(path, captureRgbTex.EncodeToPNG());
     }
 
@@ -864,6 +1005,352 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             DynamicGI.UpdateEnvironment();
             Debug.LogWarning("[EvalCapture] ambient 가 스냅샷과 달라 재적용");
         }
+    }
+
+    // ── D1 데이터 생성 헬퍼 ─────────────────────────────────────────────────────
+    List<string> PoseVariants(int poseSeed)
+    {
+        if (variantMode == "eval_both") return new List<string> { "water", "cola" };
+        if (variantMode == "train_mix")
+        {
+            var r = new System.Random(unchecked(poseSeed * 19349663) ^ 83492791);
+            return new List<string> { r.NextDouble() < colaFraction ? "cola" : "water" };
+        }
+        return new List<string> { "" };
+    }
+
+    string StyleDir(string style, string vt) => string.IsNullOrEmpty(vt) ? style : style + "_" + vt;
+
+    void SetLiquidType(string vt)
+    {
+        curLiquidType = vt;
+        if (liquidManager == null || string.IsNullOrEmpty(vt)) return;
+        liquidManager.allowWater = vt == "water";
+        liquidManager.allowCola = vt == "cola";
+    }
+
+    bool PoseFilesExist(string baseName, List<string> variants)
+    {
+        if (!File.Exists(Path.Combine(OutRoot, "Empty", baseName + "_empty_rgb.png"))) return false;
+        foreach (var vt in variants)
+        {
+            if (includeMetaball && !File.Exists(Path.Combine(OutRoot, StyleDir("Metaball", vt), baseName + "_rgb.png"))) return false;
+            if (!File.Exists(Path.Combine(OutRoot, StyleDir("Flat", vt), baseName + "_rgb.png"))) return false;
+        }
+        return true;
+    }
+
+    void WriteProgress()
+    {
+        float el = Time.realtimeSinceStartup - runStartTime;
+        int done = preexistingImages + imagesThisRun;
+        float rate = imagesThisRun / Mathf.Max(el, 1f);   // 장/초 (이번 실행)
+        int remain = Mathf.Max(expectedImages - done, 0);
+        var eta = DateTime.Now.AddSeconds(remain / Mathf.Max(rate, 1e-4f));
+        string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + jobName +
+                      "  " + done + "/" + expectedImages + " 장  이번 실행 " + imagesThisRun + "장 " + (el / 60f).ToString("F1", CultureInfo.InvariantCulture) + "분" +
+                      "  " + (rate * 60f).ToString("F1", CultureInfo.InvariantCulture) + "장/분  예상 종료 " + eta.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(progressLogPath)));
+        File.AppendAllText(progressLogPath, line + Environment.NewLine);
+    }
+
+    /// <summary>로봇 카메라 RT 를 읽어 exportWidth 로 박스 축소(선형 값 평균) → captureRgbTex (RGB24, 선형)</summary>
+    void ReadRtToCapture()
+    {
+        var rt = robotCameraCtrl.targetTexture;
+        int w = rt.width, h = rt.height;
+        var full = new Texture2D(w, h, TextureFormat.RGB24, false, true);
+        RenderTexture.active = rt; full.ReadPixels(new Rect(0, 0, w, h), 0, 0); full.Apply(false, false); RenderTexture.active = null;
+        int ow = exportWidth, oh = exportHeight;
+        EnsureRgbTex(ow, oh);
+        if (w == ow && h == oh)
+        {
+            captureRgbTex.LoadRawTextureData(full.GetRawTextureData<byte>()); captureRgbTex.Apply(false, false);
+        }
+        else
+        {
+            int fx = w / ow, fy = h / oh;
+            var src = full.GetRawTextureData<byte>(); var dst = captureRgbTex.GetRawTextureData<byte>();
+            int n = fx * fy;
+            for (int y = 0; y < oh; y++)
+                for (int x = 0; x < ow; x++)
+                    for (int c = 0; c < 3; c++)
+                    {
+                        int sum = 0;
+                        for (int j = 0; j < fy; j++) for (int i = 0; i < fx; i++) sum += src[((y * fy + j) * w + (x * fx + i)) * 3 + c];
+                        dst[(y * ow + x) * 3 + c] = (byte)((sum + n / 2) / n);
+                    }
+            captureRgbTex.Apply(false, false);
+        }
+        Destroy(full);
+    }
+
+    int RenderRes => renderResolution > 0 ? renderResolution : exportWidth;
+
+    // ── M2 원인 찾기: 물 머티리얼 항목 끄기 ─────────────────────────────────────
+    void RunAblations(string baseName)
+    {
+        if (waterMaterial == null) waterMaterial = FindWaterMaterial();
+        // 실제 렌더에 쓰인 머티리얼 (인스턴스일 수 있음)
+        var mats = GameObject.FindGameObjectsWithTag("Liquid").SelectMany(g => g.GetComponentsInChildren<Renderer>(true)).Select(r => r.material).Distinct().ToList();
+        foreach (var entry in ablations.Split(';'))
+        {
+            if (string.IsNullOrWhiteSpace(entry)) continue;
+            var parts = entry.Split(':');
+            string name = parts[0].Trim();
+            var saved = new List<(Material m, string prop, float v)>();
+            if (parts.Length > 1)
+                foreach (var kv in parts[1].Split(','))
+                {
+                    var p = kv.Split('=');
+                    if (p.Length != 2) continue;
+                    float val = float.Parse(p[1], CultureInfo.InvariantCulture);
+                    foreach (var m in mats)
+                        if (m.HasProperty(p[0].Trim())) { saved.Add((m, p[0].Trim(), m.GetFloat(p[0].Trim()))); m.SetFloat(p[0].Trim(), val); }
+                }
+            if (name == "noLightingCube") RenderSettings.reflectionIntensity = 0f;
+            WarmupRenders();
+            CaptureRgbSync(Path.Combine(OutRoot, "Flat", baseName + "_ablate_" + name + "_rgb.png"));
+            if (name == "noLightingCube") RenderSettings.reflectionIntensity = 1f;
+            foreach (var (m, prop, v) in saved) m.SetFloat(prop, v);
+        }
+        var sb = new StringBuilder();
+        foreach (var m in mats)
+            foreach (var prop in new[] { "_RimPx", "_RimBrightness", "_RimMaxAdd", "_RimSmooth", "_GlintStrength", "_GlintThreshold", "_RingPx", "_RingDark", "_CausticPx", "_Caustic", "_ThickPx", "_ThickBright", "_ThickDark", "_MeniscusMM", "_CausticBand", "_SpecLightStrength", "_EdgeHighlight", "_EdgeFade", "_EdgePx" })
+                if (m.HasProperty(prop)) sb.Append(prop + "=" + m.GetFloat(prop).ToString(CultureInfo.InvariantCulture) + " ");
+        var lossy = GameObject.FindGameObjectsWithTag("Liquid").SelectMany(g => g.GetComponentsInChildren<Renderer>(true)).Select(r => r.transform.lossyScale.ToString("F3"));
+        File.WriteAllText(Path.Combine(OutRoot, "ablate_info.txt"), "mats=" + string.Join(",", mats.Select(m => m.name + "/" + m.shader.name)) + "\nscale=" + string.Join(",", lossy) + "\n" + sb + "\nspecCount=" + Shader.GetGlobalFloat("_SpecLightCount"));
+    }
+
+    // ── M1 가시성 미리보기 ────────────────────────────────────────────────────
+    static byte[] s_LinToSrgbB;
+    static byte LinToSrgb(byte v)
+    {
+        if (s_LinToSrgbB == null)
+        {
+            s_LinToSrgbB = new byte[256];
+            for (int i = 0; i < 256; i++) s_LinToSrgbB[i] = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.LinearToGammaSpace(i / 255f) * 255f), 0, 255);
+        }
+        return s_LinToSrgbB[v];
+    }
+
+    IEnumerator PreviewVisibility(Vector3 liquidWorldPos, UnityEngine.Random.State randState, float flatScale)
+    {
+        ClearLiquid(); yield return null;
+        robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);   // 읽을 때 exportWidth 로 축소 (GT 와 같은 크기)
+        ApplyFixedLighting();
+        CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
+        CaptureLightingModel.RenderReflection(robotCamera);
+        ComputeCameraModel();
+        CaptureExposure.SetWhiteBalanceGains(curGains); CaptureExposure.Set(curAe);
+        WarmupRenders(); var empty = GrabRaw();
+        UnityEngine.Random.state = randState;
+        PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Flat, flatScale);
+        yield return null;
+        CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
+        CaptureExposure.SetWhiteBalanceGains(curGains); CaptureExposure.Set(curAe);
+        WarmupRenders(); var flat = GrabRaw();
+        var gt = CaptureGtSync(true);
+        int w = exportWidth, h = empty.Length / 3 / w;
+        int nGt = 0, nVis = 0;
+        if (gt != null)
+        {
+            var g = gt.GetPixels32();   // 캡처 원본(ReadPixels)과 같은 행 순서 (M1 확인: 뒤집으면 GT 위치가 어긋남)
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    if (g[y * w + x].r <= 127) continue;
+                    nGt++;
+                    int i = (y * w + x) * 3;
+                    float d = (Mathf.Abs(LinToSrgb(flat[i]) - LinToSrgb(empty[i])) + Mathf.Abs(LinToSrgb(flat[i + 1]) - LinToSrgb(empty[i + 1])) + Mathf.Abs(LinToSrgb(flat[i + 2]) - LinToSrgb(empty[i + 2]))) / 3f;
+                    if (d > 6f) nVis++;
+                }
+            Destroy(gt);
+        }
+        lastPreviewVis = nGt > 0 ? nVis / (float)nGt : 0f;
+        Debug.Log("[EvalCapture] 미리보기 " + curLight + " gt=" + nGt + " vis=" + nVis + " rt=" + w + "x" + h + " gtTex=" + (gt != null));
+        if (debugPreview)
+        {
+            var t = new Texture2D(w, h, TextureFormat.RGB24, false, true);
+            t.LoadRawTextureData(empty); t.Apply(); File.WriteAllBytes(Path.Combine(OutRoot, "preview_empty_" + previewCount + ".png"), t.EncodeToPNG());
+            t.LoadRawTextureData(flat); t.Apply(); File.WriteAllBytes(Path.Combine(OutRoot, "preview_flat_" + previewCount + ".png"), t.EncodeToPNG());
+            Destroy(t);
+            var liq = GameObject.FindGameObjectsWithTag("Liquid").SelectMany(g => g.GetComponentsInChildren<Renderer>(true))
+                .Select(r => r.name + "(en=" + r.enabled + ",off=" + r.forceRenderingOff + ",act=" + r.gameObject.activeInHierarchy + ",layer=" + r.gameObject.layer + ")");
+            Debug.Log("[EvalCapture] 미리보기 액체 " + string.Join(", ", liq) + " camMask=" + robotCamera.cullingMask);
+            previewCount++;
+        }
+        ClearLiquid(); yield return null;
+    }
+
+    // ── M1 확인 ───────────────────────────────────────────────────────────────
+    static float MaxDiff(byte[] a, byte[] b) { int m = 0; for (int i = 0; i < a.Length; i++) m = Mathf.Max(m, Mathf.Abs(a[i] - b[i])); return m; }
+
+    byte[] GrabRaw()
+    {
+        robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);
+        robotCameraCtrl.RenderNow();
+        ReadRtToCapture();
+        return captureRgbTex.GetRawTextureData<byte>().ToArray();
+    }
+
+    static float MeanSel(byte[] d, int w, Texture2D gt, bool inside, bool ring)
+    {
+        // gt·d 모두 같은 행 순서 (뒤집지 않음)
+        var g = gt.GetPixels32(); int h = d.Length / 3 / w; double s = 0; int n = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                bool m = g[y * w + x].r > 127;
+                bool sel = inside ? m : false;
+                if (ring && !m)
+                {
+                    for (int k = 3; k <= 9 && !sel; k += 3)
+                        foreach (var (dx, dy) in new[] { (k, 0), (-k, 0), (0, k), (0, -k) })
+                        {
+                            int xx = x + dx, yy = y + dy;
+                            if (xx >= 0 && yy >= 0 && xx < w && yy < h && g[yy * w + xx].r > 127) { sel = true; break; }
+                        }
+                }
+                if (!sel) continue;
+                int i = (y * w + x) * 3; s += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255.0; n++;
+            }
+        return n > 0 ? (float)(s / n) : -1f;
+    }
+
+    IEnumerator M1Checks(Vector3 pos, Quaternion rot)
+    {
+        var sb = new System.Text.StringBuilder();
+        SetRobotPose(pos, rot); EnforceFloor(); ApplyFixedLighting();
+        if (waterMaterial == null) waterMaterial = FindWaterMaterial();
+        var cam = robotCamera; var urp = cam.GetUniversalAdditionalCameraData();
+        sb.AppendLine("renderer=" + (urp.scriptableRenderer != null ? urp.scriptableRenderer.GetType().Name : "?") + " (PC_Renderer m_RenderingMode=2 ForwardPlus)");
+        EnsureBaseExposure(); CaptureLightingModel.Restore();
+        CaptureExposure.Set(0f); CaptureExposure.SetWhiteBalanceGains(Color.white);
+        sb.AppendLine("capture base offset=" + CaptureExposure.AcesEvOffset.ToString("F2") + " EV, meterTarget=" + meterTarget.ToString("F4"));
+
+        // (1) 반사 프로브: 모델 적용 전(베이크 방 프로브 그대로) 스카이박스 반사 0/1 비교 → 바닥이 거의 안 바뀌면 방 프로브가 쓰이는 것
+        WarmupRenders(); var r1 = GrabRaw();
+        float ri = RenderSettings.reflectionIntensity; RenderSettings.reflectionIntensity = 0f;
+        WarmupRenders(); var r0 = GrabRaw(); RenderSettings.reflectionIntensity = ri;
+        double mean1 = r1.Average(b => (double)b), mean0 = r0.Average(b => (double)b);
+        var probes = FindObjectsByType<ReflectionProbe>().Select(p => p.name + "(" + p.mode + "," + (p.bakedTexture != null) + ")");
+        sb.AppendLine("probe: skyboxRefl 1 vs 0 → mean " + mean1.ToString("F2") + " vs " + mean0.ToString("F2") + ", maxDiff " + MaxDiff(r1, r0) + " | probes=" + string.Join(",", probes) + " defaultRefl=" + RenderSettings.defaultReflectionMode);
+
+        // (2) ACES 밝기: 기준 장면에서 톤매핑 켬/끔 화면 평균(선형) → 실시간 화면용 AcesEvOffset
+        CaptureLightingModel.Apply(CaptureLightingModel.Reference, headLight, cam, waterMaterial);
+        CaptureLightingModel.RenderReflection(cam);
+        WarmupRenders(); float mAces = MeterLinear();
+        CaptureExposure.SetTonemapping(false); WarmupRenders();
+        float mNo = MeterLinear();
+        CaptureExposure.SetTonemapping(true);
+        float off = Mathf.Log(Mathf.Max(mNo, 1e-6f) / Mathf.Max(mAces, 1e-6f), 2f);
+        sb.AppendLine("ACES: 기준 장면 평균(선형) ACES " + mAces.ToString("F4") + " / 없음 " + mNo.ToString("F4") + " → ACES 로 " + off.ToString("F2") + " EV 만큼 어두워짐 (캡처는 기준 노출 오프셋이 흡수)");
+
+        // (3) 결정성: 같은 설정 3회 (예열 2회 후)
+        WarmupRenders(); var d1 = GrabRaw(); var d2 = GrabRaw(); var d3 = GrabRaw();
+        sb.AppendLine("determinism: maxDiff d12=" + MaxDiff(d1, d2) + " d23=" + MaxDiff(d2, d3) + " (8bit)");
+
+        // (4) 헤드라이트 반응: Flat 웅덩이를 0.6m 앞에, 주변 1/16 에서 헤드라이트 끔/매우 강 → 웅덩이 안 / 바로 바깥 고리 밝기 비
+        ClearLiquid(); yield return null;
+        Vector3 lp = ViewportToFloor(0.5f, 0.38f);
+        PlaceLiquidAt(lp, LiquidManager.LiquidStyle.Flat, DefaultLiquidScale * 0.5f);
+        yield return null;
+        var gt = CaptureGtSync(true);
+        foreach (var head in new[] { false, true })
+        {
+            var smp = new CaptureLightingModel.Sample { kelvin = 5000f, ambient = 1f / 16f, headOn = head, headLevel = 1f };
+            CaptureLightingModel.Apply(smp, headLight, cam, waterMaterial);
+            CaptureLightingModel.RenderReflection(cam);
+            CaptureExposure.Set(3f);
+            WarmupRenders(); var d = GrabRaw();
+            int w = exportWidth;
+            float inside = MeanSel(d, w, gt, true, false), ring = MeanSel(d, w, gt, false, true);
+            sb.AppendLine("headlight " + (head ? "매우 강" : "끔") + ": 웅덩이 안 " + inside.ToString("F4") + " / 바깥 고리 " + ring.ToString("F4") + " → 비 " + (inside / Mathf.Max(ring, 1e-6f)).ToString("F3"));
+        }
+        if (gt != null) Destroy(gt);
+        ClearLiquid(); yield return null;
+        CaptureExposure.Set(0f);
+        Directory.CreateDirectory(OutRoot);
+        File.WriteAllText(Path.Combine(OutRoot, "m1_checks.txt"), sb.ToString());
+        Debug.Log("[EvalCapture] M1 확인\n" + sb);
+    }
+
+    // ── M1 카메라 모델 ────────────────────────────────────────────────────────
+    const float LookdevMeterTarget = 0.1933f;   // 룩뎁 기준 장면 화면 평균(선형)
+
+    void WarmupRenders()
+    {
+        if (robotCameraCtrl == null) return;
+        for (int i = 0; i < warmupRenders; i++) robotCameraCtrl.RenderNow();
+    }
+
+    void EnsureBaseExposure()
+    {
+        // 기준 노출: 기준 장면(4000K, 주변 1, 헤드라이트 끔)의 화면 평균이 룩뎁 보정 목표(0.1933, wood 실사 바닥에 맞춘 값)가 되도록
+        // 노출 오프셋을 정함. 기존 BaseEv -5 는 옛 헤드라이트(0.4, 바닥 바로 위)가 화면 대부분을 밝히던 때의 값이라
+        // 헤드라이트 없는 방은 약 -6.5 EV 수준으로 거의 검게 나옴(M1 첫 확인 캡처 1/10 통과 원인)
+        CaptureLightingModel.Apply(CaptureLightingModel.Reference, headLight, robotCamera, waterMaterial);
+        CaptureLightingModel.RenderReflection(robotCamera);
+        CaptureExposure.SetWhiteBalanceGains(Color.white);
+        CaptureExposure.AcesEvOffset = 0f;
+        for (int it = 0; it < 3; it++)
+        {
+            CaptureExposure.Set(0f);
+            WarmupRenders();
+            float mRef = MeterLinear();
+            CaptureExposure.AcesEvOffset += Mathf.Log(LookdevMeterTarget / Mathf.Max(mRef, 1e-6f), 2f);
+        }
+        CaptureExposure.Set(0f);
+        WarmupRenders();
+        meterTarget = MeterLinear();
+        Debug.Log("[EvalCapture] 캡처 기준 노출 오프셋 = " + CaptureExposure.AcesEvOffset.ToString("F2", CultureInfo.InvariantCulture) + " EV");
+        Debug.Log("[EvalCapture] 자동 노출 목표(기준 장면 화면 평균, 선형) = " + meterTarget.ToString("F4", CultureInfo.InvariantCulture));
+        CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
+        CaptureLightingModel.RenderReflection(robotCamera);
+    }
+
+    float MeterLinear()
+    {
+        robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);
+        robotCameraCtrl.RenderNow();
+        ReadRtToCapture();
+        var d = captureRgbTex.GetRawTextureData<byte>();   // RGB24, 선형 값
+        double sum = 0; int n = d.Length / 3;
+        for (int i = 0; i < d.Length; i += 3) sum += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255.0;
+        return (float)(sum / Mathf.Max(n, 1));
+    }
+
+    /// <summary>자동 노출 목표 = 밝은 기준 장면(4000K, 주변 1, 헤드라이트 끔) 화면 평균. 이후 포즈마다 ≤+3 EV 자동 노출 + 부분 WB</summary>
+    void ComputeCameraModel()
+    {
+        if (robotCameraCtrl == null) return;
+        if (meterTarget < 0f) EnsureBaseExposure();
+        curGains = CaptureLightingModel.WhiteBalanceGains(curLight);
+        CaptureExposure.SetWhiteBalanceGains(curGains);
+        float c = 0f;
+        CaptureExposure.Set(c);
+        WarmupRenders();
+        for (int it = 0; it < 3; it++)
+        {
+            CaptureExposure.Set(c);
+            float m = MeterLinear();
+            c = Mathf.Clamp(c + Mathf.Log(Mathf.Max(meterTarget, 1e-6f) / Mathf.Max(m, 1e-6f), 2f), -8f, 3f);
+        }
+        curAe = c;
+        curSigma = 0.9f / 255f * Mathf.Pow(2f, Mathf.Max(curAe, 0f) * 0.5f);   // +3 EV 에서 2.5/255 ≈ 실사 marble_water_77
+    }
+
+    Material FindWaterMaterial()
+    {
+        if (liquidManager != null)
+            foreach (var p in liquidManager.liquidPrefabs)
+                if (p != null && p.name == "FlatLiquid_Water")
+                {
+                    var r = p.GetComponentInChildren<Renderer>();
+                    if (r != null) return r.sharedMaterial;
+                }
+        return null;
     }
 
     // ── 액체 배치 ─────────────────────────────────────────────────────────────
@@ -1267,7 +1754,13 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             furnN.ToString(CultureInfo.InvariantCulture), furnRedraws.ToString(CultureInfo.InvariantCulture),
             Fmt(camHeight), Fmt(camPitch), quality,
             skipped.ToString(CultureInfo.InvariantCulture),
-            EscCsv(rgbPath), EscCsv(gtPath)
+            EscCsv(rgbPath), EscCsv(gtPath),
+            useLightingModel ? Fmt(curLight.kelvin) : "", useLightingModel ? Fmt(curLight.ambient) : "",
+            useLightingModel && curLight.headOn ? Fmt(curLight.headLevel) : "0",
+            useLightingModel ? Fmt(curLight.awbStrength) : "",
+            Fmt(curAe), Fmt(curGains.r), Fmt(curGains.g), Fmt(curGains.b), Fmt(curSigma * 255f),
+            curLightRedraws.ToString(CultureInfo.InvariantCulture), float.IsNaN(curPreviewVis) ? "" : Fmt(curPreviewVis),
+            hasLiquid ? (string.IsNullOrEmpty(curLiquidType) ? "water" : curLiquidType) : ""
         );
         File.AppendAllText(CsvPath, line + Environment.NewLine);
     }
@@ -1355,6 +1848,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     void OnDestroy()
     {
+        if (useLightingModel) { CaptureLightingModel.Restore(); CaptureExposure.AcesEvOffset = 0f; CaptureExposure.Set(0f); }
         if (captureRgbTex  != null) Destroy(captureRgbTex);
         if (gtMaskMaterial != null) Destroy(gtMaskMaterial);
         foreach (var t in checkPredMasks)

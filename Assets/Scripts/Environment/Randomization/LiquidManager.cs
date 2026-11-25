@@ -150,6 +150,19 @@ public class LiquidManager : MonoBehaviour
             }
 
             GameObject prefab = activePrefabs[Random.Range(0, activePrefabs.Length)];
+            // M2(11/24): Flat 은 액체 종류를 먼저 정하고 그 종류의 프리팹을 씀.
+            // 이전에는 프리팹을 종류와 무관하게 골라 '물'로 정해진 웅덩이가 콜라 프리팹(콜라 머티리얼)으로 생성됨
+            // → 물 전용 설정이 빠지고 콜라 머티리얼의 고정 가장자리 하이라이트가 캡처 노출 보정으로 하얀 고리가 됨
+            FlatLiquidController.LiquidType? flatType = null;
+            if (prefab.GetComponent<FlatLiquidController>() != null)
+            {
+                flatType = PickFlatLiquidType();
+                foreach (var cand in activePrefabs)
+                {
+                    var fc = cand != null ? cand.GetComponent<FlatLiquidController>() : null;
+                    if (fc != null && fc.liquidType == flatType.Value) { prefab = cand; break; }
+                }
+            }
             float yaw = Random.Range(0f, 360f);
             Quaternion rotation = Quaternion.Euler(0f, yaw, 0f) * prefab.transform.rotation;
 
@@ -159,7 +172,7 @@ public class LiquidManager : MonoBehaviour
             if (spawned.TryGetComponent(out FlatLiquidController flatCtrl))
             {
                 // ── FlatLiquid 처리 ───────────────────────────────────
-                flatCtrl.liquidType = PickFlatLiquidType();
+                flatCtrl.liquidType = flatType ?? PickFlatLiquidType();
                 var sysRng = new System.Random(Random.Range(int.MinValue, int.MaxValue));
                 flatCtrl.RandomizeMask(sysRng);
                 flatCtrl.RandomizeTransform(sysRng);
