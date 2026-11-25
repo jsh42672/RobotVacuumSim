@@ -14,7 +14,7 @@ public static class OnnxLiquidDetectionSmokeSceneBuilder
     const string LaminateFloorPath = "Assets/Materials/Floor/MAT_Floor_Laminate03.mat";
     const string WoodFloorPath = "Assets/Materials/Floor/MAT_Floor_Plank04.mat";
     const string TileFloorPath = "Assets/Materials/Floor/MAT_Floor_InteriorTiles.mat";
-    const string GraniteFloorPath = "Assets/Materials/Floor/Generated/FineGraniteThinTile/Materials/FineGraniteThinTile_Albedo.mat";
+    const string GraniteFloorPath = "Assets/Materials/Floor/MAT_Floor_GraniteTile.mat";
     const string WallMaterialPath = "Assets/Materials/Environment/Wall2_Mat.mat";
 
     [MenuItem("Tools/RobotVacuumSim/Build ONNX Liquid Detection Smoke Scene")]

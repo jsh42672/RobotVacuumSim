@@ -262,7 +262,7 @@ public class PerfBenchmarkRunner : MonoBehaviour
         // 카메라 forward XZ 방향으로 liquidForwardOffset 만큼 이동 (카메라가 보는 쪽으로 약간 보정)
         Vector3 camXZ = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up);
         if (camXZ.sqrMagnitude > 0.001f) camXZ.Normalize();
-        Vector3 spawnPos = hit.point + Vector3.up * liquidManager.spawnHeightOffset
+        Vector3 spawnPos = hit.point + Vector3.up * liquidManager.surfaceClearance
                                      + camXZ * liquidForwardOffset;
 
         // 이전 시뮬레이션에서 남은 액체 오브젝트 제거 — MetaballPlanarReflection 중복 렌더 방지

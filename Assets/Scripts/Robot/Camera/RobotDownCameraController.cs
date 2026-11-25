@@ -19,6 +19,34 @@ public class RobotDownCameraController : MonoBehaviour
     public bool syncInferenceInterval = true;
     public bool idleRenderWhenNoInference = true;
 
+    [Header("Live Drive (주행 중)")]
+    [Tooltip("주행 시작 때 노출을 캡처(학습 데이터) 기준에 1회 맞춤")]
+    public bool calibrateExposureOnDriveStart = true;
+    [Tooltip("주행 중 로봇 시점을 매 프레임 렌더(추론 주기와 별개)")]
+    public bool liveDisplayDuringDrive = true;
+    [Tooltip("주행 중 자동 노출(캡처의 자세별 자동 노출과 같은 목표·범위)")]
+    public bool autoExposureDuringDrive = true;
+    /// <summary>주행 중 매 프레임 렌더가 켜져 있는지</summary>
+    public bool LiveDisplayActive { get; private set; }
+
+    /// <summary>주행 시작(SimulationManager 가 호출). 데이터 캡처 경로에서는 호출되지 않는다</summary>
+    public void BeginLiveDrive()
+    {
+        if (!Application.isPlaying) return;
+        if (calibrateExposureOnDriveStart) LiveExposureCalibrator.Calibrate(this);
+        LiveExposureCalibrator.ResetAuto();
+        LiveDisplayActive = liveDisplayDuringDrive;
+        driveActive = true;
+    }
+
+    bool driveActive;
+    public void EndLiveDrive()
+    {
+        LiveDisplayActive = false;
+        driveActive = false;
+        LiveExposureCalibrator.ResetAuto();
+    }
+
     [Header("Quality Preset")]
     [Tooltip("Realtime: 시연(60fps 목표) / Offline: 데이터 생성(AA 최대, 반사 RT 1024, 속도 무관)")]
     public RenderQualityPreset qualityPreset = RenderQualityPreset.Realtime;
@@ -68,7 +96,7 @@ public class RobotDownCameraController : MonoBehaviour
     void Update()
     {
         // 추론이 렌더하지 않는 동안(추론 꺼짐 등)에도 화면 표시용으로 renderHz 주기만 렌더
-        if (!Application.isPlaying || !idleRenderWhenNoInference || renderHz <= 0f) return;
+        if (!Application.isPlaying || !idleRenderWhenNoInference || renderHz <= 0f || LiveDisplayActive) return;
         if (Time.unscaledTime - lastRenderTime >= 1f / renderHz * 1.5f) RenderNow();
     }
 
@@ -146,16 +174,18 @@ public class RobotDownCameraController : MonoBehaviour
 
     void LateUpdate()
     {
-        if (!alignEveryFrame) {
-            return;
+        if (alignEveryFrame) {
+            if (driveTransformFromPoseFields) {
+                ApplyPoseFieldsToTransform();
+            }
+            else {
+                CaptureCurrentTransformPose();
+            }
         }
 
-        if (driveTransformFromPoseFields) {
-            ApplyPoseFieldsToTransform();
-        }
-        else {
-            CaptureCurrentTransformPose();
-        }
+        // 이 프레임에 추론이 이미 렌더했으면 그대로 쓴다
+        if (LiveDisplayActive && Application.isPlaying && LastRenderFrame != Time.frameCount) RenderNow();
+        if (driveActive && autoExposureDuringDrive && Application.isPlaying) LiveExposureCalibrator.AutoStep(targetTexture);
     }
 
     void OnValidate()
@@ -221,8 +251,25 @@ public class RobotDownCameraController : MonoBehaviour
     public static int   LastRenderFrame { get; private set; } = -1;
     public static void ResetRenderStats() { RenderCount = 0; TotalRenderCpuMs = 0; }
 
+    // 씬(방)이 로드·해제된 프레임에는 수동 렌더를 건너뛴다.
+    // 그 프레임의 Camera.Render 컬링 결과에는 방금 사라진 방의 반사 프로브가 남아 있어
+    // URP ReflectionProbeManager 가 NullReference 를 내고, 다음 프레임 조명 작업까지 깨진다
+    static int sceneChangeFrame = -1;
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void WatchSceneChanges()
+    {
+        sceneChangeFrame = -1;
+        UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
+        UnityEngine.SceneManagement.SceneManager.sceneUnloaded -= OnSceneUnloaded;
+        UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+        UnityEngine.SceneManagement.SceneManager.sceneUnloaded += OnSceneUnloaded;
+    }
+    static void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) => sceneChangeFrame = Time.frameCount;
+    static void OnSceneUnloaded(UnityEngine.SceneManagement.Scene s) => sceneChangeFrame = Time.frameCount;
+
     public bool RenderNow()
     {
+        if (Application.isPlaying && sceneChangeFrame == Time.frameCount) return false;
         if (captureCamera == null) {
             captureCamera = GetComponent<Camera>();
         }

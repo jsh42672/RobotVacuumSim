@@ -7,15 +7,16 @@ using System.Linq;
 public class LiquidManagerTests
 {
     [Test]
-    public void SpawnHeightOffsetExposesNegativeInspectorRange()
+    public void SurfaceClearanceMatchesCaptureHeight()
     {
-        FieldInfo field = typeof(LiquidManager).GetField(nameof(LiquidManager.spawnHeightOffset));
-
-        Assert.NotNull(field);
-        UnityEngine.RangeAttribute range = field.GetCustomAttribute<UnityEngine.RangeAttribute>();
-        Assert.NotNull(range);
-        Assert.LessOrEqual(range.min, -0.02f);
-        Assert.GreaterOrEqual(range.max, 0.02f);
+        // 데이터 캡처(EvalSetCaptureRunner.ViewportToFloor)는 바닥 위 0.5cm 에 액체를 놓는다
+        var manager = new GameObject("LiquidManager_Test").AddComponent<LiquidManager>();
+        try {
+            Assert.AreEqual(0.005f, manager.surfaceClearance, 1e-6f);
+        }
+        finally {
+            Object.DestroyImmediate(manager.gameObject);
+        }
     }
 
     [Test]
@@ -95,7 +96,11 @@ public class LiquidManagerTests
             bool found = (bool)method.Invoke(manager, args);
 
             Assert.IsTrue(found);
-            Assert.AreEqual(new Vector3(2f, manager.spawnHeightOffset, 0f), (Vector3)args[3]);
+            var picked = (Vector3)args[3];
+            float floorY = manager.floorRenderer != null ? manager.floorRenderer.bounds.max.y : 0f;
+            Assert.AreEqual(2f, picked.x, 1e-5f);
+            Assert.AreEqual(floorY + manager.surfaceClearance, picked.y, 1e-5f);
+            Assert.AreEqual(0f, picked.z, 1e-5f);
             CollectionAssert.AreEqual(new[] { 0, 2, 1 }, usage);
         }
         finally {

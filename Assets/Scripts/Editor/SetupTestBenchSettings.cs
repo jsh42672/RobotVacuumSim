@@ -41,7 +41,7 @@ public class SetupTestBenchSettings
         }
 
         // 4. 화강암 바닥 추가
-        var graniteMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/MetaballLiquid/Runtime/Materials/FineGranite_TiledFloor_URP.mat");
+        var graniteMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Floor/MAT_Floor_GraniteTile.mat");
         if (graniteMat != null) {
             var floors = tb.floorMaterials ?? new Material[0];
             bool hasGranite = System.Array.Exists(floors, m => m != null && m.name.Contains("Granite") || m != null && m.name.Contains("granite"));

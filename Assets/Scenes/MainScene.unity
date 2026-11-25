@@ -11658,7 +11658,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: c9224b4ba0d73b843924644773902dac, type: 2}
+  - {fileID: 2100000, guid: 715ad9d5a4964cb7b216257110dd80c9, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -32970,7 +32970,7 @@ PrefabInstance:
     - target: {fileID: 7832057632633133088, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'floorMaterials.Array.data[2]'
       value: 
-      objectReference: {fileID: 2100000, guid: c9224b4ba0d73b843924644773902dac, type: 2}
+      objectReference: {fileID: 2100000, guid: 715ad9d5a4964cb7b216257110dd80c9, type: 2}
     - target: {fileID: 7832057632633133088, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'floorMaterials.Array.data[3]'
       value: 

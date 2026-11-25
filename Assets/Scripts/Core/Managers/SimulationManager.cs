@@ -94,6 +94,8 @@ public class SimulationManager : MonoBehaviour
     public bool enableGroundTruthBoundingBoxes = true;
     public bool enableModelPredictionBoundingBoxes = true;
     public float robotViewAnalysisInterval = 0.5f;
+    [Tooltip("추론 목표 횟수(초당). 로봇 시점 분석 주기(robotViewAnalysisInterval)보다 짧으면 이 값을 쓴다. 0 = 끔")]
+    [Min(0f)] public float segmentationTargetHz = 30f;
 
     [Header("Detection Event Log")]
     public bool enableDetectionEventLog = true;
@@ -305,6 +307,7 @@ public class SimulationManager : MonoBehaviour
         SyncProximityDiagnosticCounters();
         // 추론 비활성화 (다음 시작 시 재활성화)
         SetRobotViewSegmentationInferenceEnabled(false);
+        if (robotDownCamera != null) robotDownCamera.EndLiveDrive();
     }
 
     public bool CanRunRobotViewSegmentationInference()
@@ -687,6 +690,7 @@ public class SimulationManager : MonoBehaviour
                 robot.coverageTracker.ResetCoverage();
             }
 
+            if (robotDownCamera != null) robotDownCamera.BeginLiveDrive();
             robot.InitializeRobot();
             Debug.Log($"[SIM] Robot initialized for iteration {index + 1}/{totalIterations}.");
         }
@@ -932,6 +936,13 @@ public class SimulationManager : MonoBehaviour
     }
 
     public IEnumerator InitializeScenarioAsync()
+    {
+        yield return InitializeScenarioCore();
+        // 주행 시작: 로봇 카메라 노출을 캡처 기준에 맞추고 로봇 시점을 매 프레임 표시
+        if (robotDownCamera != null) robotDownCamera.BeginLiveDrive();
+    }
+
+    IEnumerator InitializeScenarioCore()
     {
         BindInferenceReferences();
         HasLastRobotStopDetection = false;
@@ -1376,6 +1387,13 @@ public class SimulationManager : MonoBehaviour
             return;
         }
 
+        // 추론이 아직 진행 중이면 GT 분석만 반복하지 않고 끝날 때까지 기다린다
+        if (!force && driveSegmentationInferenceFromRobotViewAnalysis && segmentationTargetHz > 0f
+            && robotViewSegmentationDetector != null && robotViewSegmentationDetector.IsInferenceEnabled
+            && robotViewSegmentationDetector.IsBusy) {
+            return;
+        }
+
         if (robotViewAnalyzer == null) {
             robotViewAnalyzer = new RobotViewGroundTruthAnalyzer();
         }
@@ -1407,7 +1425,10 @@ public class SimulationManager : MonoBehaviour
             }
         }
 
-        nextRobotViewAnalysisTime = Time.time + Mathf.Max(0.02f, robotViewAnalysisInterval);
+        float interval = Mathf.Max(0.02f, robotViewAnalysisInterval);
+        if (driveSegmentationInferenceFromRobotViewAnalysis && segmentationTargetHz > 0f) interval = Mathf.Min(interval, 1f / segmentationTargetHz);
+        // 주기를 지킴(늦은 만큼 다음을 당김). 크게 밀렸으면 지금부터
+        nextRobotViewAnalysisTime = Mathf.Max(nextRobotViewAnalysisTime + interval, Time.time + 0.25f * interval);
         RefreshRobotViewDisplayTargets();
 
         bool showAnalysisOverlay = showRobotViewAnalysisOverlay;

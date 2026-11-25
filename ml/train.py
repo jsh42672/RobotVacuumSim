@@ -3,6 +3,9 @@
 실험 A (실사만):      python ml/train.py --splits ml/splits.json --use real --iters 8000 --seed 42 --out ml/runs/A_real
 실험 B (실사+합성):   python ml/train.py --splits ml/splits.json --use real,synth --synth-weight 0.5 --iters 8000 --seed 42 --out ml/runs/B_real_synth
 
+실험 C (v3 전체):     python ml/train.py --splits ml/splits_v3.json --use real,synth --synth-key synth_train --synth-weight 0.5 --iters 8000 --seed 42 --out ml/runs/C
+실험 C_noneg (물체 뺌): 같은 명령에서 --synth-key synth_train_noneg --out ml/runs/C_noneg
+
 - 사전학습: nvidia/mit-b0 (ImageNet 사전학습 인코더, Hugging Face)
 - 2클래스(배경/액체), 손실 = CrossEntropy + Dice
 - 실사와 합성을 함께 쓸 때는 한 배치에 두 종류가 고르게 섞이도록 가중 샘플링(--synth-weight)
@@ -71,6 +74,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--splits", required=True)
     ap.add_argument("--use", default="real", help="real | real,synth | synth")
+    ap.add_argument("--synth-key", default="synth_train", help="splits 의 합성 목록 이름(synth_train | synth_train_noneg)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--pretrained", default="nvidia/mit-b0")
     ap.add_argument("--iters", type=int, default=8000, help="총 반복 수(A·B 같게)")
@@ -91,7 +95,7 @@ def main():
     use = set(a.use.split(","))
 
     real = sp["real_train"] if "real" in use else []
-    synth = sp["synth_train"] if "synth" in use else []
+    synth = sp[a.synth_key] if "synth" in use else []
     items = real + synth
     if not items:
         raise SystemExit("학습 데이터가 없습니다. --use 와 splits.json 을 확인하세요.")

@@ -124,6 +124,10 @@ public sealed class FloorPlanarReflection : MonoBehaviour
             foreach (var go in GameObject.FindGameObjectsWithTag(excludeTag))
                 foreach (var r in go.GetComponentsInChildren<Renderer>(false))
                     if (r != null && !r.forceRenderingOff) { r.forceRenderingOff = true; list.Add(r); }
+            foreach (var hn in HardNegativeObject.Active)
+                if (hn.HideInReflection)
+                    foreach (var r in hn.GetComponentsInChildren<Renderer>(false))
+                        if (r != null && !r.forceRenderingOff) { r.forceRenderingOff = true; list.Add(r); }
             hidden = list.ToArray();
         }
         else

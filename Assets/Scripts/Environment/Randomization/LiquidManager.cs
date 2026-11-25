@@ -34,7 +34,23 @@ public class LiquidManager : MonoBehaviour
 
     [Header("Surface Placement")]
     [HideInInspector] public float floorSinkOffset = -0.025f;
-    [Range(-0.02f, 0.02f)] public float spawnHeightOffset = 0.006f;
+    [Tooltip("바닥 면에서 액체 면까지 높이(m). 데이터 캡처(EvalSetCaptureRunner)와 같은 0.5cm")]
+    public float surfaceClearance = 0.005f;
+    [Tooltip("바닥 렌더러(비우면 FloorManager 에서 찾음). NavMesh 높이는 실제 바닥보다 떠 있어 쓰지 않는다")]
+    public Renderer floorRenderer;
+
+    float SurfaceY
+    {
+        get
+        {
+            if (floorRenderer == null)
+            {
+                var fm = FindAnyObjectByType<FloorManager>();
+                if (fm != null) floorRenderer = fm.floorRenderer;
+            }
+            return (floorRenderer != null ? floorRenderer.bounds.max.y : roomCenter.y) + surfaceClearance;
+        }
+    }
 
     [Header("Room Bounds")]
     public Vector3 roomCenter = Vector3.zero;
@@ -246,9 +262,9 @@ public class LiquidManager : MonoBehaviour
 
                 Vector3 position;
                 if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas))
-                    position = new Vector3(hit.position.x, hit.position.y + spawnHeightOffset, hit.position.z);
+                    position = new Vector3(hit.position.x, SurfaceY, hit.position.z);
                 else
-                    position = new Vector3(candidate.x, roomCenter.y + spawnHeightOffset, candidate.z);
+                    position = new Vector3(candidate.x, SurfaceY, candidate.z);
 
                 if (IsTooClose(position, placedPositions, requiredDist)) continue;
 
@@ -477,12 +493,7 @@ public class LiquidManager : MonoBehaviour
 
     private Vector3 ProjectNavPathCenterPoint(Vector3 centerPoint)
     {
-        float y = _activeNavPathCenter.y;
-        if (NavMesh.SamplePosition(centerPoint, out NavMeshHit hit, 1.5f, NavMesh.AllAreas))
-            y = hit.position.y;
-
-        Vector3 projected = new Vector3(centerPoint.x, y + spawnHeightOffset, centerPoint.z);
-        return ClampToRoom(projected);
+        return ClampToRoom(new Vector3(centerPoint.x, SurfaceY, centerPoint.z));
     }
 
     // ── 공통 헬퍼 ────────────────────────────────────────────────────────────
@@ -567,6 +578,17 @@ public class LiquidManager : MonoBehaviour
 
     /// <summary>코드/벤치마크/대시보드에서 스타일을 설정합니다.</summary>
     public void SetLiquidStyle(LiquidStyle style) => liquidStyle = style;
+
+    /// <summary>지금 놓인 액체 면의 높이(월드 y). 마스크 바닥 평면 보정용</summary>
+    public float SurfaceHeight
+    {
+        get
+        {
+            float sum = 0f; int n = 0;
+            foreach (GameObject g in _spawned) if (g != null) { sum += g.transform.position.y; n++; }
+            return n > 0 ? sum / n : SurfaceY;
+        }
+    }
 
     // ── FlatLiquid 헬퍼 ───────────────────────────────────────────────────────
 

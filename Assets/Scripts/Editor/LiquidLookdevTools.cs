@@ -47,7 +47,7 @@ public static class LiquidLookdevTools
         {
             AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Floor/MAT_Floor_Plank04.mat"),
             AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Floor/MAT_Floor_InteriorTiles.mat"),
-            AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Floor/Generated/FineGraniteThinTile/Materials/FineGraniteThinTile_Albedo.mat"),
+            AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Floor/MAT_Floor_GraniteTile.mat"),
             AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Floor/MAT_Floor_Laminate03.mat"),
         };
         var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);

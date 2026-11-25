@@ -27,6 +27,12 @@ python ml/train.py --splits ml/splits.json --use real,synth --synth-weight 0.5 -
 - 전체(학습 A·B → export → 평가)는 프로젝트 루트의 `run_train.bat` 하나로 실행한다.
 - 200 iter 마다 실사 검증(real_val) 결과가 `log.csv` 에 남고, 가장 좋은 가중치가 `best.pt`.
 
+### 데이터 v3 (모델 C, 비교용 C_noneg)
+```
+python ml/prepare_splits.py --real ExternalDatasets/train --split-from ml/splits.json --synth-train outputs/train_set_v3 --eval-set outputs/eval_set_v2 --eval-v3 outputs/eval_set_v3 --eval-neg outputs/eval_set_v3_neg --out ml/splits_v3.json
+```
+전체(학습 C·C_noneg → export → 평가)는 `run_train_v3.bat`. C_noneg 은 합성 목록만 `synth_train_noneg`(헷갈리는 물체가 있는 이미지 제외)로 바꾼 것이다.
+
 ## 3. ONNX 내보내기 (Unity Sentis 형식)
 ```
 python ml/export_onnx.py --ckpt ml/runs/A_real/best.pt       --out Assets/MLModels/ONNX/segformer_b0_liquid_A.onnx

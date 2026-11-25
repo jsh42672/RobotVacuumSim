@@ -6,15 +6,17 @@ public static class RobotViewSegmentationPostProcessor
 {
     // ── 정적 스크래치 버퍼 ─────────────────────────────────────────────────
     // 매 추론마다 new 배열 대신 재사용 → GC 압박 제거
-    static Color32[] s_pixelBuf;
-    static bool[]    s_liquidBuf;
-    static float[]   s_scoreBuf;
-    static int[]     s_srcXBuf;
-    static int[]     s_srcYBuf;
-    static bool[]    s_visitedBuf;
-    static int[]     s_stackBuf;
-    static int[]     s_componentBuf;
-    static int[]     s_rawComponentBuf;
+    // ThreadStatic: 메인 스레드(Parse)와 후처리 작업 스레드(ComputeThreaded)가 버퍼를 나눠 쓰지 않게 한다
+    [ThreadStatic] static Color32[] s_pixelBuf;
+    [ThreadStatic] static bool[]    s_liquidBuf;
+    [ThreadStatic] static float[]   s_scoreBuf;
+    [ThreadStatic] static int[]     s_srcXBuf;
+    [ThreadStatic] static int[]     s_srcYBuf;
+    [ThreadStatic] static bool[]    s_visitedBuf;
+    [ThreadStatic] static int[]     s_stackBuf;
+    [ThreadStatic] static int[]     s_componentBuf;
+    [ThreadStatic] static int[]     s_rawComponentBuf;
+    [ThreadStatic] static int[]     s_xMapBuf;
 
     static void EnsureBuf<T>(ref T[] buf, int n) where T : struct
     {
@@ -87,6 +89,140 @@ public static class RobotViewSegmentationPostProcessor
         }
 
         return ParseModelResolution(outputTensor, config, result, layout, maskWidth, maskHeight, classCount);
+    }
+
+    // ── 작업 스레드 후처리 ────────────────────────────────────────────────
+    /// <summary>작업 스레드 입력·출력. data·gt·pixels 는 호출 쪽이 관리하는 재사용 배열</summary>
+    public sealed class ThreadedInput
+    {
+        public float[] data; public int channels, height, width;   // 모델 출력 [1,C,H,W]
+        public RobotViewSegmentationSentisConfig config;
+        public RobotViewSegmentationResult result;                 // 메인 스레드에서 크기·모델 이름을 채워 둔 결과
+        public Color32[] gt; public bool hasGt;                    // 메인 스레드에서 복사한 GT 마스크
+        public Color32[] pixels;                                   // 출력 마스크 (result.width*height)
+    }
+
+    /// <summary>작업 스레드 경로를 쓸 수 있는 구성인지. 아니면 기존 Parse 를 쓴다(결과는 같음)</summary>
+    public static bool CanUseThreaded(Tensor<float> t, RobotViewSegmentationSentisConfig c)
+    {
+        return t != null && c != null && t.shape.rank == 4 && t.shape[0] == 1
+            && ResolveLayout(t, c) == SegmentationOutputLayout.ChannelsFirst
+            && !(c.useRoiLetterboxPreprocessing && c.roiTopRemoveRatio > 0f)
+            && !c.outputIsClassIndexMask && !c.generateRawCandidateMaskTexture
+            && (c.generateSourceResolutionMaskTexture || c.computeGroundTruthMetrics || c.requireGroundTruthCoverage);
+    }
+
+    /// <summary>ParseSourceResolution 과 같은 계산(텍스처 생성 제외). Unity API 를 쓰지 않는다</summary>
+    public static void ComputeThreaded(ThreadedInput t)
+    {
+        RobotViewSegmentationSentisConfig config = t.config;
+        RobotViewSegmentationResult result = t.result;
+        int w = result.width, h = result.height, n = w * h;
+        if (s_liquidBuf == null || s_liquidBuf.Length != n) {
+            s_liquidBuf = new bool[n]; s_scoreBuf = new float[n]; s_srcXBuf = new int[n]; s_srcYBuf = new int[n];
+            s_visitedBuf = null; s_stackBuf = null; s_componentBuf = null;
+        }
+        Array.Clear(s_liquidBuf, 0, n);
+        Array.Clear(t.pixels, 0, n);
+        bool[] liquid = s_liquidBuf; float[] score = s_scoreBuf; int[] srcX = s_srcXBuf, srcY = s_srcYBuf;
+        if (s_xMapBuf == null || s_xMapBuf.Length != w) s_xMapBuf = new int[w];
+        for (int x = 0; x < w; x++) s_xMapBuf[x] = Mathf.Clamp(Mathf.FloorToInt((x + 0.5f) / Mathf.Max(1, w) * t.width), 0, t.width - 1);
+        int[] xMap = s_xMapBuf;
+        float thr = config.probabilityThreshold;
+        int cls = Mathf.Clamp(Mathf.Max(0, config.liquidClassIndex), 0, Mathf.Max(0, t.channels - 1));
+        bool logits = config.outputIsLogits, single = t.channels <= 1;
+        int plane = t.width * t.height;
+        float[] data = t.data;
+
+        for (int y = 0; y < h; y++) {
+            int topDown = Mathf.Max(1, h) - 1 - y;
+            int oy = Mathf.Clamp(Mathf.FloorToInt((topDown + 0.5f) / Mathf.Max(1, h) * t.height), 0, t.height - 1);
+            if (config.flipVerticalOutput) oy = t.height - 1 - oy;
+            int row = oy * t.width, dst = y * w;
+            for (int x = 0; x < w; x++) {
+                int o = row + xMap[x];
+                float s;
+                if (single) s = logits ? Sigmoid(data[o]) : Mathf.Clamp01(data[o]);
+                else if (!logits) s = Mathf.Clamp01(data[cls * plane + o]);
+                else {
+                    float max = float.NegativeInfinity;
+                    for (int c = 0; c < t.channels; c++) max = Mathf.Max(max, data[c * plane + o]);
+                    double den = 0.0, num = 0.0;
+                    for (int c = 0; c < t.channels; c++) { double e = Math.Exp(data[c * plane + o] - max); den += e; if (c == cls) num = e; }
+                    s = den <= 0.0 ? 0f : Mathf.Clamp01((float)(num / den));
+                }
+                if (!(s >= thr)) continue;
+                int i = dst + x;
+                liquid[i] = true; score[i] = s; srcX[i] = x; srcY[i] = y;
+            }
+        }
+
+        var info = new RoiLetterboxInfo { sourceWidth = w, sourceHeight = h, roiWidth = w, roiHeight = h, contentLeft = 0, contentTop = 0, contentWidth = w, contentHeight = h };
+        int[] componentIds = null;
+        if (config.filterSegmentationComponents) {
+            if (s_componentBuf == null || s_componentBuf.Length != n) s_componentBuf = new int[n]; else Array.Clear(s_componentBuf, 0, n);
+            componentIds = s_componentBuf;
+        }
+        ComponentCandidate raw, best;
+        if (config.filterSegmentationComponents) {
+            raw = FindBestComponent(liquid, score, srcX, srcY, w, h, info, false, config, false, null);
+            best = FindBestComponent(liquid, score, srcX, srcY, w, h, info, false, config, true, componentIds);
+        } else {
+            raw = BuildWholeMaskCandidate(liquid, score, srcX, srcY, w, h, info, false, config);
+            best = raw;
+        }
+        ApplyRawCandidate(result, raw);
+        if (best.isValid) {
+            result.normalizedBounds = best.normalizedBounds;
+            result.confidence = best.confidence;
+            PaintAcceptedMask(t.pixels, liquid, componentIds, best.componentId, config.maskOverlayColor);
+        } else {
+            result.normalizedBounds = Rect.zero;
+            result.confidence = 0f;
+        }
+
+        bool wantMetrics = (config.computeGroundTruthMetrics || config.requireGroundTruthCoverage) && t.hasGt;
+        result.hasGroundTruthMetrics = wantMetrics;
+        result.metrics = wantMetrics ? ComputeMetrics(t.pixels, n, t.gt, config.groundTruthAlphaThreshold) : new RobotViewSegmentationMetrics();
+        result.metrics.predictedLiquidPixelRatio = best.isValid ? best.sourcePixelRatio : 0f;
+        result.isDetected = best.isValid && result.metrics.predictedLiquidPixelRatio >= config.minLiquidPixelRatio;
+        if (config.requireGroundTruthCoverage && result.hasGroundTruthMetrics) {
+            result.isDetected = result.isDetected && result.metrics.recall >= config.minGroundTruthCoverageRatio;
+        }
+        result.detectionStatus = ResolveDetectionStatus(result, config.iouSuccessThreshold);
+    }
+
+    /// <summary>메인 스레드: 작업 스레드 결과의 마스크 텍스처 생성</summary>
+    public static void FinalizeThreaded(ThreadedInput t)
+    {
+        RobotViewSegmentationResult r = t.result;
+        r.maskTexture = new Texture2D(r.width, r.height, TextureFormat.RGBA32, false, false) {
+            name = "RobotViewSegmentationMaskRuntime", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point
+        };
+        r.maskTexture.SetPixelData(t.pixels, 0);
+        r.maskTexture.Apply(false, false);
+    }
+
+    static RobotViewSegmentationMetrics ComputeMetrics(Color32[] prediction, int predictionCount, Color32[] gt, float groundTruthAlphaThreshold)
+    {
+        var metrics = new RobotViewSegmentationMetrics();
+        int count = Mathf.Min(predictionCount, gt.Length);
+        byte gtThreshold = (byte)Mathf.Clamp(Mathf.RoundToInt(groundTruthAlphaThreshold * 255f), 1, 255);
+        int tp = 0, fp = 0, fn = 0, tn = 0;
+        for (int i = 0; i < count; i++) {
+            bool predicted = prediction[i].a > 0, actual = gt[i].a >= gtThreshold;
+            if (predicted) { if (actual) tp++; else fp++; }
+            else if (actual) fn++; else tn++;
+        }
+        metrics.truePositivePixels = tp; metrics.falsePositivePixels = fp; metrics.falseNegativePixels = fn; metrics.trueNegativePixels = tn;
+        int union = tp + fp + fn;
+        metrics.meanIou = union > 0 ? tp / (float)union : 0f;
+        metrics.precision = tp + fp > 0 ? tp / (float)(tp + fp) : 0f;
+        metrics.recall = tp + fn > 0 ? tp / (float)(tp + fn) : 0f;
+        float f1 = metrics.precision + metrics.recall;
+        metrics.f1Score = f1 > 0f ? 2f * metrics.precision * metrics.recall / f1 : 0f;
+        metrics.groundTruthLiquidPixelRatio = count > 0 ? (tp + fn) / (float)count : 0f;
+        return metrics;
     }
 
     static RobotViewSegmentationResult ParseModelResolution(

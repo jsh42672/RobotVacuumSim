@@ -1980,7 +1980,7 @@ MonoBehaviour:
   floorMaterials:
   - {fileID: 2100000, guid: 5184699efd32436985773b8beb30c7ee, type: 2}
   - {fileID: 2100000, guid: 649e4abac3034d538a80dc67476d5cb6, type: 2}
-  - {fileID: 2100000, guid: c9224b4ba0d73b843924644773902dac, type: 2}
+  - {fileID: 2100000, guid: 715ad9d5a4964cb7b216257110dd80c9, type: 2}
   - {fileID: 2100000, guid: 17fdb291045742aba8aba10690dc1051, type: 2}
   floorKeys:
   - wood

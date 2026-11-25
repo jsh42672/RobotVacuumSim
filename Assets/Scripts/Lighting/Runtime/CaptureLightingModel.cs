@@ -303,6 +303,10 @@ public static class CaptureLightingModel
         foreach (var r in Object.FindObjectsByType<Renderer>())
             if (!r.forceRenderingOff && (r.name == "Plane" || r.CompareTag("Liquid") || (r.transform.parent != null && r.transform.parent.CompareTag("Liquid"))))
             { r.forceRenderingOff = true; hidden.Add(r); }
+        foreach (var hn in HardNegativeObject.Active)   // 바닥에 붙은 얇은 물체도 바닥처럼 숨김
+            if (hn.HideInReflection)
+                foreach (var r in hn.GetComponentsInChildren<Renderer>(false))
+                    if (!r.forceRenderingOff) { r.forceRenderingOff = true; hidden.Add(r); }
         float prevRI = RenderSettings.reflectionIntensity;
         RenderSettings.reflectionIntensity = 0f;
         probeCam.RenderToCubemap(probeRT, 63);

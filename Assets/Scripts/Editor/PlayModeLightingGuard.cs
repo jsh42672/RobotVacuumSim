@@ -23,6 +23,8 @@ static class PlayModeLightingGuard
             CaptureLightingModel.Restore();
             CaptureLightingModel.ReleaseResources();
             CaptureExposure.Release();
+            LiveExposureCalibrator.ResetAuto();
+            LiveExposureCalibrator.ReleaseAuto();
         }
         else if (s == PlayModeStateChange.EnteredEditMode)
         {

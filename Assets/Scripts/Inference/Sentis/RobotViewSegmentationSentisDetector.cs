@@ -61,6 +61,13 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public bool inferenceEnabled;
     public float inferenceInterval = 0.5f;
     public bool fallbackToCpuWhenGpuComputeFails = true;
+    [Tooltip("추론 예약을 한 프레임에 이 시간(ms)까지 이어서 실행. 넘으면 다음 프레임에 계속. " +
+             "(이전: 프레임당 8층 → 41프레임 = 약 100ms 대기)")]
+    [Min(0.5f)] public float scheduleBudgetMs = 8f;
+    [Tooltip("후처리를 작업 스레드에서 실행(결과는 같음)")]
+    public bool threadedPostprocess = true;
+    [Tooltip("동기화 표시용: 추론에 쓴 로봇 카메라 프레임을 보관해 결과와 함께 제공")]
+    public bool keepSyncedFrames = false;
 
     [Header("Debug")]
     public bool verboseLogging;
@@ -74,6 +81,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public bool IsInferenceEnabled => inferenceEnabled;
     public Vector2Int RuntimeInputResolution => runtimeInputResolution;
     public bool IsExecutingInference => isExecuting;
+    /// <summary>새 추론을 시작할 수 없는 상태(예약·리드백 중, 후처리 밀림)</summary>
+    public bool IsBusy => isExecuting || isWaitingReadback || (postWorker != null && postWorker.Pending >= 2);
     public string LastRuntimeStatus => lastRuntimeStatus;
     public string LastRuntimeError => lastRuntimeError;
     public string ActiveBackendLabel => activeBackendLabel;
@@ -109,6 +118,55 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     public float GtDetectionAvgDurationSeconds => gtDetectionEventCount > 0 ? GtDetectionTotalDurationSeconds / gtDetectionEventCount : 0f;
 
     public event Action<RobotViewSegmentationResult> SegmentationUpdated;
+    /// <summary>추론 입력 프레임이 준비된 직후(같은 프레임, 로봇 카메라 렌더 후). 검증(LiveVerifyRunner)용</summary>
+    public event Action InferenceInputCaptured;
+
+    /// <summary>한 추론의 단계별 시간(ms). 캡처·전처리·스케줄·대기·후처리</summary>
+    public struct StageTimings
+    {
+        public double renderMs, prepMs, tensorMs;        // 로봇 카메라 렌더 / 전처리 Blit / 텐서 변환 (메인 스레드, GPU 작업은 비동기)
+        public double scheduleWallMs, scheduleCpuMs;     // 스케줄 시작→끝 실제 시간 / 그중 메인 스레드 사용
+        public double readbackWaitMs;                    // 결과 리드백 요청→도착 확인
+        public double copyMs, postMs, applyMs, eventMs;  // 결과 복사 / 후처리 / 텍스처 반영 / 구독자 처리
+        public double totalMs;                           // 요청→결과 반영
+        public int scheduleFrames, readbackFrames;
+        public double postThreadMs, postWaitMs;          // 작업 스레드 계산 / 큐 대기 포함 결과 도착까지
+    }
+    public StageTimings LastTimings { get; private set; }
+    StageTimings tm;
+    double tmStart, tmSchedStart, tmReadbackStart;
+    int tmReadbackFrame;
+
+    /// <summary>가장 최근에 잡은 추론 프레임 번호(1부터)</summary>
+    public int LastCaptureId { get; private set; }
+    /// <summary>LatestResult 를 만든 추론 프레임 번호</summary>
+    public int LatestResultCaptureId { get; private set; }
+    /// <summary>LatestResult 를 만든 추론 프레임의 카메라 행렬(projection*view, GL 규약)</summary>
+    public Matrix4x4 LatestResultViewProj { get; private set; } = Matrix4x4.identity;
+    /// <summary>LatestResult 를 만든 로봇 카메라 프레임(keepSyncedFrames 일 때)</summary>
+    public RenderTexture LatestSyncedFrame { get; private set; }
+
+    // 진행 중인 추론 1건의 정보(후처리 스레드까지 따라감)
+    sealed class InferCtx
+    {
+        public int id, generation, srcW, srcH;
+        public StageTimings tm; public double tStart, tPostStart; public float startTime;
+        public RobotViewAnalysisResult gt; public Matrix4x4 viewProj; public RenderTexture synced;
+    }
+    InferCtx ctx;
+    int generation;
+    SegmentationPostWorker postWorker;
+    readonly System.Collections.Generic.Stack<float[]> floatPool = new System.Collections.Generic.Stack<float[]>();
+    readonly System.Collections.Generic.Stack<Color32[]> colorPool = new System.Collections.Generic.Stack<Color32[]>();
+    readonly System.Collections.Generic.Stack<RenderTexture> syncedPool = new System.Collections.Generic.Stack<RenderTexture>();
+
+    T[] Rent<T>(System.Collections.Generic.Stack<T[]> pool, int n)
+    {
+        while (pool.Count > 0) { T[] a = pool.Pop(); if (a.Length == n) return a; }
+        return new T[n];
+    }
+    static void Return<T>(System.Collections.Generic.Stack<T[]> pool, T[] a) { if (a != null && pool.Count < 6) pool.Push(a); }
+    static double NowMs => Time.realtimeSinceStartupAsDouble * 1000.0;
 
     public void SetExternalSourceTexture(RenderTexture rt)
     {
@@ -202,6 +260,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             return;
         }
 
+        DrainPostResults();
+
         // 출력 텐서 비동기 readback 완료 폴링
         if (isWaitingReadback && pendingOutputTensor != null) {
             if (pendingOutputTensor.IsReadbackRequestDone()) {
@@ -218,7 +278,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
                 }
             }
             // readback 대기 중에는 다음 추론을 시작하지 않음
-            return;
+            if (isWaitingReadback) return;
         }
 
         if (runContinuously && Time.time >= nextInferenceTime) {
@@ -322,7 +382,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             return;
         }
 
-        if (isExecuting || isWaitingReadback) {
+        if (isExecuting || isWaitingReadback || (postWorker != null && postWorker.Pending >= 2)) {
             return;
         }
 
@@ -346,6 +406,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
 
         try {
             totalInferenceCount++;
+            tm = default; tmStart = NowMs;
             Camera sourceCamera = robotDownCamera != null ? robotDownCamera.CaptureCamera : null;
             if (sourceCamera != null && sourceCamera.targetTexture == sourceTexture) {
                 if (robotDownCamera != null) {
@@ -354,7 +415,18 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
                     sourceCamera.Render();
                 }
             }
+            tm.renderMs = NowMs - tmStart;
+            ctx = new InferCtx { id = ++LastCaptureId, generation = generation, tStart = tmStart };
+            if (sourceCamera != null) ctx.viewProj = sourceCamera.projectionMatrix * sourceCamera.worldToCameraMatrix;
+            if (keepSyncedFrames) {
+                ctx.synced = RentSynced(sourceTexture);
+                Graphics.Blit(sourceTexture, ctx.synced);
+            }
+            double tp = NowMs;
             PrepareInputTexture(sourceTexture);
+            tm.prepMs = NowMs - tp;
+            InferenceInputCaptured?.Invoke();
+            tp = NowMs;
             bool needsCpuLensPath = config != null && config.applyLensDistortion;
             if (needsCpuLensPath) {
                 if (!TryFillInputTensorFromPreparedTexture()) {
@@ -363,7 +435,9 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             } else {
                 TextureConverter.ToTensor(resizedInputTexture, inputTensor, textureTransform);
             }
+            tm.tensorMs = NowMs - tp;
             CaptureInputDebugStats(sourceTexture);
+            tmSchedStart = NowMs;
             pendingGroundTruth = groundTruth;
             inferenceStartTime = Time.realtimeSinceStartup;
             SetRuntimeStatus("Running inference");
@@ -371,6 +445,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             if (config.useManualScheduling) {
                 scheduleIterator = worker.ScheduleIterable(inputTensor);
                 isExecuting = true;
+                ContinueScheduledExecution();   // 다음 Update 를 기다리지 않고 바로 예약 시작
             }
             else {
                 worker.Schedule(inputTensor);
@@ -394,6 +469,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         }
 
         inferenceEnabled = enabled;
+        generation++;   // 켜고 끌 때 진행 중이던 추론 결과는 버린다
         if (enabled) {
             nextInferenceTime = Time.time;
             SetRuntimeStatus(IsInitialized ? "Ready" : "Not initialized");
@@ -928,14 +1004,12 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         }
 
         bool hasMoreWork = false;
-        int iterations = Mathf.Max(1, config.layersPerFrame);
+        double cpu0 = NowMs;
+        tm.scheduleFrames++;
         try {
-            for (int i = 0; i < iterations; i++) {
+            do {
                 hasMoreWork = scheduleIterator.MoveNext();
-                if (!hasMoreWork) {
-                    break;
-                }
-            }
+            } while (hasMoreWork && NowMs - cpu0 < scheduleBudgetMs);
         }
         catch (Exception exception) {
             RegisterRuntimeFailure("ONNX scheduled inference failed", exception, true);
@@ -944,6 +1018,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             return;
         }
 
+        tm.scheduleCpuMs += NowMs - cpu0;
         if (hasMoreWork) {
             return;
         }
@@ -969,13 +1044,18 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         }
 
         RenderTexture sourceTexture = ResolveSourceTexture();
+        if (ctx == null) ctx = new InferCtx { id = ++LastCaptureId, generation = generation, tStart = tmStart };
+        ctx.startTime = inferenceStartTime; ctx.gt = pendingGroundTruth;
         pendingSourceWidthForReadback  = sourceTexture != null ? sourceTexture.width  : runtimeInputResolution.x;
         pendingSourceHeightForReadback = sourceTexture != null ? sourceTexture.height : runtimeInputResolution.y;
         pendingGtForReadback           = pendingGroundTruth;
         pendingGroundTruth             = null;
         pendingInferenceStartForReadback = inferenceStartTime;
+        ctx.srcW = pendingSourceWidthForReadback; ctx.srcH = pendingSourceHeightForReadback;
 
         // 비동기 readback 시작 — GPU 스톨 없음 (IsReadbackRequestDone() 폴링으로 완료 감지)
+        tm.scheduleWallMs = NowMs - tmSchedStart;
+        tmReadbackStart = NowMs; tmReadbackFrame = Time.frameCount;
         outputTensor.ReadbackRequest();
         pendingOutputTensor = outputTensor;
         isWaitingReadback   = true;
@@ -984,6 +1064,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     void CompleteInferenceReadback()
     {
         Tensor<float> outputTensor = pendingOutputTensor;
+        tm.readbackWaitMs = NowMs - tmReadbackStart; tm.readbackFrames = Time.frameCount - tmReadbackFrame;
+        double ts = NowMs;
 
         // ReadbackRequest() 완료 후 ReadbackAndClone() — AsyncGPUReadback이 이미 done이므로 GPU 스톨 없음
         Tensor<float> cpuTensor = outputTensor.ReadbackAndClone() as Tensor<float>;
@@ -992,20 +1074,93 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             return;
         }
 
-        RobotViewSegmentationResult parsed = RobotViewSegmentationPostProcessor.Parse(
-            cpuTensor,
-            config,
-            pendingSourceWidthForReadback,
-            pendingSourceHeightForReadback,
-            pendingGtForReadback
-        );
-        cpuTensor.Dispose();
+        InferCtx c = ctx; ctx = null;
         // outputTensor(GPU)은 worker 소유 — Dispose 불필요
+        if (threadedPostprocess && RobotViewSegmentationPostProcessor.CanUseThreaded(cpuTensor, config)) {
+            var input = new RobotViewSegmentationPostProcessor.ThreadedInput {
+                channels = cpuTensor.shape[1], height = cpuTensor.shape[2], width = cpuTensor.shape[3], config = config,
+                result = new RobotViewSegmentationResult {
+                    width = Mathf.Max(1, c.srcW), height = Mathf.Max(1, c.srcH),
+                    modelType = config.modelType.ToString(), modelFileName = config.modelAsset != null ? config.modelAsset.name : string.Empty
+                }
+            };
+            input.data = Rent(floatPool, cpuTensor.count);
+            cpuTensor.AsReadOnlyNativeArray().CopyTo(input.data);
+            cpuTensor.Dispose();
+            int n = input.result.width * input.result.height;
+            input.pixels = Rent(colorPool, n);
+            Texture2D gtTex = c.gt != null ? c.gt.maskTexture : null;
+            if (gtTex != null && gtTex.format == TextureFormat.RGBA32 && gtTex.width * gtTex.height == n) {
+                input.gt = Rent(colorPool, n);
+                gtTex.GetRawTextureData<Color32>().CopyTo(input.gt);
+                input.hasGt = true;
+            }
+            tm.copyMs = NowMs - ts;
+            c.tm = tm; c.tPostStart = NowMs;
+            if (postWorker == null) postWorker = new SegmentationPostWorker();
+            postWorker.Enqueue(new SegmentationPostWorker.Job { input = input, context = c });
+            return;
+        }
 
-        latestGroundTruthForLatestResult = pendingGtForReadback;
+        tm.copyMs = NowMs - ts; ts = NowMs;
+        RobotViewSegmentationResult parsed = RobotViewSegmentationPostProcessor.Parse(cpuTensor, config, c.srcW, c.srcH, c.gt);
+        tm.postMs = NowMs - ts;
+        cpuTensor.Dispose();
+        c.tm = tm;
+        ApplyParsedResult(parsed, c);
+    }
+
+    RenderTexture RentSynced(RenderTexture like)
+    {
+        while (syncedPool.Count > 0) {
+            RenderTexture r = syncedPool.Pop();
+            if (r != null && r.width == like.width && r.height == like.height) return r;
+            if (r != null) { r.Release(); SafeDestroyObject(r); }
+        }
+        RenderTextureDescriptor d = like.descriptor; d.depthBufferBits = 0; d.msaaSamples = 1; d.useMipMap = false; d.mipCount = 1;
+        var rt = new RenderTexture(d) { name = "RobotViewSyncedFrame", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+        rt.Create();
+        return rt;
+    }
+
+    // 작업 스레드가 끝낸 후처리 결과를 메인 스레드에서 반영
+    void DrainPostResults()
+    {
+        if (postWorker == null) return;
+        while (postWorker.TryDequeueDone(out SegmentationPostWorker.Job job)) {
+            var c = (InferCtx)job.context;
+            var input = job.input;
+            Return(floatPool, input.data); Return(colorPool, input.gt);
+            if (c.generation != generation || !inferenceEnabled) {   // 꺼졌다 켜진 동안의 결과는 버림
+                Return(colorPool, input.pixels);
+                if (c.synced != null) syncedPool.Push(c.synced);
+                continue;
+            }
+            if (job.error != null) { Return(colorPool, input.pixels); RegisterRuntimeFailure("ONNX 후처리 실패", job.error, true); continue; }
+            double ts = NowMs;
+            RobotViewSegmentationPostProcessor.FinalizeThreaded(input);
+            Return(colorPool, input.pixels);
+            c.tm.postThreadMs = job.computeMs;
+            c.tm.postWaitMs = ts - c.tPostStart;
+            c.tm.postMs = NowMs - ts;   // 메인 스레드 몫(텍스처 생성)
+            ApplyParsedResult(input.result, c);
+        }
+    }
+
+    void ApplyParsedResult(RobotViewSegmentationResult parsed, InferCtx c)
+    {
+        double ts = NowMs;
+        StageTimings rt = c.tm;   // 다음 추론이 이미 진행 중일 수 있어 공용 tm 을 쓰지 않는다
+        latestGroundTruthForLatestResult = c.gt;
+        LatestResultCaptureId = c.id;
+        LatestResultViewProj = c.viewProj;
+        if (c.synced != null) {
+            if (LatestSyncedFrame != null) syncedPool.Push(LatestSyncedFrame);
+            LatestSyncedFrame = c.synced;
+        }
 
         if (parsed.metrics != null) {
-            float elapsed = Mathf.Max(0.0001f, Time.realtimeSinceStartup - pendingInferenceStartForReadback);
+            float elapsed = Mathf.Max(0.0001f, Time.realtimeSinceStartup - c.startTime);
             parsed.metrics.fps = 1f / elapsed;
             lastInferenceDurationMs = elapsed * 1000f;
             lastInferenceFps = parsed.metrics.fps;
@@ -1095,7 +1250,12 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             Debug.Log($"{name}: segmentation updated ({parsed.modelType}, mask={parsed.width}x{parsed.height}, mIoU={parsed.metrics.meanIou:0.###}).");
         }
 
+        rt.applyMs = NowMs - ts; ts = NowMs;
+        rt.totalMs = NowMs - c.tStart;
+        LastTimings = rt;
         SegmentationUpdated?.Invoke(latestResult);
+        rt.eventMs = NowMs - ts;
+        LastTimings = rt;
     }
 
     RenderTexture ResolveSourceTexture()
@@ -1247,6 +1407,11 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         pendingOutputTensor = null;
         pendingGtForReadback = null;
         pendingGroundTruth = null;
+        generation++;
+        ctx = null;
+        if (postWorker != null) { postWorker.Dispose(); postWorker = null; }
+        if (LatestSyncedFrame != null) { syncedPool.Push(LatestSyncedFrame); LatestSyncedFrame = null; }
+        while (syncedPool.Count > 0) { RenderTexture r = syncedPool.Pop(); if (r != null) { r.Release(); SafeDestroyObject(r); } }
         groundTruthAnalyzer?.Dispose();
         groundTruthAnalyzer = new RobotViewGroundTruthAnalyzer();
 

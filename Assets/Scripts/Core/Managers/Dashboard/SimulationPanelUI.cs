@@ -13,6 +13,11 @@ public class SimulationPanelUI : MonoBehaviour
 
     [Header("Preview")]
     [Range(0f, 0.2f)] public float robotCameraPreviewBottomCrop = 0f;
+    [Tooltip("마스크 오버레이 표시 방식")]
+    public MaskDisplayMode maskDisplayMode = MaskDisplayMode.GroundWarp;
+    Material maskWarpMaterial;
+    LiquidManager warpLiquidManager;
+    bool maskOverlayShown;
 
     // ── UI References ───────────────────────────────────────────────────
     [Header("UI — Viewport")]
@@ -192,6 +197,10 @@ public class SimulationPanelUI : MonoBehaviour
         // ── 뷰포트 텍스처 ──────────────────────────────────────────────
         // 추론은 RobotCamera에서 항상 독립 동작 — 뷰 전환과 무관
         Texture robotTexture  = ResolveRobotTexture();
+        if (segmentationDetector != null) segmentationDetector.keepSyncedFrames = maskDisplayMode == MaskDisplayMode.Synced;
+        // 동기화 모드: 마스크를 만든 바로 그 프레임을 보여 준다
+        if (maskDisplayMode == MaskDisplayMode.Synced && IsOverlayMask() && segmentationDetector != null && segmentationDetector.LatestSyncedFrame != null)
+            robotTexture = segmentationDetector.LatestSyncedFrame;
         Texture topTexture    = topViewCamera != null ? topViewCamera.TargetTexture : null;
         bool showRobotTexture = viewMode == SimulationViewMode.RobotCamera && robotTexture != null;
         bool showTopTexture   = viewMode == SimulationViewMode.TopView      && topTexture  != null;
@@ -308,6 +317,10 @@ public class SimulationPanelUI : MonoBehaviour
         if (maskOverlay != null) {
             maskOverlay.gameObject.SetActive(maskTex != null);
             maskOverlay.texture = maskTex;
+            maskOverlayShown = maskTex != null;
+            bool warp = maskDisplayMode == MaskDisplayMode.GroundWarp;
+            if (warp && maskWarpMaterial == null) maskWarpMaterial = MaskGroundWarp.CreateMaterial();
+            maskOverlay.material = warp ? maskWarpMaterial : null;
             maskOverlay.uvRect  = uvRect;
         }
 
@@ -424,6 +437,20 @@ public class SimulationPanelUI : MonoBehaviour
             detectionBoxes.Add(box.gameObject);
         }
         return detectionBoxes[index];
+    }
+
+    // 로봇이 움직인 뒤의 카메라 자세로 마스크 위치 보정 행렬 갱신
+    void LateUpdate()
+    {
+        if (!maskOverlayShown || maskDisplayMode != MaskDisplayMode.GroundWarp || maskWarpMaterial == null || segmentationDetector == null || robotDownCamera == null) return;
+        if (warpLiquidManager == null) warpLiquidManager = FindAnyObjectByType<LiquidManager>();
+        float planeY = warpLiquidManager != null ? warpLiquidManager.SurfaceHeight : 0f;
+        MaskGroundWarp.Apply(maskWarpMaterial, robotDownCamera.CaptureCamera, segmentationDetector.LatestResultViewProj, planeY, true);
+    }
+
+    void OnDestroy()
+    {
+        if (maskWarpMaterial != null) Destroy(maskWarpMaterial);
     }
 
     RawImage EnsureMaskOverlayImage()

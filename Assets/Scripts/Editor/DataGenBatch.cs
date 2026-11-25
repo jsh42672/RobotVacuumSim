@@ -29,6 +29,11 @@ public static class DataGenBatch
         public int seedStart, seedCount, expected, maxImages;
         public bool metaball, done;
         public float colaFraction = 0.3f;
+        // v3: 헷갈리는 물체·웅덩이 거리. 이전 작업은 기본값(없음, 0.3m)
+        public string negMode = "none";
+        public float negFraction = 0.25f, liquidDistMin = 0.3f, liquidVyMin = 0.25f;
+        public bool negEval, balance;
+        public int onlyPose = -1;
     }
 
     [Serializable]
@@ -75,6 +80,39 @@ public static class DataGenBatch
             new Job { name = "train_set", outRoot = "outputs/train_set", variantMode = "train_mix", seedStart = 100, seedCount = 75, metaball = false, colaFraction = 0.3f,
                       expected = 75 * 4 * 5 * 2 },
         }, Application.isBatchMode);
+    }
+
+    const int NegKinds = 8, NegSeedsPerKind = 5;
+
+    static List<Job> JobsV3(string root) => new List<Job>
+    {
+        // 기존 eval 구성(물체 없음)
+        new Job { name = "eval_set_v3", outRoot = root + "/eval_set_v3", variantMode = "eval_both", seedStart = 0, seedCount = 10, metaball = true,
+                  liquidDistMin = 0.15f, liquidVyMin = 0.20f, expected = 10 * 4 * 5 * (1 + 2 * 2) },
+        // 물체 평가: 종류 8 × 시드 5 × 바닥 4 = 종류당 20 포즈, 포즈마다 Empty·Flat·NegFlat·Neg
+        new Job { name = "eval_set_v3_neg", outRoot = root + "/eval_set_v3_neg", variantMode = "train_mix", seedStart = 500, seedCount = NegKinds * NegSeedsPerKind, metaball = false,
+                  negMode = "eval", negEval = true, balance = true, onlyPose = 0, liquidDistMin = 0.15f, liquidVyMin = 0.20f, expected = NegKinds * NegSeedsPerKind * 4 * 4 },
+        // 물체 포즈 2/7 → 이미지 기준 25%(물체만 12.5% + 액체와 함께 12.5%). 포즈당 2장, 물체 포즈는 3장 → 시드 66개로 약 3,017장
+        new Job { name = "train_set_v3", outRoot = root + "/train_set_v3", variantMode = "train_mix", seedStart = 100, seedCount = 66, metaball = false, colaFraction = 0.3f,
+                  negMode = "mix", negFraction = 2f / 7f, liquidDistMin = 0.15f, liquidVyMin = 0.20f, expected = 3017 },
+    };
+
+    /// <summary>v3 본 생성: eval_set_v3 → eval_set_v3_neg → train_set_v3 (run_datagen.bat)</summary>
+    public static void RunAllV3() => Begin("outputs/gen_state_v3.json", "outputs/gen_done_v3.txt", "outputs/gen_log_v3.txt", JobsV3("outputs"), Application.isBatchMode);
+
+    /// <summary>v3 테스트: 작업마다 5장 (outputs/gen_test_v3). 학습 작업은 물체 배치를 확인하려고 모든 포즈에 물체를 둔다</summary>
+    public static void RunTestV3()
+    {
+        string root = "outputs/gen_test_v3"; var jobs = JobsV3(root);
+        foreach (var j in jobs) { j.expected = 5; j.maxImages = 5; if (j.negMode == "mix") j.negFraction = 1f; }
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
+    }
+
+    /// <summary>N1-E: 헷갈리는 물체 오탐 측정 세트(outputs/negatives_eval)</summary>
+    public static void RunNegativesEval(string root, int maxImages)
+    {
+        var j = JobsV3("outputs")[1]; j.name = "negatives_eval"; j.outRoot = root; j.maxImages = maxImages; if (maxImages > 0) j.expected = maxImages;
+        Begin(root + "_state.json", root + "_done.txt", root + "_log.txt", new List<Job> { j }, Application.isBatchMode);
     }
 
     /// <summary>테스트: outputs/gen_test 에 eval_set_v2 설정으로 maxImages 장 (batchmode 에서는 끝나면 종료)</summary>
@@ -203,8 +241,10 @@ public static class DataGenBatch
         r.includeMetaball = job.metaball; r.flatWaterOnly = false;
         r.variantMode = job.variantMode; r.colaFraction = job.colaFraction;
         r.checkFrameLimit = 0; r.maxPoses = 0; r.maxImages = job.maxImages;
-        r.balanceBrightDark = false; r.forceKind = 0; r.runM1Checks = false; r.debugPreview = false;
-        r.onlyFloorIdx = -1; r.onlyPoseIdx = -1; r.ablations = "";
+        r.balanceBrightDark = job.balance; r.forceKind = 0; r.runM1Checks = false; r.debugPreview = false;
+        r.onlyFloorIdx = -1; r.onlyPoseIdx = job.onlyPose; r.ablations = "";
+        r.negMode = job.negMode; r.negFraction = job.negFraction; r.negEvalVariant = job.negEval; r.negSeedsPerKind = NegSeedsPerKind;
+        r.liquidDistMin = job.liquidDistMin; r.liquidVyMin = job.liquidVyMin;
         r.useLightingModel = true; r.useCameraModel = true; r.warmupRenders = 2; r.minPreviewVisibility = 0.25f;
         r.saveSrgbPng = true; r.exportWidth = 512; r.exportHeight = 512; r.renderResolution = 1024;
         r.resume = true; r.jobName = job.name; r.expectedImages = job.expected; r.progressLogPath = st.logFile;

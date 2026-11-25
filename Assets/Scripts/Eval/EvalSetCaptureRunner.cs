@@ -114,6 +114,24 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     [Tooltip("진행률·예상 종료 계산용 전체 장 수")]
     public int expectedImages = 0;
     public string progressLogPath = "";
+    [Header("N1 헷갈리는 물체·거리 (v3)")]
+    [Tooltip("none = 없음, mix = 포즈의 negFraction 에서 Empty(물체 없음)·Flat(액체+물체)·Neg(물체만) 3장, eval = 포즈마다 Empty·Flat·NegFlat(액체+물체)·Neg(물체만) 4장(종류는 시드로 정함). 액체+물체는 화면에서 겹치지 않게, Neg 는 웅덩이와 무관하게 따로 배치")]
+    public string negMode = "none";
+    [Range(0f, 1f)] public float negFraction = 0.25f;
+    public int negMin = 1, negMax = 3;
+    [Tooltip("평가용 물체 변형(크기·색·구김을 학습이 쓰지 않는 구간에서)")]
+    public bool negEvalVariant = false;
+    [Tooltip("eval 모드: 물체 종류 하나에 쓰는 시드 수")]
+    public int negSeedsPerKind = 5;
+    public float negDistMin = 0.15f, negDistMax = 1.5f;
+    [Tooltip("웅덩이 중심과 카메라의 최소 수평 거리(m), 화면 세로 범위 하한")]
+    public float liquidDistMin = 0.3f, liquidVyMin = 0.25f;
+    readonly List<HardNegativeObject> curNegs = new List<HardNegativeObject>();
+    readonly List<float> curNegDist = new List<float>();
+    HardNegativeObject[] negPrefabs;
+    int negFailed, floorIdxForNeg;
+    bool negShown;
+
     public bool IsDone { get; private set; }
     public bool Faulted { get; private set; }
     public int ImagesThisRun => imagesThisRun;
@@ -134,9 +152,9 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     // 액체 배치 화면 영역 (헤드라이트가 닿는 영역). viewport 좌표, y 는 아래에서부터
     const float LiquidVxMin = 0.35f, LiquidVxMax = 0.65f;
-    const float LiquidVyMin = 0.25f, LiquidVyMax = 0.55f;
+    const float LiquidVyMax = 0.55f;
     // 카메라(수평 거리) ↔ 액체 거리 범위 (m). 실사처럼 중간 거리
-    const float LiquidDistMin = 0.3f, LiquidDistMax = 1.5f;   // M1: 웅덩이-카메라 거리 0.3m 이상
+    const float LiquidDistMax = 1.5f;
     const int   LiquidPointSamples = 80;
     // 가구: 시야 안 배치 거리(액체보다 뒤), 로봇과 최소 거리, 시야 가림 판정
     const float FurnViewDistMin = 1.8f, FurnViewDistMax = 4.5f;
@@ -165,7 +183,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         "liquid_x,liquid_y,liquid_z,liquid_scale," +
         "target_ratio,scale_iters,place_attempts,size_ok,gt_edge," +
         "exposure_ev,exposure_base,dark_scene,furniture_n,furniture_redraws,cam_height,cam_pitch,quality," +
-        "skipped,rgb_path,gt_path,light_kelvin,light_ambient,head_level,awb_strength,ae_ev,wb_r,wb_g,wb_b,noise_sigma,light_redraws,preview_visibility,liquid_type";
+        "skipped,rgb_path,gt_path,light_kelvin,light_ambient,head_level,awb_strength,ae_ev,wb_r,wb_g,wb_b,noise_sigma,light_redraws,preview_visibility,liquid_type,neg_n,neg_kinds,neg_dists,neg_seeds,neg_detail,neg_eval,liquid_dist";
 
     // GT 셰이더 프로퍼티 ID
     static readonly int s_GTUseMaskId       = Shader.PropertyToID("_GTUseMask");
@@ -311,8 +329,10 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                     int poseSeedV = seed * 1000 + floorIdx * 100 + 10 + poseIdx;
                     var variants = PoseVariants(poseSeedV);
                     if (skipSet.Contains(baseName)) { Debug.LogWarning("[EvalCapture] 건너뜀(이전 실패 2회): " + baseName); continue; }
-                    if (resume && PoseFilesExist(baseName, variants)) { posesDone++; continue; }
+                    if (resume && PoseFilesExist(baseName, variants, IsNegPose(poseSeedV))) { posesDone++; continue; }
                     File.WriteAllText(Path.Combine(OutRoot, "gen_current.txt"), baseName);
+                    ClearNegatives();
+                    floorIdxForNeg = floorIdx;
                     Vector3 posePos = ApplyPoseOffset(seedPos, seedRot, poseIdx);
                     Quaternion poseRot = Quaternion.Euler(
                         seedRot.eulerAngles.x,
@@ -357,7 +377,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                         for (int k = 0; k < LiquidPointSamples && !pointOk; k++)
                         {
                             float vx = UnityEngine.Random.Range(LiquidVxMin, LiquidVxMax);
-                            float vy = UnityEngine.Random.Range(LiquidVyMin, LiquidVyMax);
+                            float vy = UnityEngine.Random.Range(liquidVyMin, LiquidVyMax);
                             liquidWorldPos = ViewportToFloor(vx, vy);
                             pointOk = LiquidPointValid(liquidWorldPos);
                         }
@@ -386,6 +406,23 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                                          " pose=" + poseIdx + " target=" + targetRatio.ToString("F3") +
                                          " mb=" + mbCal.ratio.ToString("F3") + (mbCal.edge ? "(edge)" : "") +
                                          " flat=" + flatCal.ratio.ToString("F3") + (flatCal.edge ? "(edge)" : ""));
+
+                    // N1: 헷갈리는 물체 배치. 액체 GT 와 화면에서 겹치지 않게(물체가 액체를 가리거나 덮지 않도록)
+                    bool negPose = IsNegPose(poseSeed);
+                    if (negPose)
+                    {
+                        UnityEngine.Random.state = liquidRandState;
+                        PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Flat, flatCal.scale);
+                        yield return null;
+                        SetRobotPose(posePos, poseRot);
+                        bool[] liquidMask = MaskFrom(CaptureGtSync(true));
+                        ClearLiquid();
+                        yield return null;
+                        SetRobotPose(posePos, poseRot);
+                        PlaceNegatives(poseSeed, seed, liquidMask);
+                        ShowNegatives(false);
+                        if (curNegs.Count == 0) { negFailed++; Debug.LogWarning("[EvalCapture] 물체 배치 실패 " + baseName + " (누적 " + negFailed + ")"); }
+                    }
 
                     // M1: 조명 가시성 미리보기 → 안 보이면 같은 종류(밝음/어두움)로 조명만 다시 뽑기
                     curLightRedraws = 0; curPreviewVis = float.NaN;
@@ -442,6 +479,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                     yield return null;
                     UnityEngine.Random.state = liquidRandState;
                     PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Flat, flatCal.scale);
+                    if (negPose && negMode == "mix") ShowNegatives(true);
                     yield return null;
                     curSize = new SizeInfo { target = targetRatio, iters = flatCal.iters, attempts = placeAttempts, ok = flatCal.ok };
                     yield return CaptureAndRecord(
@@ -450,8 +488,38 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                         liquidWorldPos, flatCal.scale, hasLiquid: true,
                         baseName + "_rgb.png", baseName + "_gt.png");
                     if (!running) yield break;
+                    if (negMode == "eval" && curNegs.Count > 0)
+                    {
+                        // 액체 + 물체 (노출은 Empty 에서 정한 값 그대로)
+                        ShowNegatives(true);
+                        yield return null;
+                        yield return CaptureAndRecord(StyleDir("NegFlat", vt), floorIdx, floorKey, floorName, seed, poseIdx, posePos, poseRot,
+                            liquidWorldPos, flatCal.scale, hasLiquid: true, baseName + "_rgb.png", baseName + "_gt.png");
+                        SaveNegMask(Path.Combine(OutRoot, StyleDir("NegFlat", vt), baseName + "_neg.png"));
+                        if (!running) yield break;
+                    }
+                    if (negPose)
+                    {
+                        // 물체만: 웅덩이와 무관하게 새로 배치(가까운 거리까지 고르게)
+                        ClearLiquid(); ClearNegatives();
+                        yield return null;
+                        SetRobotPose(posePos, poseRot);
+                        PlaceNegatives(poseSeed, seed, null);
+                        if (curNegs.Count > 0)
+                        {
+                            ShowNegatives(true);
+                            yield return null;
+                            yield return CaptureAndRecord("Neg", floorIdx, floorKey, floorName, seed, poseIdx, posePos, poseRot,
+                                liquidWorldPos, float.NaN, hasLiquid: false, baseName + "_rgb.png", baseName + "_gt.png");
+                            SaveNegMask(Path.Combine(OutRoot, "Neg", baseName + "_neg.png"));
+                        }
+                        else { negFailed++; Debug.LogWarning("[EvalCapture] 물체만 배치 실패 " + baseName + " (누적 " + negFailed + ")"); }
+                        ClearNegatives();
+                        if (!running) yield break;
+                    }
                     }
                     SetLiquidType("");
+                    ClearNegatives();
                     if (!string.IsNullOrEmpty(ablations)) RunAblations(baseName);
                     posesDone++;
                     if (maxPoses > 0 && posesDone >= maxPoses)
@@ -1064,7 +1132,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         }
         // 스냅샷 이후 새로 생긴 조명(재생성된 CeilLight 등)은 꺼서 조건 고정
         foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
-            if (l != null && l != headLight && !known.Contains(l) && l.enabled)
+            if (l != null && l != headLight && !known.Contains(l) && l.enabled && l.GetComponentInParent<HardNegativeObject>() == null)
             {
                 l.enabled = false;
                 Debug.LogWarning("[EvalCapture] 스냅샷에 없는 조명 비활성화: " + l.name);
@@ -1077,6 +1145,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             // 어두운 장면: 노출로 어두워진 만큼 헤드라이트를 보정 → 헤드라이트가 비춘 곳만 두드러짐
             headLight.intensity = curDark ? headLightIntensity * Mathf.Pow(2f, -curEv) : headLightIntensity;
         }
+
+        foreach (var hn in curNegs) if (hn != null) hn.ApplySceneLight(curDark, useLightingModel ? curLight.ambient : 1f);
 
         bool ambientChanged =
             RenderSettings.ambientMode != ambientModeSnap ||
@@ -1116,9 +1186,12 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         liquidManager.allowCola = vt == "cola";
     }
 
-    bool PoseFilesExist(string baseName, List<string> variants)
+    bool IsNegPose(int poseSeed) => negMode == "eval" || (negMode == "mix" && new System.Random(unchecked(poseSeed * 92821) ^ 0x2545F491).NextDouble() < negFraction);
+
+    bool PoseFilesExist(string baseName, List<string> variants, bool negPose)
     {
         if (!File.Exists(Path.Combine(OutRoot, "Empty", baseName + "_empty_rgb.png"))) return false;
+        if (negPose && !File.Exists(Path.Combine(OutRoot, "Neg", baseName + "_rgb.png"))) return false;
         foreach (var vt in variants)
         {
             if (includeMetaball && !File.Exists(Path.Combine(OutRoot, StyleDir("Metaball", vt), baseName + "_rgb.png"))) return false;
@@ -1469,6 +1542,120 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             if (go != null) Destroy(go);
     }
 
+    // ── N1 헷갈리는 물체 ──────────────────────────────────────────────────────
+    void ClearNegatives()
+    {
+        foreach (var h in curNegs) if (h != null) { h.gameObject.SetActive(false); Destroy(h.gameObject); }
+        curNegs.Clear(); curNegDist.Clear(); negShown = false;
+    }
+
+    void ShowNegatives(bool on)
+    {
+        foreach (var h in curNegs) if (h != null) h.gameObject.SetActive(on);
+        negShown = on && curNegs.Count > 0;
+    }
+
+    static bool[] MaskFrom(Texture2D t)
+    {
+        if (t == null) return null;
+        var m = t.GetPixels32().Select(p => p.r > 127).ToArray();
+        Destroy(t); return m;
+    }
+
+    static bool[] Dilate(bool[] m, int w, int r)
+    {
+        int h = m.Length / w; var a = new bool[m.Length]; var o = new bool[m.Length];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (m[y * w + x]) for (int k = Mathf.Max(0, x - r); k <= Mathf.Min(w - 1, x + r); k++) a[y * w + k] = true;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (a[y * w + x]) for (int k = Mathf.Max(0, y - r); k <= Mathf.Min(h - 1, y + r); k++) o[k * w + x] = true;
+        return o;
+    }
+
+    /// <summary>물체 렌더러의 화면 영역(가림 검사 없음, GT 와 같은 행 순서)</summary>
+    Texture2D CaptureNegMask(IEnumerable<HardNegativeObject> objs)
+    {
+        EnsureGtMaskMaterial();
+        var rt = new RenderTexture(exportWidth, exportHeight, 0, RenderTextureFormat.ARGB32); rt.Create();
+        var cmd = new CommandBuffer { name = "EvalNegMask" };
+        cmd.SetRenderTarget(rt); cmd.ClearRenderTarget(false, true, Color.clear);
+        cmd.SetViewProjectionMatrices(robotCamera.worldToCameraMatrix, GL.GetGPUProjectionMatrix(robotCamera.projectionMatrix, true));
+        cmd.SetGlobalFloat(s_GTUseMaskId, 0f);
+        foreach (var h in objs)
+            foreach (var r in h.GetComponentsInChildren<Renderer>(true))
+                for (int sm = 0; sm < GetSubMeshCount(r); sm++) cmd.DrawRenderer(r, gtMaskMaterial, sm, 0);
+        Graphics.ExecuteCommandBuffer(cmd); cmd.Dispose();
+        var t = new Texture2D(exportWidth, exportHeight, TextureFormat.RGBA32, false, false);
+        RenderTexture.active = rt; t.ReadPixels(new Rect(0, 0, exportWidth, exportHeight), 0, 0); t.Apply(false, false); RenderTexture.active = null;
+        rt.Release(); Destroy(rt);
+        FlipTextureY(t);
+        return t;
+    }
+
+    void SaveNegMask(string path)
+    {
+        var t = CaptureNegMask(curNegs);
+        File.WriteAllBytes(path, t.EncodeToPNG()); Destroy(t);
+    }
+
+    void PlaceNegatives(int poseSeed, int seed, bool[] liquidMask)
+    {
+        if (negPrefabs == null || negPrefabs.Length == 0)
+        {
+            negPrefabs = Resources.LoadAll<HardNegativeObject>("HardNegatives").OrderBy(p => (int)p.kind).ToArray();
+            if (negPrefabs.Length == 0) { Debug.LogError("[EvalCapture] Resources/HardNegatives 프리팹 없음"); return; }
+        }
+        bool alone = liquidMask == null;   // 물체만 있는 장면
+        var rng = new System.Random(unchecked(poseSeed * 69069) ^ (alone ? 0x1F83D9AB : 0x3C6EF372));
+        float R(float a, float b) => a + (b - a) * (float)rng.NextDouble();
+        int count = negMode == "eval" ? 1 : rng.Next(negMin, negMax + 1);
+        var blocked = liquidMask != null ? Dilate(liquidMask, exportWidth, 5) : new bool[exportWidth * exportHeight];
+        var rsm = FindAnyObjectByType<RoomSizeManager>();
+        float half = (rsm != null ? rsm.CurrentSizeValue : 12f) * 0.5f;
+        float floorY = floorManager != null && floorManager.floorRenderer != null ? floorManager.floorRenderer.bounds.max.y : 0f;
+        Transform cam = robotCamera.transform;
+        Vector3 fwd = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized, ground = new Vector3(cam.position.x, floorY, cam.position.z);
+        for (int i = 0; i < count; i++)
+        {
+            int kind = negMode == "eval" ? Mathf.Clamp((seed - seedStart) / Mathf.Max(1, negSeedsPerKind), 0, negPrefabs.Length - 1) : rng.Next(negPrefabs.Length);
+            // 거리를 먼저 정하고(로그 균등) 그 거리에서 방향·형상을 바꿔 가며 시도 → 액체를 피하느라 먼 쪽으로만 몰리지 않게.
+            // 평가 모드는 시드마다 거리 구간을 나눠 0.15~1.5m 를 고르게 채움(안 되면 아무 거리)
+            float lo = Mathf.Log(negDistMin), hi = Mathf.Log(negDistMax), d = 0f;
+            int stratum = negMode == "eval" && alone ? (seed - seedStart + floorIdxForNeg) % Mathf.Max(1, negSeedsPerKind) : -1;
+            for (int tries = 0; tries < 240; tries++)
+            {
+                if (tries % 30 == 0)
+                    d = stratum >= 0 && tries < 120 ? Mathf.Exp(lo + (hi - lo) * (stratum + R(0f, 1f)) / negSeedsPerKind) : Mathf.Exp(R(lo, hi));
+                int objSeed = rng.Next(1, 1000000);
+                Vector3 p = ground + Quaternion.AngleAxis(R(-28f, 28f), Vector3.up) * fwd * d;
+                var obj = Instantiate(negPrefabs[kind], p, Quaternion.Euler(0f, R(0f, 360f), 0f));
+                obj.Build(objSeed, negEvalVariant);
+                bool ok = Mathf.Abs(p.x) < half - obj.Radius - 0.03f && Mathf.Abs(p.z) < half - obj.Radius - 0.03f
+                          && (obj.Height < 0.02f || d - obj.Radius > 0.05f) && ClearOfFurniture(p, obj.Radius);
+                if (ok && obj.kind != HardNegativeKind.LightPatch)
+                {
+                    var m = MaskFrom(CaptureNegMask(new[] { obj }));
+                    int n = 0, hit = 0;
+                    for (int k = 0; k < m.Length; k++) if (m[k]) { n++; if (blocked[k]) hit++; }
+                    ok = n >= 150 && n <= m.Length * (alone ? 0.45f : 0.3f) && hit == 0;
+                    if (ok) for (int k = 0; k < m.Length; k++) if (m[k]) blocked[k] = true;   // 물체끼리도 겹치지 않게
+                }
+                if (ok) { curNegs.Add(obj); curNegDist.Add(d); break; }
+                // 가까운 구간은 물체가 커서 안 들어가는 경우가 많다 → 다음 시도
+                obj.gameObject.SetActive(false); Destroy(obj.gameObject);
+            }
+        }
+    }
+
+    bool ClearOfFurniture(Vector3 p, float radius)
+    {
+        if (furnitureColliders.Count == 0) return true;
+        Vector3 cam = robotCamera.transform.position, target = p + Vector3.up * 0.02f;
+        foreach (var hit in Physics.RaycastAll(cam, (target - cam).normalized, Vector3.Distance(cam, target)))
+            if (furnitureColliders.Contains(hit.collider)) return false;
+        foreach (var c in Physics.OverlapSphere(p, radius + 0.05f))
+            if (furnitureColliders.Contains(c)) return false;
+        return true;
+    }
+
     // ── 가구 배치 ─────────────────────────────────────────────────────────────
     // (floor, seed) 당 1회. 절반(올림)은 로봇 시야 안 1.8~4.5m(액체 최대 1.5m 보다 뒤 → 액체를 가리지 않음),
     // 나머지는 방 안 무작위(로봇과 2m 이상). 시야의 25% 이상을 0.6m 안에서 가리면 다시 뽑기(최대 5회).
@@ -1547,7 +1734,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         if (robotCamera == null) return true;
         Vector3 cam = robotCamera.transform.position;
         float d = Vector2.Distance(new Vector2(cam.x, cam.z), new Vector2(p.x, p.z));
-        if (d < LiquidDistMin || d > LiquidDistMax) return false;
+        if (d < liquidDistMin || d > LiquidDistMax) return false;
         if (furnitureColliders.Count == 0) return true;
         Vector3 target = p + Vector3.up * 0.02f;
         foreach (var hit in Physics.RaycastAll(cam, (target - cam).normalized, Vector3.Distance(cam, target)))
@@ -1847,7 +2034,12 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
             useLightingModel ? Fmt(curLight.awbStrength) : "",
             Fmt(curAe), Fmt(curGains.r), Fmt(curGains.g), Fmt(curGains.b), Fmt(curSigma * 255f),
             curLightRedraws.ToString(CultureInfo.InvariantCulture), float.IsNaN(curPreviewVis) ? "" : Fmt(curPreviewVis),
-            hasLiquid ? (string.IsNullOrEmpty(curLiquidType) ? "water" : curLiquidType) : ""
+            hasLiquid ? (string.IsNullOrEmpty(curLiquidType) ? "water" : curLiquidType) : "",
+            (negShown ? curNegs.Count : 0).ToString(CultureInfo.InvariantCulture),
+            string.Join(";", curNegs.Select(h => h.kind.ToString())), string.Join(";", curNegDist.Select(Fmt)),
+            string.Join(";", curNegs.Select(h => h.Seed.ToString(CultureInfo.InvariantCulture))), EscCsv(string.Join(";", curNegs.Select(h => h.Detail))),
+            negEvalVariant.ToString(),
+            robotCamera != null ? Fmt(Vector2.Distance(new Vector2(robotCamera.transform.position.x, robotCamera.transform.position.z), new Vector2(liquidPos.x, liquidPos.z))) : ""
         );
         File.AppendAllText(CsvPath, line + Environment.NewLine);
     }
