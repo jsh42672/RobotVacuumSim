@@ -11,6 +11,7 @@ using UnityEngine.Rendering.Universal;
 /// </summary>
 public static class CaptureExposure
 {
+    public const string VolumeName = "CaptureExposureVolume";
     static Volume volume;
     static ColorAdjustments colorAdjustments;
     static Tonemapping tonemapping;
@@ -39,6 +40,26 @@ public static class CaptureExposure
 
     public static void Clear() => Set(0f);
 
+    /// <summary>볼륨이 살아 있을 때만 기준값으로 되돌림(종료 중 OnDestroy 에서 새 볼륨을 만들지 않게)</summary>
+    public static void ResetIfAlive()
+    {
+        AcesEvOffset = 0f;
+        if (volume != null && colorAdjustments != null) Set(0f);
+    }
+
+    /// <summary>볼륨·프로필 제거(Play 종료 시). 다음 Set 에서 다시 만든다</summary>
+    public static void Release()
+    {
+        AcesEvOffset = 0f; CurrentEv = 0f;
+        if (volume != null)
+        {
+            var profile = volume.sharedProfile;
+            Object.DestroyImmediate(volume.gameObject);
+            if (profile != null) Object.DestroyImmediate(profile);
+        }
+        volume = null; colorAdjustments = null; tonemapping = null;
+    }
+
     /// <summary>선형 채널 게인 (부분 자동 WB). (1,1,1) = 보정 없음</summary>
     public static void SetWhiteBalanceGains(Color linearGains)
     {
@@ -50,7 +71,9 @@ public static class CaptureExposure
     static void Ensure()
     {
         if (volume != null && colorAdjustments != null) return;
-        var go = new GameObject("CaptureExposureVolume") { hideFlags = HideFlags.DontSave };
+        // Play 에서는 DontSave 를 쓰지 않는다(DontSave 오브젝트는 Play 를 끝내도 남아 전역 볼륨이 쌓임)
+        var go = new GameObject(VolumeName);
+        if (Application.isPlaying) Object.DontDestroyOnLoad(go); else go.hideFlags = HideFlags.DontSave;
         volume = go.AddComponent<Volume>();
         volume.isGlobal = true;
         volume.priority = 1000f;

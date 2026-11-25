@@ -95,6 +95,11 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     [Tooltip("디버그: 조명 종류 강제 0=분포 1=밝음 2=어두움 (balanceBrightDark 보다 우선)")]
     public int forceKind = 0;
 
+    [Header("시연 캡처 (T2)")]
+    [Tooltip("비우면 끔. 폴더를 주면 Empty·Flat 장면마다 로봇 카메라 실시간 추론을 돌려 대시보드 화면과 오버레이 이미지를 저장")]
+    public string demoOut = "";
+    public int demoInferences = 3;
+
     [Header("D1 데이터 생성 (DataGenBatch)")]
     [Tooltip("single = 기존(포즈당 액체 1종), eval_both = 스타일마다 물·콜라 둘 다(폴더 Flat_water 등), train_mix = 포즈마다 물/콜라 하나(콜라 비율 colaFraction)")]
     public string variantMode = "single";
@@ -562,6 +567,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                      qualityPreset.ToString(),
                      skipped,
                      rgbPath, gtPath);
+        if (!string.IsNullOrEmpty(demoOut) && (!hasLiquid || styleName.StartsWith("Flat")))
+            yield return DemoCapture(styleName + "_" + Path.GetFileNameWithoutExtension(rgbFilename).Replace("_rgb", ""), posePos, poseRot);
         totalCaptured++;
         imagesThisRun++;
         if (!string.IsNullOrEmpty(progressLogPath) && imagesThisRun % 100 == 0) WriteProgress();
@@ -592,6 +599,86 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         }
 
         yield return null;
+    }
+
+    // ── 시연 캡처: 로봇 카메라 → 디텍터(실시간 경로, 실제 설정) → 대시보드 로봇 카메라 화면 + 마스크 오버레이 ──
+    void DemoReapply(Vector3 pos, Quaternion rot)
+    {
+        SetRobotPose(pos, rot);
+        EnforceFloor();
+        ApplyFixedLighting();
+        if (useLightingModel) CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
+        if (useLightingModel && useCameraModel) CaptureExposure.SetWhiteBalanceGains(curGains);
+        CaptureExposure.Set(curEv);
+    }
+
+    IEnumerator DemoCapture(string label, Vector3 pos, Quaternion rot)
+    {
+        if (detector == null || robotCameraCtrl == null) yield break;
+        Directory.CreateDirectory(demoOut);
+        var dash = FindAnyObjectByType<SimulationDashboard>();
+        if (dash != null) { dash.GoToSimulationPage(); dash.SetRobotView(); dash.SelectMaskOverlay(); }
+        robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);
+        bool wasCont = detector.runContinuously;
+        detector.ClearExternalSourceTexture();
+        detector.runContinuously = false;
+        detector.SetInferenceEnabled(true);
+        for (int k = 0; k < Mathf.Max(1, demoInferences); k++)
+        {
+            int before = detector.SuccessfulInferenceCount, failBefore = detector.FailedInferenceCount;
+            DemoReapply(pos, rot);
+            detector.RunInference();   // 같은 프레임에 RenderNow → 전처리
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (detector.SuccessfulInferenceCount <= before && detector.FailedInferenceCount <= failBefore && Time.realtimeSinceStartup < deadline)
+            { SetRobotPose(pos, rot); yield return null; }
+            if (detector.SuccessfulInferenceCount <= before) Debug.LogWarning("[Demo] 추론 실패/시간 초과: " + label);
+        }
+        yield return null;   // 대시보드가 새 결과를 읽을 프레임
+        DemoReapply(pos, rot);
+        robotCameraCtrl.RenderNow();
+        yield return new WaitForEndOfFrame();
+        var screen = ScreenCapture.CaptureScreenshotAsTexture();
+        File.WriteAllBytes(Path.Combine(demoOut, label + "_screen.png"), screen.EncodeToPNG());
+        Destroy(screen);
+
+        // 로봇 카메라 원본(sRGB)과 예측 마스크 오버레이
+        ReadRtToCapture();
+        EncodeLinearToSrgbInPlace(captureRgbTex);
+        File.WriteAllBytes(Path.Combine(demoOut, label + "_robot.png"), captureRgbTex.EncodeToPNG());
+        var mask = detector.LatestResultMaskSnapshot;
+        if (mask != null)
+        {
+            var px = captureRgbTex.GetPixels32(); var mp = mask.GetPixels32();
+            int W = captureRgbTex.width, H = captureRgbTex.height;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                {
+                    var m = mp[Mathf.Min(mask.height - 1, y * mask.height / H) * mask.width + Mathf.Min(mask.width - 1, x * mask.width / W)];
+                    if (m.a == 0) continue;
+                    float a = m.a / 255f; int i = y * W + x; var c = px[i];
+                    px[i] = new Color32((byte)(c.r * (1f - a) + m.r * a), (byte)(c.g * (1f - a) + m.g * a), (byte)(c.b * (1f - a) + m.b * a), 255);
+                }
+            captureRgbTex.SetPixels32(px); captureRgbTex.Apply(false, false);
+            File.WriteAllBytes(Path.Combine(demoOut, label + "_overlay.png"), captureRgbTex.EncodeToPNG());
+        }
+
+        // 화면의 오버레이가 예측(디텍터 마스크)인지 확인해 기록
+        string shown = "none";
+        foreach (var img in FindObjectsByType<UnityEngine.UI.RawImage>(FindObjectsSortMode.None))
+            if (img.name == "MaskOverlay" && img.isActiveAndEnabled && img.texture != null)
+                shown = detector.LatestResult != null && img.texture == detector.LatestResult.maskTexture ? "prediction" : "other:" + img.texture.name;
+        var r = detector.LatestResult;
+        var met = r != null ? r.metrics : null;
+        var ci = CultureInfo.InvariantCulture;
+        string log = Path.Combine(demoOut, "demo_log.csv");
+        if (!File.Exists(log)) File.WriteAllText(log, "label,model,threshold,dark,kelvin,ambient,head_level,ae_ev,detected,confidence,iou,gt_ratio,pred_ratio,infer_ms,overlay_texture" + Environment.NewLine);
+        File.AppendAllText(log, string.Join(",", label, detector.config.modelAsset.name, detector.config.probabilityThreshold.ToString("F2", ci),
+            curLight.dark.ToString(), curLight.kelvin.ToString("F0", ci), curLight.ambient.ToString("F4", ci), (curLight.headOn ? curLight.headLevel : 0f).ToString("F3", ci), curEv.ToString("F2", ci),
+            (r != null && r.isDetected).ToString(), (r != null ? r.confidence : 0f).ToString("F3", ci),
+            (met != null ? met.meanIou : -1f).ToString("F3", ci), (met != null ? met.groundTruthLiquidPixelRatio : -1f).ToString("F4", ci), (met != null ? met.predictedLiquidPixelRatio : -1f).ToString("F4", ci),
+            detector.LastInferenceDurationMs.ToString("F0", ci), shown) + Environment.NewLine);
+        detector.SetInferenceEnabled(false);
+        detector.runContinuously = wasCont;
     }
 
     // ── RGB 캡처: RobotDownCameraController.RenderNow() 사용 ─────────────────
@@ -1848,7 +1935,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     void OnDestroy()
     {
-        if (useLightingModel) { CaptureLightingModel.Restore(); CaptureExposure.AcesEvOffset = 0f; CaptureExposure.Set(0f); }
+        if (useLightingModel) { CaptureLightingModel.Restore(); CaptureExposure.ResetIfAlive(); }
         if (captureRgbTex  != null) Destroy(captureRgbTex);
         if (gtMaskMaterial != null) Destroy(gtMaskMaterial);
         foreach (var t in checkPredMasks)

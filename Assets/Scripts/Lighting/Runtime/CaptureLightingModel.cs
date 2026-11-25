@@ -87,6 +87,8 @@ public static class CaptureLightingModel
     static readonly List<Texture2D> scaledLm = new List<Texture2D>();
     static readonly Dictionary<Light, (float intensity, Color color, bool enabled)> lightOrig = new Dictionary<Light, (float, Color, bool)>();
     static string roomKey;
+    // 원본 머티리얼(sharedMaterial)에 쓴 값의 원래 값 — Restore 에서 되돌림
+    static readonly Dictionary<Material, (float value, bool dirty)> causticOrig = new Dictionary<Material, (float, bool)>();
 
     static Scene RoomScene()
     {
@@ -160,6 +162,15 @@ public static class CaptureLightingModel
         origLm = null; origLmPix = null; origSH = null; roomKey = null;
     }
 
+    static bool IsDirty(Object o)
+    {
+#if UNITY_EDITOR
+        return UnityEditor.EditorUtility.IsDirty(o);
+#else
+        return false;
+#endif
+    }
+
     static void Remember(Light l)
     {
         if (l != null && !lightOrig.ContainsKey(l)) lightOrig[l] = (l.intensity, l.color, l.enabled);
@@ -227,7 +238,11 @@ public static class CaptureLightingModel
             headLight.enabled = s.headOn;
         }
 
-        if (waterMaterial != null && waterMaterial.HasProperty("_CausticBand")) waterMaterial.SetFloat("_CausticBand", s.causticBand);
+        if (waterMaterial != null && waterMaterial.HasProperty("_CausticBand") && waterMaterial.GetFloat("_CausticBand") != s.causticBand)
+        {
+            if (!causticOrig.ContainsKey(waterMaterial)) causticOrig[waterMaterial] = (waterMaterial.GetFloat("_CausticBand"), IsDirty(waterMaterial));
+            waterMaterial.SetFloat("_CausticBand", s.causticBand);
+        }
     }
 
     /// <summary>부분 자동 WB 게인: 장면 조명색을 5500K 쪽으로 strength 만큼 (휘도 유지). 밝기 가중 = 천장 배율 vs 헤드라이트</summary>
@@ -247,6 +262,21 @@ public static class CaptureLightingModel
     // ── 반사 큐브맵 ──
     static RenderTexture probeRT; static Cubemap probeCube; static Camera probeCam;
     public static int CubeRes = 512, StreakRadius = 20;
+    public const string ProbeCamName = "CaptureProbeCam";
+
+    /// <summary>반사 큐브맵·프로브 카메라 제거(Play 종료 시). DontSave 라 그냥 두면 편집 모드에 남는다</summary>
+    public static void ReleaseResources()
+    {
+        if (RenderSettings.customReflectionTexture != null && RenderSettings.customReflectionTexture == probeCube)
+        {
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+            RenderSettings.customReflectionTexture = null;
+        }
+        if (probeCam != null) Object.DestroyImmediate(probeCam.gameObject);
+        if (probeRT != null) { probeRT.Release(); Object.DestroyImmediate(probeRT); }
+        if (probeCube != null) Object.DestroyImmediate(probeCube);
+        probeCam = null; probeRT = null; probeCube = null;
+    }
 
     public static void RenderReflection(Camera cam)
     {
@@ -260,7 +290,7 @@ public static class CaptureLightingModel
         }
         if (probeCam == null)
         {
-            var go = new GameObject("CaptureProbeCam") { hideFlags = HideFlags.HideAndDontSave };
+            var go = new GameObject(ProbeCamName) { hideFlags = HideFlags.HideAndDontSave };
             probeCam = go.AddComponent<Camera>(); probeCam.enabled = false;
             var d = go.AddComponent<UniversalAdditionalCameraData>(); d.renderPostProcessing = false; d.renderShadows = true;
         }
@@ -324,6 +354,15 @@ public static class CaptureLightingModel
     public static void Restore()
     {
         RestoreGi();
+        foreach (var kv in causticOrig)
+        {
+            if (kv.Key == null) continue;
+            kv.Key.SetFloat("_CausticBand", kv.Value.value);
+#if UNITY_EDITOR
+            if (!kv.Value.dirty) UnityEditor.EditorUtility.ClearDirty(kv.Key);   // 값이 원래대로이므로 저장 대상에서도 뺀다
+#endif
+        }
+        causticOrig.Clear();
         foreach (var kv in lightOrig) if (kv.Key != null) { kv.Key.intensity = kv.Value.intensity; kv.Key.color = kv.Value.color; kv.Key.enabled = kv.Value.enabled; }
         lightOrig.Clear();
         var room = RoomScene();

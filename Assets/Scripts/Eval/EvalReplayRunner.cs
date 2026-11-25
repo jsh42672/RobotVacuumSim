@@ -22,7 +22,7 @@ public sealed class EvalReplayRunner : MonoBehaviour
     public bool savePredPng = true;
     [Tooltip("평가 세트 PNG 가 sRGB 저장(11/24 이후, true) 인지 선형 저장(eval_set_run3 등, false) 인지")]
     public bool pngIsSrgb = true;
-    [Tooltip("비우면 SegFormer·DeepLabV3+ 모두. 'SegFormer' 또는 'DeepLabV3Plus' 로 하나만")]
+    [Tooltip("비우면 SegFormer·DeepLabV3+ 모두. 'SegFormer'·'DeepLabV3Plus'(종류) 또는 슬롯 이름 하나만")]
     public string modelFilter = "";
 
     [Header("State (read-only)")]
@@ -67,8 +67,16 @@ public sealed class EvalReplayRunner : MonoBehaviour
             var c = detector.modelSlots[i].config;
             if (c != null && (c.modelType == RobotViewSegmentationModelType.SegFormer ||
                               c.modelType == RobotViewSegmentationModelType.DeepLabV3Plus) &&
-                (string.IsNullOrEmpty(modelFilter) || c.modelType.ToString() == modelFilter))
+                (string.IsNullOrEmpty(modelFilter) || c.modelType.ToString() == modelFilter ||
+                 detector.modelSlots[i].label == modelFilter))
                 slots.Add(i);
+        }
+        // 같은 종류의 슬롯이 여럿이면(예: 팀 SegFormer 와 재학습 B) 슬롯 이름으로 구분해 결과가 섞이지 않게 한다
+        var typeCount = new Dictionary<RobotViewSegmentationModelType, int>();
+        foreach (int i in slots)
+        {
+            var t = detector.modelSlots[i].config.modelType;
+            typeCount[t] = typeCount.TryGetValue(t, out int n) ? n + 1 : 1;
         }
         totalCount = samples.Count * slots.Count;
 
@@ -88,8 +96,10 @@ public sealed class EvalReplayRunner : MonoBehaviour
         foreach (int slot in slots)
         {
             if (!detector.SwitchModelSlot(slot)) { Debug.LogError("[EvalReplay] 슬롯 전환 실패 " + slot); continue; }
-            string modelKey = detector.modelSlots[slot].config.modelType == RobotViewSegmentationModelType.SegFormer
-                ? "SegFormer" : "DeepLabV3Plus";
+            var slotType = detector.modelSlots[slot].config.modelType;
+            string modelKey = typeCount[slotType] > 1 && !string.IsNullOrEmpty(detector.modelSlots[slot].label)
+                ? detector.modelSlots[slot].label
+                : slotType == RobotViewSegmentationModelType.SegFormer ? "SegFormer" : "DeepLabV3Plus";
             detector.runContinuously = false;
             detector.SetInferenceEnabled(true);
             yield return null;
@@ -219,11 +229,16 @@ public sealed class EvalReplayRunner : MonoBehaviour
             {
                 var h = Split(lines[0]);
                 int iF = h.IndexOf("floor_key"), iS = h.IndexOf("seed"), iP = h.IndexOf("pose");
+                int iRgb = h.IndexOf("rgb_path");   // 11/25 형식: 이미지 경로 → 같은 (바닥, seed, 자세) 묶음을 전 스타일에서 제외
                 for (int i = 1; i < lines.Length; i++)
                 {
                     if (string.IsNullOrWhiteSpace(lines[i])) continue;
                     var c = Split(lines[i]);
-                    excluded.Add(c[iF] + "|" + c[iS] + "|" + c[iP]);
+                    if (iF >= 0) { excluded.Add(c[iF] + "|" + c[iS] + "|" + c[iP]); continue; }
+                    var m = System.Text.RegularExpressions.Regex.Match(c[iRgb], @"([a-z]+)_s(\d+)_p(\d+)(_empty)?_rgb\.png$");
+                    if (!m.Success) { Debug.LogError("[EvalReplay] excluded.csv 파일명 형식 오류: " + c[iRgb]); continue; }
+                    excluded.Add(m.Groups[1].Value + "|" + int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)
+                                 + "|" + int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture));
                 }
             }
         }

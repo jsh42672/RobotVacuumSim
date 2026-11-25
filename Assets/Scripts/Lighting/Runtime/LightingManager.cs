@@ -320,6 +320,10 @@ public class LightingManager : MonoBehaviour
         _runtimeBrightnessScale = globalBrightnessScale;
         _runtimeColorTemperature = globalColorTemperature;
 
+        // 편집 모드에서는 씬 조명·RenderSettings 를 바꾸지 않는다.
+        // (씬을 열 때마다 저장값을 덮어써 어두운 저장값을 가렸고, Play 종료 후에는 저장값이 그대로 드러났다. 씬 저장 시 오염도 일으킴)
+        if (!Application.isPlaying) return;
+
         // capturedBaseIntensities에 유효한 값이 있을 때만 밝기·색온도 적용.
         float maxCaptured = 0f;
         foreach (var v in capturedBaseIntensities.Values)

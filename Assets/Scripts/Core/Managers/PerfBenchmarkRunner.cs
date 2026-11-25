@@ -126,6 +126,8 @@ public class PerfBenchmarkRunner : MonoBehaviour
         bool screenshotDone   = false;
         bool maskCheckDone    = !liquidFixedMode; // liquidFixedMode일 때만 체크
         int lastSnapshotCount = 0;
+        var inferMs = new List<float>(512);   // 측정 구간 안에서 끝난 추론의 소요 시간(프레임 분할·readback 포함)
+        int lastInferCount = -1;
         const int snapshotTarget = 5;
         var inputSnaps = new List<Texture2D>(snapshotTarget);
         var maskSnaps  = new List<Texture2D>(snapshotTarget);
@@ -154,6 +156,10 @@ public class PerfBenchmarkRunner : MonoBehaviour
             gcKbList.Add(gcRecorder.LastValue / 1024f); // bytes → KB
 
             if (detector == null) continue;
+
+            int curInferCount = detector.SuccessfulInferenceCount;
+            if (lastInferCount >= 0 && curInferCount > lastInferCount) inferMs.Add(detector.LastInferenceDurationMs);
+            lastInferCount = curInferCount;
 
             // 첫 추론 완료 시 로봇 카메라 스크린샷
             if (!screenshotDone && detector.HasCompletedInference)
@@ -219,7 +225,7 @@ public class PerfBenchmarkRunner : MonoBehaviour
         for (int i = 0; i < gcKbList.Count; i++) gcSum += gcKbList[i];
         float avgGcKb = gcKbList.Count > 0 ? gcSum / gcKbList.Count : 0f;
 
-        extraJson = BuildExtraJson(frameMs, gpuRobot, gpuOther);
+        extraJson = BuildExtraJson(frameMs, gpuRobot, gpuOther) + BuildInferJson(inferMs);
         SaveResults(avgFps, p1Fps, hiccups, maxMs, avgGcKb, n, inferCountBaseline, failCountBaseline);
 
         progress = 1f;
@@ -443,6 +449,20 @@ public class PerfBenchmarkRunner : MonoBehaviour
         sb.AppendLine("  \"robotCamRenderCount\": " + rc + ",");
         sb.AppendLine("  \"robotCamRenderHz\": " + (n > 0 ? rc / (Avg(sortedFrameMs) * n / 1000f) : 0f).ToString("F2", ci) + ",");
         sb.AppendLine("  \"robotCamRenderCpuMsAvg\": " + (rc > 0 ? cpu / rc : -1).ToString("F3", ci) + ",");
+        return sb.ToString();
+    }
+
+    static string BuildInferJson(List<float> ms)
+    {
+        var ci = System.Globalization.CultureInfo.InvariantCulture;
+        ms.Sort();
+        double sum = 0; foreach (var v in ms) sum += v;
+        int n = ms.Count;
+        var sb = new StringBuilder();
+        sb.AppendLine("  \"inferMeasured\": " + n + ",");
+        sb.AppendLine("  \"inferMsAvg\": " + (n > 0 ? sum / n : -1).ToString("F3", ci) + ",");
+        sb.AppendLine("  \"inferMsP50\": " + (n > 0 ? ms[n / 2] : -1f).ToString("F3", ci) + ",");
+        sb.AppendLine("  \"inferMsP99\": " + (n > 0 ? ms[Mathf.Min(n - 1, Mathf.FloorToInt(n * 0.99f))] : -1f).ToString("F3", ci) + ",");
         return sb.ToString();
     }
 
