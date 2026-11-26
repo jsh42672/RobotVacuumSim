@@ -206,10 +206,11 @@ public class SetupPanelUI : MonoBehaviour
 
     void Start()
     {
+        BindSceneReferences();
+        AddMissingModelChips();
         ResolveBatchModeUiReferences();
         PopulateChipLists();
         WireChipButtonsAtRuntime();
-        BindSceneReferences();
         InitSliders();
         InitResolutionDropdown();
 
@@ -250,6 +251,33 @@ public class SetupPanelUI : MonoBehaviour
         AddChipListeners(batchModeChipsArray,       SelectBatchMode);
         AddChipListeners(stopOnDetectChipsArray,    SelectStopOnDetect);
         AddChipListeners(robotLightChipsArray,      SelectRobotLight);
+    }
+
+    void AddMissingModelChips()
+    {
+        var labels = segmentationDetector?.GetModelSlotLabels();
+        if (labels == null || modelSlotChipsArray.Length == 0 || labels.Length <= modelSlotChipsArray.Length)
+            return;
+
+        Image template = modelSlotChipsArray[0];
+        var chips = new Image[labels.Length];
+        for (int i = 0; i < chips.Length; i++)
+        {
+            var chip = i < modelSlotChipsArray.Length
+                ? modelSlotChipsArray[i]
+                : Instantiate(template, template.transform.parent);
+            chips[i] = chip;
+            var label = chip.GetComponentInChildren<TMPro.TMP_Text>(true);
+            if (label != null) label.text = i == 0 ? labels[i] + " (기본)" : labels[i];
+            var rect = chip.rectTransform;
+            int columns = (chips.Length + 1) / 2;
+            int column = i % columns;
+            rect.anchorMin = new Vector2((float)column / columns, 1f);
+            rect.anchorMax = new Vector2((float)(column + 1) / columns, 1f);
+            rect.anchoredPosition = new Vector2(0f, i < columns ? -82f : -108f);
+            rect.sizeDelta = new Vector2(-10f, 22f);
+        }
+        modelSlotChipsArray = chips;
     }
 
     void AddChipListeners(Image[] chips, System.Action<int> action)
@@ -869,7 +897,7 @@ public class SetupPanelUI : MonoBehaviour
         }
     }
 
-    public void SelectSegFormerModel() => SwitchModelSlot(0);   // 0 = 기본 모델(C2_v4)
+    public void SelectSegFormerModel() => SwitchModelSlot(0);
     public void SelectDeepLabV3Model() => SwitchModelSlot(FindSlot("DeepLab", 1));
 
     int FindSlot(string labelPart, int fallback)

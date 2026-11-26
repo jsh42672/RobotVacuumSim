@@ -8478,8 +8478,11 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RobotViewSegmentationSentisDetector
   robotDownCamera: {fileID: 539199207}
-  config: {fileID: 11400000, guid: 03efc52a6a72d0c48a531cf433c999fa, type: 2}
+  config: {fileID: 11400000, guid: 5ef05cf254934ed490c9143a88e10837, type: 2}
   modelSlots:
+  - label: C3
+    config: {fileID: 11400000, guid: 5ef05cf254934ed490c9143a88e10837, type: 2}
+    defaultInferenceInterval: 0
   - label: C2_v4
     config: {fileID: 11400000, guid: 03efc52a6a72d0c48a531cf433c999fa, type: 2}
     defaultInferenceInterval: 0

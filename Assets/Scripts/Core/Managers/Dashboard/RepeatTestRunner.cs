@@ -45,6 +45,7 @@ public sealed class RunSet
     public float inferTargetHz = 30f; public bool fastMode, backgroundLoad, filterOn;
     public readonly List<RunRecord> records = new List<RunRecord>();
     public bool finished;
+    public string stopReason = "";
 
     static readonly CultureInfo CI = CultureInfo.InvariantCulture;
     static string D(double v, string f = "F4") => double.IsNaN(v) || double.IsInfinity(v) ? "" : v.ToString(f, CI);
@@ -148,6 +149,7 @@ public sealed class RunSet
         md.AppendLine("# 실행 요약 (" + startedAt + ")");
         md.AppendLine();
         md.AppendLine("- 모델: " + model + " · " + (repeat ? "반복 " + records.Count + "/" + planned + "회, 시작 시드 " + baseSeed : "단일 실행"));
+        if (stopReason != "") md.AppendLine("- 중단 사유: " + stopReason);
         md.AppendLine("- 정의: IoU = GT 가 화면 0.25% 이상인 추론의 평균, precision/recall = 그 추론들의 픽셀 합산, 오탐률 = GT 0 인 추론 중 예측이 있는 비율, 감지율 = 액체 화면 영역 안 예측∩GT 0.1% 이상 1회 이상, FPS = 1000/평균 프레임 ms, 1% low = 1000/p99, 지연 = 캡처→표시");
         int warns = 0; var warnRuns = new List<string>(); foreach (var r in records) if (r.InferWarn) { warns++; warnRuns.Add(r.index.ToString()); }
         if (backgroundLoad) md.AppendLine("- **백그라운드 부하 있음(게임 실행 중)** — FPS·지연 수치는 보고서용이 아니라 참고용");
@@ -199,7 +201,7 @@ public sealed class RepeatTestRunner : MonoBehaviour
         public int maxClutter; public bool clutterFixed;
     }
     public const float StuckWindowS = 30f, StuckMinGainPct = 1f, MinInferRatio = 0.9f;
-    public const float MinFreeMemGB = 2.5f, MemWaitMaxS = 600f;
+    public const float MinFreeMemGB = 2.5f, MemWaitMaxS = 1800f;
     public const int FastModeFps = 120;
     /// <summary>반복 테스트 빠른 모드 중(화면 갱신 최소화)</summary>
     public static bool FastModeActive { get; private set; }
@@ -290,7 +292,7 @@ public sealed class RepeatTestRunner : MonoBehaviour
 
             int[] sizes = { 4, 8, 12 };
             var rec = new RunRecord { index = Current, seed = seed, model = Set.model, room = sizes[roomIdx] + "x" + sizes[roomIdx], furniture = furnN, inferTargetHz = Set.inferTargetHz };
-            // 여유 메모리가 기준 아래면 다음 회차 시작 전에 기다림(최대 10분)
+            // 다음 회차 전 여유 메모리가 회복되지 않으면 완료된 회차만 보존한다.
             {
                 float w0 = Time.realtimeSinceStartup;
                 double mem = SystemMemory.AvailableGB();
@@ -302,6 +304,13 @@ public sealed class RepeatTestRunner : MonoBehaviour
                 }
                 rec.memFreeGB = mem; rec.memWaitS = Time.realtimeSinceStartup - w0;
                 if (rec.memWaitS > 1f) Debug.Log("[Repeat] 메모리 대기 " + rec.memWaitS.ToString("F0") + "s (여유 " + mem.ToString("F1") + "GB)");
+                if (stopRequested) break;
+                if (!double.IsNaN(mem) && mem < MinFreeMemGB)
+                {
+                    Set.stopReason = "여유 메모리 2.5GB 미만이 30분 동안 회복되지 않음";
+                    Debug.LogWarning("[Repeat] " + Set.stopReason);
+                    break;
+                }
             }
             Pending = rec;
             if (dash.Scorer != null) { dash.Scorer.writeLogs = s.writeFrameLogs; dash.Scorer.logDir = s.writeFrameLogs ? Set.outDir + "/iter_" + Current.ToString("00") : ""; dash.Scorer.fpDir = Set.outDir + "/fp"; dash.Scorer.fpTag = "iter_" + Current.ToString("00"); }
@@ -502,6 +511,7 @@ public sealed class RepeatTestRunner : MonoBehaviour
         P("inference_target", "\"시뮬레이션 초당 " + Set.inferTargetHz.ToString("F0", CultureInfo.InvariantCulture) + "회(실제 " + (Set.inferTargetHz * Mathf.Clamp(s.timeScale, 1, 4)).ToString("F0", CultureInfo.InvariantCulture) + "회/s)\"");
         P("fast_mode", s.fastMode ? "true" : "false");
         P("min_free_mem_gb", MinFreeMemGB.ToString(CultureInfo.InvariantCulture));
+        P("mem_wait_max_s", MemWaitMaxS.ToString(CultureInfo.InvariantCulture));
         P("background_load", s.backgroundLoad ? "\"백그라운드 부하 있음(게임 실행 중) — FPS·지연은 참고용\"" : "\"없음\"", true);
         sb.Append("}\n");
         File.WriteAllText(Path.Combine(Set.outDir, "config.json"), sb.ToString(), new UTF8Encoding(false));
