@@ -1,0 +1,17 @@
+{
+ "source": "Poly Haven",
+ "id": "lemon",
+ "name": "Lemon",
+ "url": "https://polyhaven.com/a/lemon",
+ "license": "CC0 1.0",
+ "authors": [
+  "Kuutti Siitonen"
+ ],
+ "dimensions_mm": [
+  68.68193298578262,
+  68.2600848376751,
+  95.36931291222572
+ ],
+ "md5_ok": true,
+ "resolution": "2k"
+}

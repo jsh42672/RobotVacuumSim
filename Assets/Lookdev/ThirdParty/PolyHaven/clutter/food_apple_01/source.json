@@ -1,0 +1,17 @@
+{
+ "source": "Poly Haven",
+ "id": "food_apple_01",
+ "name": "Food Apple 01",
+ "url": "https://polyhaven.com/a/food_apple_01",
+ "license": "CC0 1.0",
+ "authors": [
+  "Oliver Harries"
+ ],
+ "dimensions_mm": [
+  97.56118059158325,
+  95.90170904994011,
+  85.38994403897959
+ ],
+ "md5_ok": true,
+ "resolution": "2k"
+}

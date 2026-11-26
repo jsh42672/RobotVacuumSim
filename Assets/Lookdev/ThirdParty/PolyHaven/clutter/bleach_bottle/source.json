@@ -1,0 +1,17 @@
+{
+ "source": "Poly Haven",
+ "id": "bleach_bottle",
+ "name": "Bleach Bottle",
+ "url": "https://polyhaven.com/a/bleach_bottle",
+ "license": "CC0 1.0",
+ "authors": [
+  "James Ray Cock"
+ ],
+ "dimensions_mm": [
+  88.39113637804985,
+  61.21089309453964,
+  293.7394976615906
+ ],
+ "md5_ok": true,
+ "resolution": "2k"
+}

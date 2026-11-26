@@ -1,0 +1,17 @@
+{
+ "source": "Poly Haven",
+ "id": "rubber_duck_toy",
+ "name": "Rubber Duck Toy",
+ "url": "https://polyhaven.com/a/rubber_duck_toy",
+ "license": "CC0 1.0",
+ "authors": [
+  "Plat251"
+ ],
+ "dimensions_mm": [
+  213.5048285126686,
+  300.00218749046326,
+  285.52286326885223
+ ],
+ "md5_ok": true,
+ "resolution": "2k"
+}

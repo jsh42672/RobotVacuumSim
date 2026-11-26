@@ -198,6 +198,92 @@ public class BasicRobotNavMovement : MonoBehaviour
     public bool IsInProximityPause => _isProximitySlowdown || _proximityPauseTimer > 0f;
     public bool IsInProximityFullStop => _proximityPauseTimer > 0f;
     public GameObject CurrentProximityLiquid => _activeProximityLiquid;
+    /// <summary>지그재그 경로 계획이 끝났는지(마무리 단계 판단용)</summary>
+    public bool IsSweepPlanComplete => _boustrophedonCompleteReported || (_boustrophedonNav != null && _boustrophedonNav.IsPlanComplete);
+    /// <summary>마무리 단계 목적지(안 간 칸)로 가는 중</summary>
+    public bool IsFinishTargetActive => _finishTargetActive;
+    bool _finishTargetActive;
+    Vector3 _finishTarget;
+
+    /// <summary>마무리 단계: 안 간 도달 가능 칸으로 이동. 경로가 완전하지 않으면 false</summary>
+    public bool GoToFinishTarget(Vector3 target)
+    {
+        if (liquidCurrentlyDetected || _isBackingUp || !TryEnsureAgentOnNavMesh()) return false;
+        var path = new NavMeshPath();
+        if (!agent.CalculatePath(target, path) || path.status != NavMeshPathStatus.PathComplete) return false;
+        state = RobotState.Exploring;
+        _resumeCurrentRowAfterEscape = false;
+        agent.speed = moveSpeed;
+        agent.isStopped = false;
+        agent.stoppingDistance = 0.1f;
+        agent.SetPath(path);
+        lastDestination = target; sameDestinationTimer = 0f;
+        _finishTarget = target; _finishTargetActive = true;
+        stuckTimer = 0f; _watchdogStuckTimer = 0f;
+        return true;
+    }
+
+    public void CancelFinishTarget() { _finishTargetActive = false; }
+
+    // ── 예측 기반 판단(PredictionDecisionController 가 호출): 예측 바닥점으로 감속 접근 → 정지 재관찰 → 확정/취소 ──
+    bool _predApproach, _predHold;
+    public bool IsPredictionApproachActive => _predApproach;
+
+    /// <summary>예측 바닥점 p 로 감속 접근 시작</summary>
+    public bool BeginPredictionApproach(Vector3 p)
+    {
+        if (liquidCurrentlyDetected || _isBackingUp || state == RobotState.Detection || state == RobotState.Action || !TryEnsureAgentOnNavMesh()) return false;
+        _predApproach = true; _predHold = false;
+        _finishTargetActive = false; _resumeCurrentRowAfterEscape = false;
+        state = RobotState.Exploring;
+        agent.speed = Mathf.Max(0.01f, moveSpeed * proximitySlowdownFactor);
+        agent.stoppingDistance = 0.3f;
+        agent.isStopped = false;
+        UpdatePredictionTarget(p);
+        stuckTimer = 0f; _watchdogStuckTimer = 0f;
+        return true;
+    }
+
+    public void UpdatePredictionTarget(Vector3 p)
+    {
+        if (!_predApproach || _predHold || agent == null || !agent.isOnNavMesh) return;
+        if (NavMesh.SamplePosition(p, out NavMeshHit hit, 0.6f, NavMesh.AllAreas)) agent.SetDestination(hit.position);
+    }
+
+    /// <summary>재관찰 정지</summary>
+    public void HoldForObservation()
+    {
+        if (!_predApproach || agent == null || !agent.isOnNavMesh) return;
+        _predHold = true;
+        agent.isStopped = true; agent.ResetPath(); agent.velocity = Vector3.zero;
+    }
+
+    /// <summary>예측 확정: 감지 정지(실제 액체 오브젝트와 무관). 이후 흐름은 정답 기반 확정과 같음(0.5s 감지 + 정지 후 자동 재개)</summary>
+    public void ConfirmPredictedDetection(Vector3 p, float confidence)
+    {
+        _predApproach = false; _predHold = false;
+        _currentDetectedLiquid = null;
+        state = RobotState.Detection;
+        liquidCurrentlyDetected = true;
+        _stateTimer = 0.5f;
+        DetectionEventCount++;
+        if (agent != null && agent.enabled && agent.isOnNavMesh) { agent.isStopped = true; agent.ResetPath(); agent.speed = moveSpeed; }
+        Debug.Log($"[Robot] 예측 탐지 확정 @ ({p.x:F2}, {p.z:F2}) 신뢰도 {confidence:F2}");
+        if (autoResumeAfterLiquidDetection) StartResumeAfterLiquidDetectionTimer();
+    }
+
+    /// <summary>접근 취소: 정상 속도로 경로 복귀</summary>
+    public void CancelPredictionApproach()
+    {
+        if (!_predApproach) return;
+        _predApproach = false; _predHold = false;
+        if (agent == null || !agent.enabled || !agent.isOnNavMesh) return;
+        agent.speed = moveSpeed;
+        agent.isStopped = false;
+        agent.stoppingDistance = GetBoustrophedonReachedDistance();
+        if (!TrySetCurrentBoustrophedonWaypoint()) SetRandomDestination();
+    }
+
     public bool HasCompletedExploration => _boustrophedonCompleteReported && state == RobotState.Idle && !liquidCurrentlyDetected;
     public string CurrentStateLabel => state.ToString();
     public bool IsWaitingForDetectionContinue => liquidCurrentlyDetected && (state == RobotState.Detection || state == RobotState.Action);
@@ -507,7 +593,7 @@ public class BasicRobotNavMovement : MonoBehaviour
 
     void UpdateExploringWatchdog()
     {
-        if (_isBackingUp || _isObstacleCooldown || _isProximitySlowdown || _proximityPauseTimer > 0f) {
+        if (_isBackingUp || _isObstacleCooldown || _isProximitySlowdown || _proximityPauseTimer > 0f || _predApproach) {
             _watchdogStuckTimer = 0f;
             stuckTimer = 0f;
             return;
@@ -555,6 +641,7 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         state = RobotState.Exploring;
         liquidCurrentlyDetected = false;
+        _predApproach = false; _predHold = false;
         _proximityPauseTimer = 0f;
         _isProximitySlowdown = false;
         _proximitySlowdownElapsed = 0f;
@@ -576,6 +663,10 @@ public class BasicRobotNavMovement : MonoBehaviour
     {
         if (state != RobotState.Exploring) {
             return;
+        }
+
+        if (_predApproach) {
+            return;   // 예측 기반 접근·재관찰 중: 이동은 PredictionDecisionController 가 정함
         }
 
         if (!TryEnsureAgentOnNavMesh()) {
@@ -637,6 +728,10 @@ public class BasicRobotNavMovement : MonoBehaviour
         }
 
         if (ShouldAdvanceBoustrophedonWaypointNow()) {
+            if (_finishTargetActive) {
+                _finishTargetActive = false;
+                return;
+            }
             if (_resumeCurrentRowAfterEscape) {
                 _resumeCurrentRowAfterEscape = false;
                 Debug.Log("[Robot] Watchdog escape, resuming current row");
@@ -678,7 +773,7 @@ public class BasicRobotNavMovement : MonoBehaviour
                 if (distance < MIN_DESTINATION_DISTANCE && _skipCount < MAX_SKIPS) {
                     _skipCount++;
                     Debug.Log($"[Robot] Coverage destination too close, skipping: {destination}");
-                    coverageTracker.ForceMarkVisited(destination);
+                    coverageTracker.MarkUnreachable(destination);
                     SetRandomDestination();
                     return;
                 }
@@ -694,7 +789,7 @@ public class BasicRobotNavMovement : MonoBehaviour
                     }
 
                     Debug.LogWarning($"[Robot] Unreachable cell, skipping: {destination}");
-                    coverageTracker.ForceMarkVisited(destination);
+                    coverageTracker.MarkUnreachable(destination);
                     sameDestinationTimer = 0f;
                 }
                 else {
@@ -707,7 +802,7 @@ public class BasicRobotNavMovement : MonoBehaviour
                         return;
                     }
 
-                    coverageTracker.ForceMarkVisited(destination);
+                    coverageTracker.MarkUnreachable(destination);
                 }
             }
         }
@@ -1179,7 +1274,7 @@ public class BasicRobotNavMovement : MonoBehaviour
         _isObstacleCooldown = false;
         _backupTimer = 0f;
         _backupDurationOverride = backupDistance / Mathf.Max(0.05f, backupSpeed) + 0.15f;
-        _recoveryPending = true; _recoveryTarget = target;
+        _recoveryPending = true; _recoveryTarget = target; _finishTargetActive = false;
         stuckTimer = 0f; _watchdogStuckTimer = 0f;
         Debug.Log($"[Robot] 갇힘 복구: {backupDistance:F1}m 후진 → {(target.HasValue ? target.Value.ToString("F2") : "임의 탈출")}");
         return true;
@@ -1266,6 +1361,10 @@ public class BasicRobotNavMovement : MonoBehaviour
 
         _isObstacleCooldown = true;
         _obstacleCooldownTimer = 0f;
+        if (_finishTargetActive && NavMesh.SamplePosition(_finishTarget, out NavMeshHit fh, 0.5f, NavMesh.AllAreas)) {
+            agent.SetDestination(fh.position);
+            return;
+        }
         bool set = TrySetCurrentBoustrophedonWaypoint();
         if (!set) {
             SetRandomDestination();

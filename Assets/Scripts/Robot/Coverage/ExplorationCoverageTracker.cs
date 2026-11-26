@@ -32,6 +32,11 @@ public class ExplorationCoverageTracker : MonoBehaviour
 
     private readonly HashSet<Vector2Int> _visitedCells = new HashSet<Vector2Int>();
     private readonly HashSet<Vector2Int> _validCells = new HashSet<Vector2Int>();
+    // 경로로 못 간 칸: 목적지 후보에서만 빼고 방문으로 세지 않음(예전 ForceMarkVisited 는 순회율을 부풀렸음)
+    private readonly HashSet<Vector2Int> _skipCells = new HashSet<Vector2Int>();
+    public int ValidCellCount => _totalCells;
+    public int VisitedCellCount => _visitedCells.Count;
+    public int SkippedCellCount => _skipCells.Count;
     private int _totalCells;
     private float _logTimer;
 
@@ -165,9 +170,46 @@ public class ExplorationCoverageTracker : MonoBehaviour
         if (verboseLog) Debug.Log($"[Coverage] {_visitedCells.Count}/{_totalCells} cells ({percent:F1}%) explored.");
     }
 
+    /// <summary>경로로 갈 수 없었던 칸: 목적지 후보에서 뺌(방문으로 세지 않음)</summary>
+    public void MarkUnreachable(Vector3 worldPosition)
+    {
+        Vector2Int cell = WorldToCell(worldPosition);
+        if (_validCells.Contains(cell)) _skipCells.Add(cell);
+    }
+
+    /// <summary>
+    /// 도달 가능 칸 다시 계산: 바닥 칸 중 NavMesh 위이고 장애물에 막히지 않으며 from 에서 경로가 완전히 이어지는 칸만 남김
+    /// (가구 NavMeshObstacle 구멍이 반영된 뒤 호출). 이미 방문한 칸은 남는 칸만 유지
+    /// </summary>
+    public int RecomputeReachable(Vector3 from)
+    {
+        DetectRoomBounds();
+        CalculateTotalCells();
+        if (!NavMesh.SamplePosition(from, out NavMeshHit start, 1f, NavMesh.AllAreas)) return _totalCells;
+        float safeCellSize = Mathf.Max(0.01f, cellSize);
+        var path = new NavMeshPath();
+        var keep = new List<Vector2Int>();
+        foreach (Vector2Int cell in _validCells) {
+            if (NavMesh.SamplePosition(CellToWorld(cell), out NavMeshHit hit, safeCellSize, NavMesh.AllAreas)
+                && NavMesh.CalculatePath(start.position, hit.position, NavMesh.AllAreas, path)
+                && path.status == NavMeshPathStatus.PathComplete) {
+                keep.Add(cell);
+            }
+        }
+        int before = _validCells.Count;
+        _validCells.Clear();
+        foreach (var c in keep) _validCells.Add(c);
+        _visitedCells.IntersectWith(_validCells);
+        _skipCells.Clear();
+        _totalCells = _validCells.Count;
+        Debug.Log($"[Coverage] 도달 가능 칸 {_totalCells}/{before} (경로로 못 가는 칸 제외)");
+        return _totalCells;
+    }
+
     public void ResetCoverage()
     {
         _visitedCells.Clear();
+        _skipCells.Clear();
         CalculateTotalCells();
         Debug.Log("[Coverage] Reset.");
     }
@@ -190,7 +232,7 @@ public class ExplorationCoverageTracker : MonoBehaviour
         List<(float distance, Vector3 position)> candidates = new List<(float distance, Vector3 position)>();
 
         foreach (Vector2Int cell in _validCells) {
-            if (_visitedCells.Contains(cell)) {
+            if (_visitedCells.Contains(cell) || _skipCells.Contains(cell)) {
                 continue;
             }
 

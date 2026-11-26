@@ -15627,6 +15627,7 @@ MonoBehaviour:
   roomSizeManager: {fileID: 8482485608341180552}
   roomMargin: 1.5
   manualRenderHz: 0
+  hideInRender: []
 --- !u!114 &1038212643
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -21858,9 +21859,17 @@ MonoBehaviour:
   repeatRandomNegatives: 1
   repeatMaxNegatives: 3
   repeatTimeLimitSeconds: 300
+  repeatTimeLimitByRoom: 1
   repeatRandomFurniture: 0
+  temporalFilterEnabled: 1
+  repeatFastMode: 0
+  repeatBackgroundLoad: 0
+  repeatFilterBoth: 0
+  liquidOnEarlyPathOnly: 0
+  decisionByPrediction: 1
   repeatMaxFurniture: 3
   repeatWriteFrameLogs: 0
+  repeatTimeScale: 1
   configuredInferenceRate: 30
   batchLightIntensityMin01: 0.35
   batchLightIntensityMax01: 0.75
@@ -33364,24 +33373,24 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: furniturePrefabs.Array.size
-      value: 9
+      value: 6
       objectReference: {fileID: 0}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[2]'
       value: 
-      objectReference: {fileID: 7984564215093678724, guid: 4f179cec6e36f35469eb8b9e501188b8, type: 3}
+      objectReference: {fileID: 7346007570198747666, guid: 1a88056c9d2d234458a3f9e421103eda, type: 3}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[3]'
       value: 
-      objectReference: {fileID: 7346007570198747666, guid: 1a88056c9d2d234458a3f9e421103eda, type: 3}
+      objectReference: {fileID: 7331194900767779465, guid: 28cb9be7518e3354ea1b5e0ff9a68080, type: 3}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[4]'
       value: 
-      objectReference: {fileID: 7797279479165541700, guid: baf84e6fa2cc1af47a4c4127ce6665e1, type: 3}
+      objectReference: {fileID: 5496135824365398518, guid: e2b02760f8163194caaeddd9f03c29fd, type: 3}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[5]'
       value: 
-      objectReference: {fileID: 6821005598628444235, guid: eef2d1c06fa27f14c9e0b099cf050610, type: 3}
+      objectReference: {fileID: 153652734267166663, guid: 33aff573cf0ad1145b3221346230c8ed, type: 3}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[6]'
       value: 

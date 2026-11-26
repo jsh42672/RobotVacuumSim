@@ -1,0 +1,17 @@
+{
+ "source": "Poly Haven",
+ "id": "can_rusted",
+ "name": "Can Rusted",
+ "url": "https://polyhaven.com/a/can_rusted",
+ "license": "CC0 1.0",
+ "authors": [
+  "Rahul Chaudhary"
+ ],
+ "dimensions_mm": [
+  124.53292682766914,
+  124.67572093009949,
+  151.37778513599187
+ ],
+ "md5_ok": true,
+ "resolution": "2k"
+}

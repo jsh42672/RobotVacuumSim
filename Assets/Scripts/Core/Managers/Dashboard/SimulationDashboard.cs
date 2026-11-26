@@ -211,6 +211,7 @@ public class SimulationDashboard : MonoBehaviour
         if (Scorer == null) Scorer = GetComponent<LiveGtScorer>() ?? gameObject.AddComponent<LiveGtScorer>();
         if (Runner == null) Runner = GetComponent<RepeatTestRunner>() ?? gameObject.AddComponent<RepeatTestRunner>();
         if (TemporalLiquidFilter.Instance == null) { if (GetComponent<TemporalLiquidFilter>() == null) gameObject.AddComponent<TemporalLiquidFilter>(); }
+        if (PredictionDecisionController.Instance == null) { if (GetComponent<PredictionDecisionController>() == null) gameObject.AddComponent<PredictionDecisionController>(); }
     }
 
     public string CurrentModelName()
@@ -220,7 +221,7 @@ public class SimulationDashboard : MonoBehaviour
     }
 
     public bool IsExplorationComplete() =>
-        ResolveCoverage01() >= 0.95f || (robotMovement != null && robotMovement.HasCompletedExploration);
+        ResolveCoverage01() >= 0.98f || (robotMovement != null && robotMovement.HasCompletedExploration);
 
     public float CoveragePercent() => ResolveCoverage01() * 100f;
 
@@ -240,7 +241,7 @@ public class SimulationDashboard : MonoBehaviour
             simulationPanel?.ClearLog();
             var s = new RepeatTestRunner.Settings {
                 count = setupPanel.configuredIterations, baseSeed = setupPanel.repeatBaseSeed, randomRoom = setupPanel.repeatRandomRoom,
-                randomNegatives = setupPanel.repeatRandomNegatives, maxNegatives = setupPanel.repeatMaxNegatives, timeLimit = setupPanel.repeatTimeLimitSeconds, timeLimitByRoom = setupPanel.repeatTimeLimitByRoom, fastMode = setupPanel.repeatFastMode, backgroundLoad = setupPanel.repeatBackgroundLoad,
+                randomNegatives = setupPanel.repeatRandomNegatives, maxNegatives = setupPanel.repeatMaxNegatives, timeLimit = setupPanel.repeatTimeLimitSeconds, timeLimitByRoom = setupPanel.repeatTimeLimitByRoom, fastMode = setupPanel.repeatFastMode, maxClutter = setupPanel.repeatMaxClutter, clutterFixed = setupPanel.repeatClutterFixed, backgroundLoad = setupPanel.repeatBackgroundLoad,
                 randomFurniture = setupPanel.repeatRandomFurniture, maxFurniture = setupPanel.repeatMaxFurniture, writeFrameLogs = setupPanel.repeatWriteFrameLogs, timeScale = setupPanel.repeatTimeScale };
             CurrentRunSet = null;
             Debug.Log($"[Dashboard] 반복 테스트 시작 N={s.count} seed={s.baseSeed} roomRandom={s.randomRoom} neg={s.randomNegatives}");
@@ -293,15 +294,28 @@ public class SimulationDashboard : MonoBehaviour
         if (simulationManager != null) simulationManager.scenarioSeed = seed;
         PrepareSimulationLogSession();
         Debug.Log($"[Dashboard] 회차 시작 seed={seed}");
+        // 액체를 지그재그 경로 전체에 고르게(예전: 로봇 시작 기준 앞쪽 35% 우선)
+        var lm = FindAnyObjectByType<LiquidManager>();
+        if (lm != null) lm.preferEarlyNavPathCandidates = !setupPanel.liquidOnEarlyPathOnly;
         yield return StartCoroutine(StartSimulationAsync(scenarioReady));
+        StartCoroutine(RecomputeReachableLater());
         Scorer.lightingLabel = setupPanel.ResolveLightingLabel();
         if (segmentationDetector != null && robotDownCamera != null) Scorer.Begin(segmentationDetector, robotDownCamera, robotMovement);
+        if (PredictionDecisionController.Instance != null) PredictionDecisionController.Instance.Begin(this, setupPanel.decisionByPrediction);
         simulationPanel?.AddLog(IsRepeatRunning ? $"회차 {Runner.Current}/{Runner.Total} 시작 (시드 {seed})" : $"시뮬레이션 시작 (시드 {seed})");
+    }
+
+    // 가구 NavMeshObstacle 구멍(정지 후 0.5초)이 반영된 뒤 도달 가능 칸 다시 계산
+    IEnumerator RecomputeReachableLater()
+    {
+        yield return new WaitForSecondsRealtime(1.0f);
+        if (coverageTracker != null && robotMovement != null) coverageTracker.RecomputeReachable(robotMovement.transform.position);
     }
 
     /// <summary>회차 끝: 로봇 정지·추론 끔·누적 초기화(페이지·로그는 그대로)</summary>
     public void EndIteration()
     {
+        if (PredictionDecisionController.Instance != null) PredictionDecisionController.Instance.End();
         Time.timeScale = 1f;
         if (robotMovement != null) robotMovement.ForceStop();
         if (coverageTracker != null) coverageTracker.ResetCoverage();
@@ -631,7 +645,7 @@ public class SimulationDashboard : MonoBehaviour
     DashboardStage ResolveStage()
     {
         if (robotMovement != null && robotMovement.IsLiquidCurrentlyDetected) return DashboardStage.Detection;
-        bool done = (runStarted && ResolveCoverage01() >= 0.95f)
+        bool done = (runStarted && ResolveCoverage01() >= 0.98f)
                  || (runStarted && robotMovement != null && robotMovement.HasCompletedExploration);
         if (done) return DashboardStage.Complete;
         if (runStarted && Mathf.Approximately(Time.timeScale, 0f)) return DashboardStage.Paused;

@@ -11,10 +11,16 @@ public sealed class RunRecord
 {
     public int index, seed, furniture, liquidCount, water, cola, negCount;
     public string model = "", room = "", floor = "", negKinds = "", endReason = "";
+    /// <summary>바닥 잡동사니(Poly Haven 실물 모델) 수·종류·위치</summary>
+    public int clutterCount; public string clutterKinds = "", clutterPos = "";
     public string robotStart = "", liquidPos = "", negPos = "";
     public float coverage;
     /// <summary>회차 시간 제한(시뮬 s), 갇힘 복구 시도 수, 감지 후 정지(감지 정지 + 근접 완전 정지)에 쓴 시뮬 초, 준비 시도 수</summary>
     public float timeLimitS, detectStopS; public int recoveries, setupTries = 1;
+    /// <summary>도달 가능 칸 수(가구 제외, NavMesh 경로 기준), 마무리 단계 목적지 수, 마무리 단계 시작(시뮬 s, -1 = 없음)</summary>
+    public int reachableCells, finishTargets; public float finishStartS = -1f;
+    /// <summary>판단 방식: prediction(모델 예측) / gt(정답 위치 근접, 이전 방식)</summary>
+    public string decisionMode = "";
     public double DetectStopRatio => m != null && m.simDurationS > 0 ? detectStopS / m.simDurationS : double.NaN;
     public LiveGtScorer.Metrics m = new LiveGtScorer.Metrics();
 
@@ -52,7 +58,7 @@ public sealed class RunSet
         return dir.Replace('\\', '/');
     }
 
-    public const string Header = "run,seed,model,room,floor,furniture,liquids,water,cola,neg_count,neg_kinds,iou,iou_median,precision,recall,detect_rate,liquids_detected,fp_rate,fp_count,empty_infer,visible_infer,inferences,first_detect_s,fps,fps_low1,infer_per_s,latency_ms,latency_p95_ms,coverage,duration_s,end_reason,detect_rate_seen,liquids_seen,liquids_seen_detected,stuck,time_scale,sim_duration_s,infer_per_sim_s,latency_sim_ms,infer_warn,filter_on,iou_f,fp_rate_f,first_detect_f_s,first_detect_delay_f_s,fp_event_rate,fp_event_rate_f,fp_events,fp_saved,time_limit_s,recoveries,detect_stop_s,detect_stop_ratio,setup_tries,infer_target_hz,infer_target_ratio,mem_free_gb,mem_wait_s";
+    public const string Header = "run,seed,model,room,floor,furniture,liquids,water,cola,neg_count,neg_kinds,iou,iou_median,precision,recall,detect_rate,liquids_detected,fp_rate,fp_count,empty_infer,visible_infer,inferences,first_detect_s,fps,fps_low1,infer_per_s,latency_ms,latency_p95_ms,coverage,duration_s,end_reason,detect_rate_seen,liquids_seen,liquids_seen_detected,stuck,time_scale,sim_duration_s,infer_per_sim_s,latency_sim_ms,infer_warn,filter_on,iou_f,fp_rate_f,first_detect_f_s,first_detect_delay_f_s,fp_event_rate,fp_event_rate_f,fp_events,fp_saved,time_limit_s,recoveries,detect_stop_s,detect_stop_ratio,setup_tries,infer_target_hz,infer_target_ratio,mem_free_gb,mem_wait_s,reachable_cells,finish_targets,finish_start_s,decision_mode,confirms_correct,confirms_false,confirmed_liquids,confirmed_liquid_rate,false_stop_s,correct_stop_s,approach_cancels,cancel_time_s,clutter_count,clutter_kinds";
 
     public static string Row(RunRecord r)
     {
@@ -64,14 +70,15 @@ public sealed class RunSet
                D(m.timeScale, "F2") + "," + D(m.simDurationS, "F1") + "," + D(m.inferPerSimSec, "F2") + "," + D(m.latencySimMean, "F1") + "," + (r.InferWarn ? 1 : 0) + "," +
                (m.filterOn ? 1 : 0) + "," + D(m.iouMeanF) + "," + D(m.fpRateF) + "," + D(m.firstDetectSF, "F2") + "," + D(m.FirstDetectDelayF, "F2") + "," + D(m.fpEventRate) + "," + D(m.fpEventRateF) + "," + m.fpEvents + "," + m.fpSaved + "," +
                D(r.timeLimitS, "F0") + "," + r.recoveries + "," + D(r.detectStopS, "F1") + "," + D(r.DetectStopRatio, "F3") + "," + r.setupTries + "," +
-               D(r.inferTargetHz, "F0") + "," + D(r.InferTargetRatio, "F3") + "," + D(r.memFreeGB, "F1") + "," + D(r.memWaitS, "F0");
+               D(r.inferTargetHz, "F0") + "," + D(r.InferTargetRatio, "F3") + "," + D(r.memFreeGB, "F1") + "," + D(r.memWaitS, "F0") + "," + r.reachableCells + "," + r.finishTargets + "," + D(r.finishStartS, "F1") + "," +
+               r.decisionMode + "," + m.confirmsCorrect + "," + m.confirmsFalse + "," + m.confirmedLiquids + "," + D(m.ConfirmedLiquidRate, "F3") + "," + D(m.falseStopS, "F1") + "," + D(m.correctStopS, "F1") + "," + m.approachCancels + "," + D(m.cancelTimeS, "F1") + "," + r.clutterCount + "," + Q(r.clutterKinds);
     }
 
     public void Begin()
     {
         outDir = NewOutDir(); startedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
         File.WriteAllText(Path.Combine(outDir, "runs.csv"), Header + "\n", new UTF8Encoding(false));
-        File.WriteAllText(Path.Combine(outDir, "conditions.csv"), "run,seed,room,floor,robot_start,liquids,negatives\n", new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(outDir, "conditions.csv"), "run,seed,room,floor,robot_start,liquids,negatives,clutter\n", new UTF8Encoding(false));
     }
 
     public void Append(RunRecord r)
@@ -79,7 +86,7 @@ public sealed class RunSet
         records.Add(r);
         if (string.IsNullOrEmpty(outDir)) return;
         File.AppendAllText(Path.Combine(outDir, "runs.csv"), Row(r) + "\n", new UTF8Encoding(false));
-        File.AppendAllText(Path.Combine(outDir, "conditions.csv"), r.index + "," + r.seed + "," + r.room + "," + Q(r.floor) + "," + Q(r.robotStart) + "," + Q(r.liquidPos) + "," + Q(r.negPos) + "\n", new UTF8Encoding(false));
+        File.AppendAllText(Path.Combine(outDir, "conditions.csv"), r.index + "," + r.seed + "," + r.room + "," + Q(r.floor) + "," + Q(r.robotStart) + "," + Q(r.liquidPos) + "," + Q(r.negPos) + "," + Q(r.clutterPos) + "\n", new UTF8Encoding(false));
     }
 
     public struct Stat { public double mean, std, min, max; public int n; }
@@ -116,6 +123,12 @@ public sealed class RunSet
         ("sim_duration_s", "회차 시간(시뮬 s)", r => r.m.simDurationS, false),
         ("detect_stop_ratio", "감지 후 정지 시간 비율", r => r.DetectStopRatio, true),
         ("recoveries", "갇힘 복구 시도", r => r.recoveries, false),
+        ("confirms_correct", "맞은 확정(회)", r => r.m.confirmsCorrect, false),
+        ("confirms_false", "틀린 확정(회)", r => r.m.confirmsFalse, false),
+        ("confirmed_liquid_rate", "확정으로 찾은 액체 비율", r => r.m.ConfirmedLiquidRate, true),
+        ("false_stop_s", "틀린 확정 정지(시뮬 s)", r => r.m.falseStopS, false),
+        ("approach_cancels", "접근 후 취소(회)", r => r.m.approachCancels, false),
+        ("cancel_time_s", "취소에 쓴 시간(시뮬 s)", r => r.m.cancelTimeS, false),
         ("iou_f", "IoU(필터)", r => r.m.iouMeanF, false),
         ("fp_rate_f", "오탐률(필터)", r => r.m.fpRateF, true),
         ("first_detect_f_s", "첫 감지(필터, s)", r => r.m.firstDetectSF, false),
@@ -140,6 +153,8 @@ public sealed class RunSet
         if (backgroundLoad) md.AppendLine("- **백그라운드 부하 있음(게임 실행 중)** — FPS·지연 수치는 보고서용이 아니라 참고용");
         md.AppendLine("- 배속 " + timeScale + "x (Time.timeScale, 로봇 속도 그대로)" + (fastMode ? " · **빠른 모드**(탑뷰 렌더 끔, 화면 글자 1초 간격, 프레임 상한 " + RepeatTestRunner.FastModeFps + ")" : " · 일반 모드") + ". 회차 시간·갇힘 판정·첫 감지는 시뮬레이션 초. 추론 목표 = 시뮬레이션 초당 " + inferTargetHz.ToString("F0", CI) + "회(실제 " + (inferTargetHz * timeScale).ToString("F0", CI) + "회/s). **목표의 " + (RepeatTestRunner.MinInferRatio * 100).ToString("F0", CI) + "% 미만 경고 " + warns + "회**" + (warns > 0 ? " (회차 " + string.Join(", ", warnRuns) + ")" : ""));
         if (editorPauses > 0) md.AppendLine("- 에디터 일시정지(콘솔 Error Pause 등) " + editorPauses + "회 → 자동으로 다시 진행");
+        md.AppendLine("- 로봇 판단: " + (records.Count > 0 && records[0].decisionMode == "prediction" ? "**모델 예측 기반**(필터 확정 감지 → 바닥 투영점 접근 0.45m → 다음 추론 3회 중 2회가 0.3m 이내면 탐지 확정, 정답은 채점에만 사용)" : "정답 위치 기반 근접(이전 방식)") +
+                      ". 맞은 확정 = 확정에 쓴 추론의 예측이 정답 액체와 화면 0.1% 이상 겹침, 틀린 확정 = 그 밖(오탐으로 멈춤)");
         md.AppendLine("- 감지율 두 가지: 전체 액체 기준 / 로봇 카메라 시야에 든 액체 기준(그 액체 GT 가 화면 0.25% 이상인 추론이 1회 이상)");
         var scg = UnityEngine.Object.FindAnyObjectByType<LiveGtScorer>();
         md.AppendLine(scg != null && scg.occludeGt ? "- GT 는 가구·헷갈리는 물체에 가려진 액체 픽셀을 뺌(깊이 비교)" : "- GT 는 가구 가림을 반영하지 않음(가구 수는 runs.csv 에 기록)");
@@ -148,8 +163,8 @@ public sealed class RunSet
         md.AppendLine("- 오탐 사건(fp_event_rate) = 예측 면적 0.25% 이상이면서 GT 0 이거나 예측의 50% 이상이 GT 밖인 추론 / 채점된 추론. 이미지 fp/ (회차당 최대 " + LiveGtScorer.MaxFpPerRun + "장), 기록 fp/fp_log.csv");
         var stuckRuns = new List<string>(); foreach (var r in records) if (r.Stuck) stuckRuns.Add(r.index + "(시드 " + r.seed + ")");
         int ends(string e) { int n = 0; foreach (var r in records) if (r.endReason == e) n++; return n; }
-        md.AppendLine("- 종료 사유: 순회 완료(95%) " + ends("coverage") + " · 시간 제한 " + ends("time_limit") + " · **갇힘 " + StuckCount + "**" + (stuckRuns.Count > 0 ? " (" + string.Join(", ", stuckRuns) + ")" : "") + " · 준비 실패 " + ends("setup_fail") + " · 중단 " + ends("stopped") +
-                      " — 시간 제한 = 방 크기 비례(4x4 150s · 8x8 300s · 12x12 600s, 시뮬) 또는 설정값. 갇힘 = 30초 동안 순회율 증가 1%p 미만(또는 경로 계획 끝, 95% 미만) → 0.3m 후진 + 가장 가까운 안 간 칸으로 재계획 최대 2번(각 15초 확인) 후에도 진전 없음");
+        md.AppendLine("- 종료 사유: 순회 완료(도달 가능 칸 98%) " + ends("coverage") + " · 시간 제한 " + ends("time_limit") + " · **갇힘 " + StuckCount + "**" + (stuckRuns.Count > 0 ? " (" + string.Join(", ", stuckRuns) + ")" : "") + " · 준비 실패 " + ends("setup_fail") + " · 중단 " + ends("stopped") +
+                      " — 순회율 = NavMesh 경로로 갈 수 있는 바닥 칸(0.25m, 가구 제외) 중 방문 비율. 지그재그가 끝나면 안 간 칸을 가까운 순서로 방문(마무리 단계). 시간 제한(안전장치) = 4x4 300s · 8x8 900s · 12x12 1800s(시뮬) 또는 설정값. 갇힘 = 30초 동안 순회율 증가 1%p 미만(마무리 단계는 칸 3개 미만) → 0.3m 후진 + 가장 가까운 안 간 칸 재계획 최대 2번(각 15초 확인) 후에도 진전 없음");
         md.AppendLine();
         md.AppendLine("| 지표 | 전체: 평균 ± 표준편차 | 최소 | 최대 | n | 갇힘 제외: 평균 ± 표준편차 | n |");
         md.AppendLine("|---|---|---|---|---|---|---|");
@@ -180,16 +195,18 @@ public sealed class RepeatTestRunner : MonoBehaviour
     public struct Settings
     {
         public int count, baseSeed, maxNegatives, maxFurniture, timeScale; public bool randomRoom, randomNegatives, randomFurniture, writeFrameLogs, timeLimitByRoom, fastMode, backgroundLoad; public float timeLimit;
+        /// <summary>바닥 잡동사니 최대 수(0 = 없음, 회차마다 0~N 랜덤)</summary>
+        public int maxClutter; public bool clutterFixed;
     }
     public const float StuckWindowS = 30f, StuckMinGainPct = 1f, MinInferRatio = 0.9f;
     public const float MinFreeMemGB = 2.5f, MemWaitMaxS = 600f;
     public const int FastModeFps = 120;
     /// <summary>반복 테스트 빠른 모드 중(화면 갱신 최소화)</summary>
     public static bool FastModeActive { get; private set; }
-    public const float SetupTimeoutS = 60f, CoverageDonePct = 95f, RecoveryCheckS = 15f, RecoveryBackupM = 0.3f;
+    public const float SetupTimeoutS = 60f, CoverageDonePct = 98f, RecoveryCheckS = 15f, RecoveryBackupM = 0.3f, FinishTargetTimeoutS = 25f;
     public const int MaxRecoveries = 2;
-    /// <summary>회차 시간 제한(시뮬레이션 초): 4x4 150 · 8x8 300 · 12x12 600</summary>
-    public static float RoomTimeLimit(int size) => size <= 4 ? 150f : size <= 8 ? 300f : 600f;
+    /// <summary>회차 시간 제한(시뮬레이션 초, 안전장치): 4x4 300 · 8x8 900 · 12x12 1800</summary>
+    public static float RoomTimeLimit(int size) => size <= 4 ? 300f : size <= 8 ? 900f : 1800f;
 
     static IEnumerator Wrap(IEnumerator e, Action done) { yield return e; done?.Invoke(); }
 
@@ -265,6 +282,10 @@ public sealed class RepeatTestRunner : MonoBehaviour
             int negSeed = rng.Next();
             // 가구 수는 마지막에 뽑음(앞의 추첨 순서를 바꾸지 않아 기존 시드의 조건이 그대로 유지됨)
             int furnN = s.randomFurniture ? rng.Next(0, Mathf.Max(0, s.maxFurniture) + 1) : furnitureBase;
+            // 잡동사니는 그 뒤에 뽑음(기존 시드의 방·바닥·물체·가구 조건 유지)
+            int clutterN = s.maxClutter > 0 ? rng.Next(0, s.maxClutter + 1) : 0;
+            if (s.clutterFixed) clutterN = Mathf.Max(0, s.maxClutter);   // 고정 개수(추첨 순서는 그대로)
+            int clutterSeed = rng.Next();
             setup.configuredFurnitureCount = furnN;
 
             int[] sizes = { 4, 8, 12 };
@@ -301,6 +322,7 @@ public sealed class RepeatTestRunner : MonoBehaviour
                 var co = dash.StartCoroutine(Wrap(dash.StartIterationAsync(seed, () =>
                 {
                     PlaceNegatives(negSeed, negN, sizes[roomIdx], dash.robotMovement);
+                    PlaceClutter(clutterSeed, clutterN, sizes[roomIdx], dash.robotMovement);
                     FillConditions(rec, dash);
                     placed = true;
                 }), () => started = true));
@@ -341,6 +363,8 @@ public sealed class RepeatTestRunner : MonoBehaviour
             var covHist = new Queue<(float t, float cov)>();
             float nextCovSample = 0f;
             int episodeTries = 0; float recoverAt = -1f, recoverCov = 0f;
+            float finishAt = -1f; Vector3 finishTarget = default;
+            var tracker = dash.coverageTracker;
             while (!stopRequested)
             {
                 if (!Mathf.Approximately(Time.timeScale, k)) Time.timeScale = k;   // 배속 고정
@@ -354,6 +378,7 @@ public sealed class RepeatTestRunner : MonoBehaviour
                 }
                 float cov = dash.CoveragePercent();
                 if (cov >= CoverageDonePct) { reason = "coverage"; break; }
+                if (tracker != null) rec.reachableCells = tracker.ValidCellCount;
                 if (now - IterationSimStartedAt >= timeLimit) { reason = "time_limit"; break; }
                 if (now >= nextCovSample)
                 {
@@ -376,9 +401,30 @@ public sealed class RepeatTestRunner : MonoBehaviour
                     }
                     else if (!waitingDetect)
                     {
-                        bool noGain = now - IterationSimStartedAt >= StuckWindowS && now - oldest.t >= StuckWindowS - 0.5f && cov - oldest.cov < StuckMinGainPct;
-                        bool planDone = robot != null && robot.HasCompletedExploration;
-                        if (noGain || planDone)
+                        // 마무리 단계: 지그재그 계획이 끝나면 안 간 도달 가능 칸을 가까운 순서로 방문
+                        bool planDone = robot != null && robot.IsSweepPlanComplete;
+                        if (planDone && tracker != null)
+                        {
+                            if (rec.finishStartS < 0f) { rec.finishStartS = now - IterationSimStartedAt; Debug.Log("[Repeat] 마무리 단계 시작 (순회 " + cov.ToString("F1") + "%)"); }
+                            if (robot.IsFinishTargetActive && finishAt >= 0f && now - finishAt > FinishTargetTimeoutS)
+                            { tracker.MarkUnreachable(finishTarget); robot.CancelFinishTarget(); }
+                            if (!robot.IsFinishTargetActive)
+                            {
+                                Vector3? t = null;
+                                for (int tries = 0; tries < 5; tries++)
+                                {
+                                    t = tracker.GetNearestUnvisitedCell(robot.transform.position);
+                                    if (!t.HasValue) break;
+                                    if (robot.GoToFinishTarget(t.Value)) break;
+                                    tracker.MarkUnreachable(t.Value); t = null;
+                                }
+                                if (!t.HasValue && tracker.GetNearestUnvisitedCell(robot.transform.position) == null) { reason = "coverage"; break; }   // 갈 수 있는 안 간 칸이 없음
+                                if (t.HasValue) { finishTarget = t.Value; finishAt = now; rec.finishTargets++; }
+                            }
+                        }
+                        float minGain = planDone && tracker != null && tracker.ValidCellCount > 0 ? Mathf.Min(StuckMinGainPct, 300f / tracker.ValidCellCount) : StuckMinGainPct;
+                        bool noGain = now - IterationSimStartedAt >= StuckWindowS && now - oldest.t >= StuckWindowS - 0.5f && cov - oldest.cov < minGain;
+                        if (noGain)
                         {
                             if (episodeTries >= MaxRecoveries || !TryRecover(dash, robot, rec)) { reason = "stuck"; break; }
                             episodeTries++; recoverAt = now; recoverCov = cov;
@@ -390,6 +436,8 @@ public sealed class RepeatTestRunner : MonoBehaviour
             if (stopRequested && reason == "") reason = "stopped";
             rec.endReason = reason;
             rec.coverage = dash.CoveragePercent();
+            rec.decisionMode = PredictionDecisionController.Instance != null && PredictionDecisionController.Instance.PredictionMode ? "prediction" : "gt";
+            if (PredictionDecisionController.Instance != null) PredictionDecisionController.Instance.End();
             LiveGtScorer.Metrics got = null;
             yield return dash.Scorer.EndAsync(m => got = m);
             rec.m = got ?? new LiveGtScorer.Metrics();
@@ -428,8 +476,13 @@ public sealed class RepeatTestRunner : MonoBehaviour
         P("room_fixed", "\"" + setup.ResolveMapLabel() + "\"");
         P("random_negatives", s.randomNegatives ? "true" : "false");
         P("max_negatives", s.maxNegatives.ToString(CultureInfo.InvariantCulture));
-        P("time_limit_s", s.timeLimitByRoom ? "\"방 비례: 4x4 150 · 8x8 300 · 12x12 600\"" : s.timeLimit.ToString(CultureInfo.InvariantCulture));
+        P("time_limit_s", s.timeLimitByRoom ? "\"방 비례(안전장치): 4x4 300 · 8x8 900 · 12x12 1800\"" : s.timeLimit.ToString(CultureInfo.InvariantCulture));
         P("coverage_done_pct", CoverageDonePct.ToString(CultureInfo.InvariantCulture));
+        P("decision_mode", setup.decisionByPrediction ? "\"prediction: 필터 확정 감지 → 바닥 투영점 접근(0.45m) → 3회 중 2회(0.3m) 확정\"" : "\"gt: 정답 위치 기반 근접 감속·정지(이전 방식)\"");
+        P("coverage_basis", "\"NavMesh 경로로 갈 수 있는 바닥 칸(가구 제외) + 지그재그 뒤 마무리 단계\"");
+        P("max_clutter", s.maxClutter.ToString(CultureInfo.InvariantCulture));
+        P("clutter_fixed", s.clutterFixed ? "true" : "false");
+        P("liquid_placement", "\"지그재그 경로 전체를 3구간으로 고르게\"");
         P("stuck_recovery", "\"0.3m 후진 + 가장 가까운 안 간 칸 재계획, 최대 2번(각 15초)\"");
         P("setup_timeout_s", SetupTimeoutS.ToString(CultureInfo.InvariantCulture));
         P("liquid_count", setup.configuredLiquidCount.ToString(CultureInfo.InvariantCulture));
@@ -483,6 +536,10 @@ public sealed class RepeatTestRunner : MonoBehaviour
         var np = new List<string>(); var kinds = new List<string>();
         if (nl != null) foreach (var o in nl) { if (o == null) continue; kinds.Add(o.kind.ToString()); var p = o.transform.position; np.Add(o.kind + "@" + p.x.ToString("F3", ci) + " " + p.z.ToString("F3", ci) + " r" + o.Radius.ToString("F2", ci)); }
         rec.negCount = kinds.Count; rec.negKinds = string.Join(" ", kinds); rec.negPos = string.Join("; ", np);
+        var cl = runner != null ? runner.Clutter : null;
+        var ck = new List<string>(); var cp = new List<string>();
+        if (cl != null) foreach (var o in cl) { if (o == null) continue; ck.Add(o.Kind); var p = o.transform.position; cp.Add(o.Kind + "@" + p.x.ToString("F3", ci) + " " + p.z.ToString("F3", ci) + " y" + o.transform.eulerAngles.y.ToString("F0", ci)); }
+        rec.clutterCount = ck.Count; rec.clutterKinds = string.Join(" ", ck); rec.clutterPos = string.Join("; ", cp);
     }
 
     // LiveVerifyRunner.PlaceHardNegatives 와 같은 규칙: 종류 중복 없음(조명 얼룩 제외), 액체 0.8m·로봇 1.0m·서로 0.8m 이상, 벽에서 반지름+0.05m, 평가 변형
@@ -518,8 +575,56 @@ public sealed class RepeatTestRunner : MonoBehaviour
         }
     }
 
+    // ── 바닥 잡동사니 ──
+    readonly List<ClutterObject> clutter = new List<ClutterObject>();
+    public IReadOnlyList<ClutterObject> Clutter => clutter;
+
+    /// <summary>바닥 잡동사니 count 개: 종류 중복 없음, 액체 0.6m·로봇 1.0m·물체/잡동사니 0.5m·가구 바깥(반지름+0.05m) 이상, 벽에서 반지름+0.1m, 무작위 회전</summary>
+    public void PlaceClutter(int seed, int count, float roomSize, BasicRobotNavMovement robot)
+    {
+        ClearClutter();
+        if (count <= 0) return;
+        var pool = new List<ClutterObject>(Resources.LoadAll<ClutterObject>("Clutter"));
+        pool.Sort((a, b) => string.CompareOrdinal(a.Kind, b.Kind));
+        var rng = new System.Random(seed);
+        var liquids = new List<Vector3>();
+        try { foreach (var g in GameObject.FindGameObjectsWithTag("Liquid")) liquids.Add(g.transform.position); } catch (UnityException) { }
+        var furn = new List<Bounds>();
+        foreach (var fmgr in FindObjectsByType<FurnitureManager>(FindObjectsSortMode.None))
+            foreach (var g in fmgr.Spawned) { if (g == null) continue; bool any = false; Bounds b = default; foreach (var r in g.GetComponentsInChildren<Renderer>()) { if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds); } if (any) furn.Add(b); }
+        var fm = FindAnyObjectByType<FloorManager>();
+        float floorY = fm != null && fm.floorRenderer != null ? fm.floorRenderer.bounds.max.y : 0f, half = roomSize * 0.5f;
+        Vector3 rp = robot != null ? robot.transform.position : Vector3.zero;
+        for (int i = 0; i < count && pool.Count > 0; i++)
+        {
+            var prefab = pool[rng.Next(pool.Count)]; pool.Remove(prefab);
+            float rad = prefab.Radius;
+            for (int t = 0; t < 200; t++)
+            {
+                var p = new Vector3((float)(rng.NextDouble() * 2 - 1) * (half - rad - 0.1f), floorY, (float)(rng.NextDouble() * 2 - 1) * (half - rad - 0.1f));
+                float yaw = (float)rng.NextDouble() * 360f;
+                var p2 = new Vector2(p.x, p.z);
+                bool ok = Vector2.Distance(p2, new Vector2(rp.x, rp.z)) > 1.0f;
+                foreach (var l in liquids) ok &= Vector2.Distance(p2, new Vector2(l.x, l.z)) > 0.6f + rad;
+                foreach (var n in negs) ok &= n == null || Vector2.Distance(p2, new Vector2(n.transform.position.x, n.transform.position.z)) > 0.5f + rad;
+                foreach (var c in clutter) ok &= Vector2.Distance(p2, new Vector2(c.transform.position.x, c.transform.position.z)) > 0.5f;
+                foreach (var b in furn) { float dx = Mathf.Max(b.min.x - p.x, 0f, p.x - b.max.x), dz = Mathf.Max(b.min.z - p.z, 0f, p.z - b.max.z); ok &= Mathf.Sqrt(dx * dx + dz * dz) > rad + 0.05f; }
+                if (!ok) continue;
+                var obj = Instantiate(prefab, p, Quaternion.Euler(0f, yaw, 0f));
+                clutter.Add(obj); break;
+            }
+        }
+    }
+
+    public void ClearClutter()
+    {
+        foreach (var o in clutter) if (o != null) { o.gameObject.SetActive(false); Destroy(o.gameObject); }
+        clutter.Clear();
+    }
+
     public void ClearNegatives()
     {
+        ClearClutter();
         foreach (var o in negs) if (o != null) { o.gameObject.SetActive(false); Destroy(o.gameObject); }
         negs.Clear();
     }

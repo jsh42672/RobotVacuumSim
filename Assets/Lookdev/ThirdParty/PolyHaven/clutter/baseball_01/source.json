@@ -1,0 +1,17 @@
+{
+ "source": "Poly Haven",
+ "id": "baseball_01",
+ "name": "Baseball 01",
+ "url": "https://polyhaven.com/a/baseball_01",
+ "license": "CC0 1.0",
+ "authors": [
+  "Rico Cilliers"
+ ],
+ "dimensions_mm": [
+  73.97906854748726,
+  75.37996023893356,
+  75.57932659983635
+ ],
+ "md5_ok": true,
+ "resolution": "2k"
+}

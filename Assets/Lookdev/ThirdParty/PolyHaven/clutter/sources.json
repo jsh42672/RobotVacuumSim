@@ -1,0 +1,189 @@
+[
+ {
+  "source": "Poly Haven",
+  "id": "rubber_duck_toy",
+  "name": "Rubber Duck Toy",
+  "url": "https://polyhaven.com/a/rubber_duck_toy",
+  "license": "CC0 1.0",
+  "authors": [
+   "Plat251"
+  ],
+  "dimensions_mm": [
+   213.5048285126686,
+   300.00218749046326,
+   285.52286326885223
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "dirty_football",
+  "name": "Dirty Football",
+  "url": "https://polyhaven.com/a/dirty_football",
+  "license": "CC0 1.0",
+  "authors": [
+   "Rohit Seervi"
+  ],
+  "dimensions_mm": [
+   221.3953733444214,
+   220.00925242900848,
+   220.0465425848961
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "baseball_01",
+  "name": "Baseball 01",
+  "url": "https://polyhaven.com/a/baseball_01",
+  "license": "CC0 1.0",
+  "authors": [
+   "Rico Cilliers"
+  ],
+  "dimensions_mm": [
+   73.97906854748726,
+   75.37996023893356,
+   75.57932659983635
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "gamepad",
+  "name": "Gamepad",
+  "url": "https://polyhaven.com/a/gamepad",
+  "license": "CC0 1.0",
+  "authors": [
+   "Josh Dean"
+  ],
+  "dimensions_mm": [
+   404.0517807006836,
+   434.9614977836609,
+   18.924321746453643
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "garden_gloves_01",
+  "name": "Garden Gloves 01",
+  "url": "https://polyhaven.com/a/garden_gloves_01",
+  "license": "CC0 1.0",
+  "authors": [
+   "Satyaki Mandal"
+  ],
+  "dimensions_mm": [
+   226.55709087848663,
+   299.04240369796753,
+   76.02626085281372
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "fishermans_hat",
+  "name": "Fishermans Hat",
+  "url": "https://polyhaven.com/a/fishermans_hat",
+  "license": "CC0 1.0",
+  "authors": [
+   "PierreB3D"
+  ],
+  "dimensions_mm": [
+   323.60126078128815,
+   349.97908771038055,
+   123.94852191209793
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "can_rusted",
+  "name": "Can Rusted",
+  "url": "https://polyhaven.com/a/can_rusted",
+  "license": "CC0 1.0",
+  "authors": [
+   "Rahul Chaudhary"
+  ],
+  "dimensions_mm": [
+   124.53292682766914,
+   124.67572093009949,
+   151.37778513599187
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "bleach_bottle",
+  "name": "Bleach Bottle",
+  "url": "https://polyhaven.com/a/bleach_bottle",
+  "license": "CC0 1.0",
+  "authors": [
+   "James Ray Cock"
+  ],
+  "dimensions_mm": [
+   88.39113637804985,
+   61.21089309453964,
+   293.7394976615906
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "food_apple_01",
+  "name": "Food Apple 01",
+  "url": "https://polyhaven.com/a/food_apple_01",
+  "license": "CC0 1.0",
+  "authors": [
+   "Oliver Harries"
+  ],
+  "dimensions_mm": [
+   97.56118059158325,
+   95.90170904994011,
+   85.38994403897959
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "lemon",
+  "name": "Lemon",
+  "url": "https://polyhaven.com/a/lemon",
+  "license": "CC0 1.0",
+  "authors": [
+   "Kuutti Siitonen"
+  ],
+  "dimensions_mm": [
+   68.68193298578262,
+   68.2600848376751,
+   95.36931291222572
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ },
+ {
+  "source": "Poly Haven",
+  "id": "food_pears_asian_01",
+  "name": "Pears Asian 01",
+  "url": "https://polyhaven.com/a/food_pears_asian_01",
+  "license": "CC0 1.0",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "dimensions_mm": [
+   155.81603348255157,
+   177.93630063533783,
+   109.60551351308823
+  ],
+  "md5_ok": true,
+  "resolution": "2k"
+ }
+]

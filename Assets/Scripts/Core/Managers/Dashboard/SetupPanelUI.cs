@@ -79,6 +79,14 @@ public class SetupPanelUI : MonoBehaviour
     public bool  repeatBackgroundLoad = false;
     [Tooltip("켜면 같은 설정으로 필터 끔 → 필터 켬 두 세트를 연달아 실행")]
     public bool  repeatFilterBoth = false;
+    [Tooltip("켜면 액체를 예전처럼 로봇 시작 기준 경로 앞쪽 35% 에 우선 배치(끄면 경로 전체에 고르게)")]
+    public bool  liquidOnEarlyPathOnly = false;
+    [Tooltip("로봇 판단 방식: 켜면 모델 예측(필터 확정 감지)으로 접근·정지·확정, 끄면 정답 위치 기반 근접(이전 방식)")]
+    public bool  decisionByPrediction = true;
+    [Tooltip("반복 테스트 바닥 잡동사니 최대 수(회차마다 0~N 랜덤, Poly Haven 실물 11종 중 중복 없이)")]
+    [Range(0, 11)] public int repeatMaxClutter = 0;
+    [Tooltip("켜면 잡동사니를 0~N 랜덤이 아니라 항상 N개")]
+    public bool  repeatClutterFixed = false;
     [Range(0, 20)] public int repeatMaxFurniture = 3;
     [Tooltip("회차마다 frame_log.csv·infer_log.csv 저장(outputs/runs/<날짜시각>/iter_XX/)")]
     public bool  repeatWriteFrameLogs = false;
@@ -729,12 +737,12 @@ public class SetupPanelUI : MonoBehaviour
 
     // ── 반복 설정 줄(실행 방식 패널 안, 코드로 배치) ─────────────────────
     RectTransform repeatRoot;
-    InputField repeatCountField, repeatSeedField, repeatLimitField;
+    InputField repeatCountField, repeatSeedField, repeatLimitField, repeatClutterField;
     Image repeatLimitRoomChip, repeatLimitFixedChip;
     Image repeatRoomFixedChip, repeatRoomRandomChip, repeatNegOnChip, repeatNegOffChip, repeatFurnFixedChip, repeatFurnRandomChip, repeatFilterOffChip, repeatFilterOnChip;
     Text repeatEstimateText;
     readonly Image[] repeatSpeedChips = new Image[4];
-    Image repeatFastChip;
+    Image repeatFastChip, decisionPredChip, decisionGtChip;
 
     void EnsureRepeatOptions()
     {
@@ -746,7 +754,7 @@ public class SetupPanelUI : MonoBehaviour
         // 칩 아래(위에서 150px)부터 패널 아래까지
         repeatRoot = DashUi.Rect(panel, "RepeatOptions", new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(12f, 12f), new Vector2(-12f, -150f));
         const int fs = 20;
-        float rowH = 1f / 9f;
+        float rowH = 1f / 11f;
         Vector2 A(float x, int row) => new Vector2(x, 1f - (row + 1) * rowH);
         Vector2 B(float x, int row) => new Vector2(x, 1f - row * rowH);
         DashUi.Label(repeatRoot, "L_count", "회차 수 (1~100)", fs, A(0f, 0), B(0.48f, 0), TextAnchor.MiddleLeft, DashUi.Sub);
@@ -776,7 +784,12 @@ public class SetupPanelUI : MonoBehaviour
         DashUi.Label(repeatRoot, "L_filter", "시간 필터", fs, A(0f, 7), B(0.3f, 7), TextAnchor.MiddleLeft, DashUi.Sub);
         repeatFilterOffChip = DashUi.Button(repeatRoot, "Chip_filterOff", "끔", fs - 2, A(0.3f, 7), B(0.64f, 7), () => { temporalFilterEnabled = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
         repeatFilterOnChip = DashUi.Button(repeatRoot, "Chip_filterOn", "켬 (3회 중 2회·15cm)", fs - 2, A(0.66f, 7), B(1f, 7), () => { temporalFilterEnabled = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
-        repeatEstimateText = DashUi.Label(repeatRoot, "Estimate", "", fs - 2, A(0f, 8), B(1f, 8), TextAnchor.MiddleLeft, DashUi.Sub);
+        DashUi.Label(repeatRoot, "L_decision", "로봇 판단", fs, A(0f, 8), B(0.3f, 8), TextAnchor.MiddleLeft, DashUi.Sub);
+        decisionPredChip = DashUi.Button(repeatRoot, "Chip_decPred", "모델 예측", fs - 2, A(0.3f, 8), B(0.64f, 8), () => { decisionByPrediction = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        decisionGtChip = DashUi.Button(repeatRoot, "Chip_decGt", "정답 위치(이전)", fs - 2, A(0.66f, 8), B(1f, 8), () => { decisionByPrediction = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        DashUi.Label(repeatRoot, "L_clutter", "바닥 잡동사니 최대(0~11)", fs, A(0f, 9), B(0.48f, 9), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatClutterField = DashUi.Input(repeatRoot, "In_clutter", repeatMaxClutter.ToString(), fs, A(0.5f, 9), B(0.8f, 9), s => { if (int.TryParse(s, out int v)) repeatMaxClutter = Mathf.Clamp(v, 0, 11); RefreshRepeatOptions(); }, new Vector2(0, 6), new Vector2(0, -6));
+        repeatEstimateText = DashUi.Label(repeatRoot, "Estimate", "", fs - 2, A(0f, 10), B(1f, 10), TextAnchor.MiddleLeft, DashUi.Sub);
     }
 
     void RefreshRepeatOptions()
@@ -796,10 +809,13 @@ public class SetupPanelUI : MonoBehaviour
         DashUi.SetChip(repeatLimitRoomChip, repeatTimeLimitByRoom);
         DashUi.SetChip(repeatLimitFixedChip, !repeatTimeLimitByRoom);
         DashUi.SetChip(repeatFastChip, repeatFastMode);
+        DashUi.SetChip(decisionPredChip, decisionByPrediction);
+        DashUi.SetChip(decisionGtChip, !decisionByPrediction);
         DashUi.SetChip(repeatFilterOffChip, !temporalFilterEnabled);
         DashUi.SetChip(repeatFilterOnChip, temporalFilterEnabled);
         if (repeatCountField != null && !repeatCountField.isFocused) repeatCountField.SetTextWithoutNotify(configuredIterations.ToString());
         if (repeatSeedField != null && !repeatSeedField.isFocused) repeatSeedField.SetTextWithoutNotify(repeatBaseSeed.ToString());
+        if (repeatClutterField != null && !repeatClutterField.isFocused) repeatClutterField.SetTextWithoutNotify(repeatMaxClutter.ToString());
         if (repeatLimitField != null && !repeatLimitField.isFocused) repeatLimitField.SetTextWithoutNotify(Mathf.RoundToInt(repeatTimeLimitSeconds).ToString());
         if (repeatEstimateText != null)
             repeatEstimateText.text = "시드 " + repeatBaseSeed + "~" + (repeatBaseSeed + configuredIterations - 1) + " · " + repeatTimeScale + "배속" + (repeatFastMode ? "·빠른 모드" : "") + "(추론 " + Mathf.RoundToInt(configuredInferenceRate) + "Hz → 실제 " + Mathf.RoundToInt(configuredInferenceRate * repeatTimeScale) + "/s) · 제한 " + (repeatTimeLimitByRoom ? "4x4 150s·8x8 300s·12x12 600s" : Mathf.RoundToInt(repeatTimeLimitSeconds) + "s") + " · 최대 약 " + Mathf.CeilToInt(configuredIterations * ((repeatTimeLimitByRoom ? 600f : repeatTimeLimitSeconds) / Mathf.Max(1, repeatTimeScale) + 8f) / 60f) + "분";

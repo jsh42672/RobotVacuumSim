@@ -30,6 +30,11 @@ public sealed class LiveGtScorer : MonoBehaviour
         /// <summary>오탐 사건률(A1 기준: 예측 0.25% 이상이고 GT 0 이거나 예측의 50% 이상이 GT 밖) = 사건 수 / 채점된 추론 수</summary>
         public double fpEventRate = double.NaN, fpEventRateF = double.NaN;
         public int fpEvents, fpSaved; public bool filterOn;
+        /// <summary>탐지 확정: 맞음(확정에 쓴 추론의 예측이 정답 액체와 겹침, 화면 0.1% 이상) / 틀림, 맞은 확정으로 찾은 액체 수,
+        /// 틀린·맞은 확정으로 멈춘 시간(시뮬 s), 접근 후 취소 수·취소까지 쓴 시간(시뮬 s)</summary>
+        public int confirmsCorrect, confirmsFalse, confirmedLiquids, approachCancels;
+        public double falseStopS, correctStopS, cancelTimeS;
+        public double ConfirmedLiquidRate => liquids > 0 ? confirmedLiquids / (double)liquids : double.NaN;
         public double FirstDetectDelayF => double.IsNaN(firstDetectSF) || double.IsNaN(firstDetectS) ? double.NaN : firstDetectSF - firstDetectS;
         /// <summary>감지율(전체 액체 기준)</summary>
         public double DetectRate => liquids > 0 ? liquidsDetected / (double)liquids : double.NaN;
@@ -57,6 +62,21 @@ public sealed class LiveGtScorer : MonoBehaviour
     readonly List<string> fpRows = new List<string>();
     int fpSaved, fpWrites;
     TemporalLiquidFilter filter;
+
+    // ── 탐지 확정 기록(PredictionDecisionController) ──
+    sealed class ConfirmRec { public int[] ids; public double stopS = double.NaN; }
+    readonly List<ConfirmRec> confirms = new List<ConfirmRec>();
+    int approachCancels; double cancelTimeS;
+
+    /// <summary>탐지 확정 1건 기록(확정에 쓴 추론 captureId 들). 반환 = 번호(정지 시간 기록용)</summary>
+    public int RecordConfirmation(List<int> captureIds)
+    {
+        if (!Running) return -1;
+        confirms.Add(new ConfirmRec { ids = captureIds.ToArray() });
+        return confirms.Count - 1;
+    }
+    public void SetConfirmStop(int index, double simSeconds) { if (index >= 0 && index < confirms.Count) confirms[index].stopS = simSeconds; }
+    public void AddApproachCancel(double simSeconds) { if (!Running) return; approachCancels++; cancelTimeS += simSeconds; }
 
     // ── 프레임·추론 로그(선택) ──
     [Tooltip("켜면 End 때 logDir 에 frame_log.csv(프레임마다)·infer_log.csv(추론마다) 저장")]
@@ -133,6 +153,7 @@ public sealed class LiveGtScorer : MonoBehaviour
         filter = TemporalLiquidFilter.Instance;
         if (filter != null) { filter.Bind(det, cam); filter.ResetHistory(); }
         fpSaved = 0; fpRows.Clear(); while (fpQueue.TryDequeue(out _)) { }
+        confirms.Clear(); approachCancels = 0; cancelTimeS = 0;
         det.InferenceInputCaptured += OnCaptured;
         det.SegmentationUpdated += OnUpdated;
         t0 = Now; s0 = SimNow; Running = true;
@@ -222,6 +243,25 @@ public sealed class LiveGtScorer : MonoBehaviour
         m.firstDetectSF = firstF;
         if (doneN > 0) { m.fpEventRate = m.fpEvents / (double)doneN; m.fpEventRateF = evF / (double)doneN; }
         m.fpSaved = fpSaved; m.filterOn = TemporalLiquidFilter.Active;
+        // 탐지 확정 채점: 확정에 쓴 추론 중 하나라도 예측∩정답이 화면 0.1% 이상이면 맞음, 그 액체를 '확정으로 찾음'
+        var byId = new Dictionary<int, Rec>();
+        foreach (var r in recs) byId[r.captureId] = r;
+        var found = new HashSet<int>();
+        foreach (var c in confirms)
+        {
+            bool ok = false;
+            foreach (var id in c.ids)
+            {
+                if (!byId.TryGetValue(id, out var r) || !r.scored) continue;
+                int need = Mathf.Max(1, (int)(LiquidHitRatio * r.w * r.h));
+                if (r.tp >= need) ok = true;
+                if (r.tpIn != null) for (int k = 0; k < r.tpIn.Length; k++) if (r.tpIn[k] >= need) found.Add(k);
+            }
+            double st = double.IsNaN(c.stopS) ? 0 : c.stopS;
+            if (ok) { m.confirmsCorrect++; m.correctStopS += st; } else { m.confirmsFalse++; m.falseStopS += st; }
+        }
+        m.confirmedLiquids = found.Count;
+        m.approachCancels = approachCancels; m.cancelTimeS = cancelTimeS;
         if (ious.Count > 0) { m.iouMean = Mean(ious); m.iouMedian = Pct(ious, 50); }
         if (sPred > 0) m.precision = sTp / (double)sPred;
         if (sGt > 0) m.recall = sTp / (double)sGt;
@@ -350,6 +390,8 @@ public sealed class LiveGtScorer : MonoBehaviour
                 if (go != null) AddOccluders(go);
         foreach (var n in FindObjectsByType<HardNegativeObject>(FindObjectsSortMode.None))
             if (n != null) AddOccluders(n.gameObject);
+        foreach (var c in FindObjectsByType<ClutterObject>(FindObjectsSortMode.None))
+            if (c != null) AddOccluders(c.gameObject);
     }
 
     void AddOccluders(GameObject root)
@@ -558,6 +600,7 @@ public sealed class LiveGtScorer : MonoBehaviour
         }
         foreach (var n in FindObjectsByType<HardNegativeObject>(FindObjectsSortMode.None)) if (n != null && n.gameObject.activeInHierarchy) Try(n.kind.ToString(), n.name.Replace("(Clone)", ""), n.gameObject);
         foreach (var fm in FindObjectsByType<FurnitureManager>(FindObjectsSortMode.None)) foreach (var g in fm.Spawned) if (g != null && g.activeInHierarchy) Try("가구", g.name.Replace("(Clone)", ""), g);
+        foreach (var c in FindObjectsByType<ClutterObject>(FindObjectsSortMode.None)) if (c != null && c.gameObject.activeInHierarchy) Try("잡동사니:" + c.Kind, c.label, c.gameObject);
         if (bd <= 0.5f) return (bk, bn, bd);
         var fl = FindAnyObjectByType<FloorManager>();
         if (fl != null && fl.floorRenderer != null)

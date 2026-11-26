@@ -1,0 +1,17 @@
+{
+ "source": "Poly Haven",
+ "id": "gamepad",
+ "name": "Gamepad",
+ "url": "https://polyhaven.com/a/gamepad",
+ "license": "CC0 1.0",
+ "authors": [
+  "Josh Dean"
+ ],
+ "dimensions_mm": [
+  404.0517807006836,
+  434.9614977836609,
+  18.924321746453643
+ ],
+ "md5_ok": true,
+ "resolution": "2k"
+}

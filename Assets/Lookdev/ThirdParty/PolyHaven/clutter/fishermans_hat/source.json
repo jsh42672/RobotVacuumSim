@@ -1,0 +1,17 @@
+{
+ "source": "Poly Haven",
+ "id": "fishermans_hat",
+ "name": "Fishermans Hat",
+ "url": "https://polyhaven.com/a/fishermans_hat",
+ "license": "CC0 1.0",
+ "authors": [
+  "PierreB3D"
+ ],
+ "dimensions_mm": [
+  323.60126078128815,
+  349.97908771038055,
+  123.94852191209793
+ ],
+ "md5_ok": true,
+ "resolution": "2k"
+}
