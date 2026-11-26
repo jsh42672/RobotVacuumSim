@@ -742,8 +742,15 @@ public class SetupPanelUI : MonoBehaviour
         }
     }
 
-    public void SelectSegFormerModel() => SwitchModelSlot(0);
-    public void SelectDeepLabV3Model() => SwitchModelSlot(1);
+    public void SelectSegFormerModel() => SwitchModelSlot(0);   // 0 = 기본 모델(C2_v4)
+    public void SelectDeepLabV3Model() => SwitchModelSlot(FindSlot("DeepLab", 1));
+
+    int FindSlot(string labelPart, int fallback)
+    {
+        var slots = segmentationDetector != null ? segmentationDetector.modelSlots : null;
+        if (slots != null) for (int i = 0; i < slots.Length; i++) if (slots[i].label != null && slots[i].label.Contains(labelPart)) return i;
+        return fallback;
+    }
 
     public void SwitchModelSlot(int index)
     {

@@ -28,12 +28,18 @@ public static class DataGenBatch
         public string name, outRoot, variantMode;
         public int seedStart, seedCount, expected, maxImages;
         public bool metaball, done;
+        public bool flat = true;
         public float colaFraction = 0.3f;
         // v3: 헷갈리는 물체·웅덩이 거리. 이전 작업은 기본값(없음, 0.3m)
         public string negMode = "none";
         public float negFraction = 0.25f, liquidDistMin = 0.3f, liquidVyMin = 0.25f;
         public bool negEval, balance;
         public int onlyPose = -1;
+        // 기준 노출 고정(0 = 첫 장면에서 잼)
+        public float acesEv = 0f, meterTarget = 0f;
+        // 미리보기용
+        public int onlyFloor = -1, negOnlyKind = -1;
+        public string ablations = "";
     }
 
     [Serializable]
@@ -108,11 +114,82 @@ public static class DataGenBatch
         Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
     }
 
+    /// <summary>T4: Metaball 학습 세트. 시드 300~329(평가 0~9·500~539, 학습 100~165 와 겹치지 않음) × 바닥 4 × 자세 5 = Metaball 600장(물 70·콜라 30) + 가시성 검사용 Empty 600장</summary>
+    static List<Job> JobsMetaV3(string root) => new List<Job>
+    {
+        new Job { name = "train_meta_v3", outRoot = root + "/train_meta_v3", variantMode = "train_mix", seedStart = 300, seedCount = 30, metaball = true, flat = false, colaFraction = 0.3f,
+                  liquidDistMin = 0.15f, liquidVyMin = 0.20f, expected = 30 * 4 * 5 * 2 },
+    };
+
+    /// <summary>T4 본 생성(run_overnight_c2.bat)</summary>
+    public static void RunTrainMetaV3() => Begin("outputs/gen_state_meta_v3.json", "outputs/gen_done_meta_v3.txt", "outputs/gen_log_meta_v3.txt", JobsMetaV3("outputs"), Application.isBatchMode);
+
+    /// <summary>T4 테스트: Metaball 5장 + Empty 5장 (outputs/gen_test_meta_v3)</summary>
+    public static void RunTestMetaV3()
+    {
+        string root = "outputs/gen_test_meta_v3"; var jobs = JobsMetaV3(root);
+        jobs[0].expected = 10; jobs[0].maxImages = 10;
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
+    }
+
     /// <summary>N1-E: 헷갈리는 물체 오탐 측정 세트(outputs/negatives_eval)</summary>
     public static void RunNegativesEval(string root, int maxImages)
     {
         var j = JobsV3("outputs")[1]; j.name = "negatives_eval"; j.outRoot = root; j.maxImages = maxImages; if (maxImages > 0) j.expected = maxImages;
         Begin(root + "_state.json", root + "_done.txt", root + "_log.txt", new List<Job> { j }, Application.isBatchMode);
+    }
+
+    // ── T5 데이터 v4: 봉투·마른 얼룩·하이라이트 수정 후 재생성. 사양은 v3 와 같음(기준 노출도 v3 생성 때 값으로 고정 → 이어하기에도 안 바뀜) ──
+    static List<Job> JobsV4(string root)
+    {
+        var v3 = JobsV3(root); var meta = JobsMetaV3(root)[0];
+        v3[0].acesEv = 6.04f; v3[0].meterTarget = 0.2260f;
+        v3[1].acesEv = 5.51f; v3[1].meterTarget = 0.2081f;
+        v3[2].acesEv = meta.acesEv = 5.75f; v3[2].meterTarget = meta.meterTarget = 0.2074f;
+        var jobs = new List<Job> { v3[0], v3[1], v3[2], meta };
+        foreach (var j in jobs) { j.name = j.name.Replace("_v3", "_v4"); j.outRoot = j.outRoot.Replace("_v3", "_v4"); }
+        return jobs;
+    }
+
+    /// <summary>v4 본 생성: eval_set_v4 → eval_set_v4_neg → train_set_v4 → train_meta_v4 (run_overnight_v4.bat)</summary>
+    public static void RunAllV4() => Begin("outputs/gen_state_v4.json", "outputs/gen_done_v4.txt", "outputs/gen_log_v4.txt", JobsV4("outputs"), Application.isBatchMode);
+
+    /// <summary>v4 테스트: 작업마다 5장, Metaball 은 5쌍 (outputs/gen_test_v4)</summary>
+    public static void RunTestV4()
+    {
+        string root = "outputs/gen_test_v4"; var jobs = JobsV4(root);
+        foreach (var j in jobs) { j.maxImages = j.metaball && !j.flat ? 10 : 5; j.expected = j.maxImages; if (j.negMode == "mix") j.negFraction = 1f; }
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
+    }
+
+    // ── T5 미리보기 ──
+    static Job HlJob(string root, int floor, int seed, int pose, bool cola, string ab) =>
+        new Job { name = "hl_f" + floor + "_s" + seed + "_p" + pose, outRoot = root + "/f" + floor + "_s" + seed + "_p" + pose, variantMode = "train_mix", colaFraction = cola ? 1f : 0f,
+                  seedStart = seed, seedCount = 1, onlyFloor = floor, onlyPose = pose, metaball = true, liquidDistMin = 0.15f, liquidVyMin = 0.20f, expected = 3, ablations = ab };
+
+    /// <summary>웅덩이 하이라이트: 문제 장면을 항목별로 바꿔 다시 찍음. ab = "이름:속성=값;..."</summary>
+    public static void RunPreviewHighlight(string root, string ab)
+    {
+        var jobs = new List<Job> { HlJob(root, 0, 9, 3, true, ab), HlJob(root, 3, 8, 4, false, ab), HlJob(root, 1, 2, 0, false, ab), HlJob(root, 1, 1, 0, false, ab), HlJob(root, 2, 3, 0, false, ab), HlJob(root, 0, 8, 0, false, ab) };
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
+    }
+
+    /// <summary>하이라이트 전후: eval_set 과 같은 방식(물·콜라 둘 다, 앞 시드부터)으로 문제 장면이 든 시드만</summary>
+    public static void RunPreviewHighlightEval(string root)
+    {
+        Job J(int floor, int s0, int n) => new Job { name = "ev_f" + floor, outRoot = root + "/f" + floor + "_s" + s0, variantMode = "eval_both", seedStart = s0, seedCount = n, onlyFloor = floor, metaball = true,
+            liquidDistMin = 0.15f, liquidVyMin = 0.20f, expected = n * 25 };
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", new List<Job> { J(0, 8, 2), J(3, 7, 2), J(1, 0, 3) }, Application.isBatchMode);
+    }
+
+    /// <summary>물체 미리보기: 종류마다 시드 5 × 바닥 4 로(밝음·어두움 번갈아)</summary>
+    public static void RunPreviewNeg(string root, string kinds, int seedStart)
+    {
+        var jobs = new List<Job>();
+        foreach (var k in kinds.Split(','))
+            jobs.Add(new Job { name = "neg" + k, outRoot = root + "/kind" + k, variantMode = "train_mix", seedStart = seedStart, seedCount = NegSeedsPerKind, metaball = false, negMode = "eval", negOnlyKind = int.Parse(k),
+                               balance = true, onlyPose = 0, liquidDistMin = 0.15f, liquidVyMin = 0.20f, acesEv = 5.75f, meterTarget = 0.2074f, expected = NegSeedsPerKind * 4 * 4 });
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
     }
 
     /// <summary>테스트: outputs/gen_test 에 eval_set_v2 설정으로 maxImages 장 (batchmode 에서는 끝나면 종료)</summary>
@@ -238,12 +315,13 @@ public static class DataGenBatch
         if (r == null) { Log("EvalSetCaptureRunner 없음 → 중단"); st.phase = "finished"; Save(); Quit(1); return; }
         r.outputRoot = job.outRoot;
         r.seedStart = job.seedStart; r.seedCount = job.seedCount;
-        r.includeMetaball = job.metaball; r.flatWaterOnly = false;
+        r.includeMetaball = job.metaball; r.includeFlat = job.flat; r.flatWaterOnly = false;
         r.variantMode = job.variantMode; r.colaFraction = job.colaFraction;
         r.checkFrameLimit = 0; r.maxPoses = 0; r.maxImages = job.maxImages;
         r.balanceBrightDark = job.balance; r.forceKind = 0; r.runM1Checks = false; r.debugPreview = false;
-        r.onlyFloorIdx = -1; r.onlyPoseIdx = job.onlyPose; r.ablations = "";
-        r.negMode = job.negMode; r.negFraction = job.negFraction; r.negEvalVariant = job.negEval; r.negSeedsPerKind = NegSeedsPerKind;
+        r.onlyFloorIdx = job.onlyFloor; r.onlyPoseIdx = job.onlyPose; r.ablations = job.ablations;
+        r.negMode = job.negMode; r.negFraction = job.negFraction; r.negEvalVariant = job.negEval; r.negSeedsPerKind = NegSeedsPerKind; r.negOnlyKind = job.negOnlyKind;
+        r.fixedAcesEv = job.acesEv; r.fixedMeterTarget = job.meterTarget;
         r.liquidDistMin = job.liquidDistMin; r.liquidVyMin = job.liquidVyMin;
         r.useLightingModel = true; r.useCameraModel = true; r.warmupRenders = 2; r.minPreviewVisibility = 0.25f;
         r.saveSrgbPng = true; r.exportWidth = 512; r.exportHeight = 512; r.renderResolution = 1024;

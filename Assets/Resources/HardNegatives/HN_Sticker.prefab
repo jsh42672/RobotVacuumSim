@@ -53,6 +53,8 @@ MonoBehaviour:
   - {fileID: 2100000, guid: a598fa962b65180409d43cfe08ada53f, type: 2}
   textures: []
   evalTextures: 2
+  meshes: []
+  floorLuma: -1
   lightBase: 1.2
 --- !u!33 &1265700013692508908
 MeshFilter:

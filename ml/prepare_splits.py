@@ -19,6 +19,7 @@
 - synth_train: Flat/Flat_cola/Empty/Neg. 헷갈리는 물체(Neg)는 GT 가 모두 0 인지 확인한다.
   학습 세트의 "액체+물체"(NegFlat)는 Flat_* 폴더에 섞여 있어 metadata.csv 의 neg_kinds 로 구분한다
 - synth_train_noneg: synth_train 에서 Neg 와 NegFlat 을 뺀 것(비교용 C_noneg)
+- synth_train_c2(--synth-meta): synth_train + Metaball 학습 세트의 Metaball_* 이미지(meta=True. Empty 는 검사용이라 쓰지 않음)
 - eval_v3: eval_set_v3 의 5세트(제외 규칙은 eval_unity 와 같음)
 - eval_neg: eval_set_v3_neg 를 물체별로 나눈 세트
   neg_<물체>(물체만), negempty_<물체>(같은 자세의 빈 장면), negflat_<물체>(액체+물체), negbase_<물체>(같은 자세의 액체만).
@@ -38,6 +39,7 @@ from PIL import Image
 
 NAME_RE = re.compile(r"^(?P<floor>[a-z]+)_s(?P<seed>\d+)_p(?P<pose>\d+)(?P<empty>_empty)?_rgb\.png$")
 TRAIN_STYLES = ["Flat", "Flat_water", "Flat_cola", "Empty", "Neg", "NegFlat", "NegFlat_water", "NegFlat_cola"]
+META_STYLES = ["Metaball_water", "Metaball_cola"]
 NEG_NAMES = {"Mirror": "mirror", "PlasticBag": "plastic_bag", "ClearSheet": "clear_sheet", "GlassPlate": "glass_plate",
              "SteelTray": "steel_tray", "Sticker": "sticker", "LightPatch": "light_patch", "DryStain": "dry_stain"}
 EVAL_STYLES = ["Metaball", "Metaball_water", "Metaball_cola", "Flat", "Flat_water", "Flat_cola", "Empty"]
@@ -166,7 +168,8 @@ def neg_eval_sets(set_dir):
     for key in sorted(by_key):
         d = by_key[key]
         if "Neg" not in d or "Empty" not in d:
-            raise SystemExit(f"Neg/Empty 짝이 없음: {key}")
+            dropped["Neg/Empty 짝 없음"] += 1   # 생성이 덜 끝난 자세
+            continue
         name = NEG_NAMES[meta[d["Neg"]]["neg_kinds"]]
         a, e = item(d["Neg"], key[0]), item(d["Empty"], key[0])
         for it in (a, e):
@@ -201,7 +204,9 @@ def main():
     ap.add_argument("--synth-train", default=None)
     ap.add_argument("--eval-set", default=None)
     ap.add_argument("--eval-v3", default=None)
+    ap.add_argument("--eval-v4", default=None)
     ap.add_argument("--eval-neg", default=None)
+    ap.add_argument("--synth-meta", default=None, help="Metaball 학습 세트(train_meta_v3)")
     ap.add_argument("--split-from", default=None, help="실사 분할을 가져올 기존 splits json(기본 --out)")
     ap.add_argument("--val-ratio", type=float, default=0.2)
     ap.add_argument("--seed", type=int, default=0)
@@ -229,7 +234,15 @@ def main():
         st = unity_items(a.synth_train, TRAIN_STYLES, by_bundle=False, linear=a.synth_linear)
         splits["synth_train"] = [it for s in TRAIN_STYLES for it in st[s]]
         splits["synth_train_noneg"] = [it for it in splits["synth_train"] if not it.get("neg")]
-        for k in ("synth_train", "synth_train_noneg"):
+        if a.synth_meta:
+            if not os.path.exists(os.path.join(a.synth_meta, "excluded.csv")):
+                raise SystemExit(f"excluded.csv 없음(생성 검사가 끝나지 않음): {a.synth_meta}")
+            mt = unity_items(a.synth_meta, META_STYLES, by_bundle=False)
+            meta = [dict(it, meta=True) for s in META_STYLES for it in mt[s]]
+            if not meta:
+                raise SystemExit(f"Metaball 이미지가 없음: {a.synth_meta}")
+            splits["synth_train_c2"] = splits["synth_train"] + meta
+        for k in [k for k in ("synth_train", "synth_train_noneg", "synth_train_c2") if k in splits]:
             for g, n in sorted(Counter(it["group"].split("/")[0] for it in splits[k]).items()):
                 print(f"{k}[{g}]={n}")
 
@@ -239,12 +252,17 @@ def main():
     if a.eval_v3:
         ev = unity_items(a.eval_v3, EVAL_STYLES, by_bundle=True)
         splits["eval_v3"] = {eval_set_name(s): ev[s] for s in EVAL_STYLES if ev[s]}
-    if a.eval_neg:
+    if a.eval_v4:
+        ev = unity_items(a.eval_v4, EVAL_STYLES, by_bundle=True)
+        splits["eval_v4"] = {eval_set_name(s): ev[s] for s in EVAL_STYLES if ev[s]}
+    if a.eval_neg and not os.path.exists(os.path.join(a.eval_neg, "metadata.csv")):
+        print("[경고] 물체 평가 세트 없음, 건너뜀:", a.eval_neg)
+    elif a.eval_neg:
         splits["eval_neg"], dropped = neg_eval_sets(a.eval_neg)
         print("eval_neg 에서 뺀 negflat/negbase 짝:", dict(dropped))
-    ev_all = [it for k in ("eval_unity", "eval_v3", "eval_neg") for v in splits.get(k, {}).values() for it in v]
+    ev_all = [it for k in ("eval_unity", "eval_v3", "eval_v4", "eval_neg") for v in splits.get(k, {}).values() for it in v]
     if splits["synth_train"] and ev_all:
-        tr = {os.path.basename(it["img"]).split("_p")[0] for it in splits["synth_train"]}
+        tr = {os.path.basename(it["img"]).split("_p")[0] for it in splits.get("synth_train_c2", splits["synth_train"])}
         te = {os.path.basename(it["img"]).split("_p")[0] for it in ev_all}
         if tr & te:
             raise SystemExit(f"합성 학습·평가 세트의 (바닥, seed) 가 겹침: {sorted(tr & te)[:5]}")
@@ -257,7 +275,7 @@ def main():
     print("real_val groups:", dict(Counter(it["group"] for it in real_val)))
     print(f"real_train={len(real_train)} real_val={len(real_val)} synth_train={len(splits['synth_train'])} "
           f"synth_train_noneg={len(splits.get('synth_train_noneg', []))}")
-    for key, prefix in (("eval_unity", "unity_"), ("eval_v3", "v3_"), ("eval_neg", "")):
+    for key, prefix in (("eval_unity", "unity_"), ("eval_v3", "v3_"), ("eval_v4", "v4_"), ("eval_neg", "")):
         for k, v in splits.get(key, {}).items():
             print(f"{prefix}{k}={len(v)}")
     print("saved", a.out)

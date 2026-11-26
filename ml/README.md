@@ -33,6 +33,9 @@ python ml/prepare_splits.py --real ExternalDatasets/train --split-from ml/splits
 ```
 전체(학습 C·C_noneg → export → 평가)는 `run_train_v3.bat`. C_noneg 은 합성 목록만 `synth_train_noneg`(헷갈리는 물체가 있는 이미지 제외)로 바꾼 것이다.
 
+데이터 v4(봉투·얼룩·하이라이트 수정 후)는 `run_overnight_v4.bat` 하나로 생성 → 학습(C_v4, C2_v4) → export → 평가까지 실행한다.
+C2(C + Metaball 학습 세트 `outputs/train_meta_v3`, 합성 배치의 15%)는 데이터 생성부터 평가까지 `run_overnight_c2.bat` 하나로 실행한다.
+
 ## 3. ONNX 내보내기 (Unity Sentis 형식)
 ```
 python ml/export_onnx.py --ckpt ml/runs/A_real/best.pt       --out Assets/MLModels/ONNX/segformer_b0_liquid_A.onnx

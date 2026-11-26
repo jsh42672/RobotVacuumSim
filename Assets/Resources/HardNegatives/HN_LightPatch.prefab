@@ -182,4 +182,6 @@ MonoBehaviour:
   - {fileID: 2800000, guid: 1e02f2d2bfe5e724da67858a08a91837, type: 3}
   - {fileID: 2800000, guid: cf30864d1954c94409f04dcbfb6169ed, type: 3}
   evalTextures: 2
+  meshes: []
+  floorLuma: -1
   lightBase: 1.2

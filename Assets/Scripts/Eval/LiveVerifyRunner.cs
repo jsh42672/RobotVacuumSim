@@ -33,6 +33,9 @@ public sealed class LiveVerifyRunner : MonoBehaviour
     public MaskDisplayMode displayMode = MaskDisplayMode.GroundWarp;
     [Tooltip("감지 정지(근접 정지) 끄기: 액체가 보이는 이동 표본을 늘릴 때")]
     public bool disableProximityStop = false;
+    [Tooltip("헷갈리는 물체(Resources/HardNegatives, 평가 변형) 개수. 액체·로봇과 떨어진 바닥에 종류가 겹치지 않게 놓음(조명 얼룩 제외)")]
+    public int hardNegativeCount = 0;
+    readonly List<HardNegativeObject> negs = new List<HardNegativeObject>();
     LiquidManager liquidManager; Material warpMat, warpOverlayMat; RenderTexture warpRT; float planeY;
     float evOffset, meterMean = -1f;
 
@@ -48,7 +51,7 @@ public sealed class LiveVerifyRunner : MonoBehaviour
         public Matrix4x4 vp; public int warpPx = -1, tpWarp, warpNextPx = -1, tpWarpNext; public bool scoredWarp; public int gtNextPx2 = -1; byte[] unusedGtNext;
         public int gtPx = -1, predPx = -1, tp, gtDispPx = -1, tpDisp, gtNextPx = -1, tpNext, tpNoFlip;
         public bool scoredInfer, scoredDisp;
-        public float rx, rz, ryaw, viewMean, viewEv;
+        public float rx, rz, ryaw, viewMean, viewEv; public int negInView;
         public RobotViewSegmentationSentisDetector.StageTimings tm;
     }
     struct FrameRow { public double t; public float dt, x, z, yaw, agentSpeed; public byte state; public bool inferring, viewUpdated; public int inferDone; }
@@ -110,6 +113,7 @@ public sealed class LiveVerifyRunner : MonoBehaviour
         limit = Time.realtimeSinceStartup + 30f;
         while (robot.CurrentStateLabel != "Exploring" && Time.realtimeSinceStartup < limit) yield return null;
         if (robot.CurrentStateLabel != "Exploring") { Fail("주행 시작 실패 state=" + robot.CurrentStateLabel); yield break; }
+        if (hardNegativeCount > 0) PlaceHardNegatives(room.CurrentSizeValue);
         yield return new WaitForSeconds(1f);
 
         cam = camCtrl.CaptureCamera;
@@ -175,6 +179,50 @@ public sealed class LiveVerifyRunner : MonoBehaviour
         t.SetPixels(px); t.Apply(); File.WriteAllBytes(Path.Combine(outDir, "robot_view_start.png"), t.EncodeToPNG()); Destroy(t);
     }
 
+    // 헷갈리는 물체: 시드로 종류(서로 다름)·위치·형상을 정함. 액체 0.8m, 로봇 1.0m, 서로 0.8m 이상 떨어뜨림
+    void PlaceHardNegatives(float roomSize)
+    {
+        var prefabs = Resources.LoadAll<HardNegativeObject>("HardNegatives");
+        var pool = new List<HardNegativeObject>();
+        foreach (var p in prefabs) if (p.kind != HardNegativeKind.LightPatch) pool.Add(p);
+        pool.Sort((a, b) => ((int)a.kind).CompareTo((int)b.kind));
+        var rng = new System.Random(unchecked(seed * 7919 + 17));
+        var liquids = new List<Vector3>();
+        foreach (var g in GameObject.FindGameObjectsWithTag("Liquid")) liquids.Add(g.transform.position);
+        var fm = FindAnyObjectByType<FloorManager>();
+        float floorY = fm != null && fm.floorRenderer != null ? fm.floorRenderer.bounds.max.y : 0f, half = roomSize * 0.5f;
+        Vector3 rp = robot.transform.position;
+        for (int i = 0; i < hardNegativeCount && pool.Count > 0; i++)
+        {
+            var prefab = pool[rng.Next(pool.Count)]; pool.Remove(prefab);
+            for (int t = 0; t < 200; t++)
+            {
+                var p = new Vector3((float)(rng.NextDouble() * 2 - 1) * (half - 0.5f), floorY, (float)(rng.NextDouble() * 2 - 1) * (half - 0.5f));
+                bool ok = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(rp.x, rp.z)) > 1.0f;
+                foreach (var l in liquids) ok &= Vector2.Distance(new Vector2(p.x, p.z), new Vector2(l.x, l.z)) > 0.8f;
+                foreach (var n in negs) ok &= Vector2.Distance(new Vector2(p.x, p.z), new Vector2(n.transform.position.x, n.transform.position.z)) > 0.8f;
+                if (!ok) continue;
+                var obj = Instantiate(prefab, p, Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f));
+                obj.Build(rng.Next(1, 1000000), true);
+                if (Mathf.Abs(p.x) > half - obj.Radius - 0.05f || Mathf.Abs(p.z) > half - obj.Radius - 0.05f) { obj.gameObject.SetActive(false); Destroy(obj.gameObject); continue; }
+                negs.Add(obj); break;
+            }
+        }
+    }
+
+    // 로봇 카메라 시야(2.5m 안, 화면 안)에 있는 헷갈리는 물체 수
+    int NegInView()
+    {
+        int n = 0;
+        foreach (var o in negs)
+        {
+            if (o == null) continue;
+            var v = cam.WorldToViewportPoint(o.transform.position);
+            if (v.z > 0.05f && v.z < 2.5f && v.x > -0.05f && v.x < 1.05f && v.y > -0.05f && v.y < 1.05f) n++;
+        }
+        return n;
+    }
+
     void Fail(string m) { Status = "error: " + m; Debug.LogError("[LiveVerify] " + m); IsDone = true; }
 
     static RenderTexture NewRT(int w, int h)
@@ -233,7 +281,7 @@ public sealed class LiveVerifyRunner : MonoBehaviour
         var prevShown = shown;
         var t = robot.transform;
         var r = new Rec { id = recs.Count, captureId = det.LastCaptureId, w = gtInferRT.width, h = gtInferRT.height, vp = MaskGroundWarp.ViewProj(cam), captureFrame = Time.frameCount, tCapture = Now - t0, rx = t.position.x, rz = t.position.z, ryaw = t.eulerAngles.y };
-        r.viewMean = LiveExposureCalibrator.LiveMean; r.viewEv = CaptureExposure.CurrentEv;
+        r.viewMean = LiveExposureCalibrator.LiveMean; r.viewEv = CaptureExposure.CurrentEv; r.negInView = negs.Count > 0 ? NegInView() : 0;
         recs.Add(r); cur = r;
         if (prevShown != null && prevShown.pred != null && det.LatestResultMaskSnapshot != null && det.LatestResultCaptureId == prevShown.captureId)
         {
@@ -501,6 +549,7 @@ public sealed class LiveVerifyRunner : MonoBehaviour
         sb.AppendLine("seed=" + seed + " duration=" + durationSeconds + " video=" + videoPath + " screen=" + Screen.width + "x" + Screen.height + " robotView=" + w + "x" + h + " timeScale=" + Time.timeScale + " matchCaptureExposure=" + matchCaptureExposure + " displayMode=" + displayMode + " proximityStopOff=" + disableProximityStop + " evOffset=" + CaptureExposure.AcesEvOffset.ToString("F2", CI) + " meanAfterCalib=" + LiveExposureCalibrator.LastMean.ToString("F4", CI) + " liveDisplay=" + camCtrl.LiveDisplayActive + " surfaceY=" + (liquidManager != null ? liquidManager.SurfaceHeight.ToString("F4", CI) : "-") + " viewMeanLinear=" + meterMean.ToString("F4", CI));
         sb.AppendLine("model=" + c.modelAsset.name + " cfg=" + modelConfig.name + " thr=" + c.probabilityThreshold + " min=" + c.minLiquidPixelRatio + " max=" + c.maxLiquidPixelRatio + " filter=" + c.filterSegmentationComponents + " bbox=" + c.maxDetectionBoundsArea + " aspect=" + c.maxDetectionAspectRatio + " edge=" + c.detectionEdgeRejectMargin + " bottom=" + c.detectionBottomRejectMargin + " interval=" + det.inferenceInterval + " layersPerFrame=" + c.layersPerFrame);
         sb.AppendLine("robotStart=" + robot.transform.position.ToString("F3") + " yaw=" + robot.transform.eulerAngles.y.ToString("F1") + " proximityStop=" + robot.enableProximityLiquidStop + " moveSpeed=" + robot.moveSpeed);
+        foreach (var o in negs) sb.AppendLine("neg " + o.kind + " " + o.transform.position.ToString("F3") + " r=" + o.Radius.ToString("F2", CI) + " " + o.Detail);
         foreach (var g in GameObject.FindGameObjectsWithTag("Liquid")) sb.AppendLine("liquid " + g.name + " " + g.transform.position.ToString("F3") + " scale=" + g.transform.lossyScale.ToString("F3") + " boundsY=" + g.GetComponentInChildren<Renderer>().bounds.center.y.ToString("F4", CI));
         File.WriteAllText(Path.Combine(outDir, "meta.txt"), sb.ToString());
     }
@@ -525,8 +574,8 @@ public sealed class LiveVerifyRunner : MonoBehaviour
         }
         using (var w = new StreamWriter(Path.Combine(outDir, "infer_log.csv"), false, new UTF8Encoding(false)))
         {
-            w.WriteLine("infer_id,infer_start,infer_end,display_time,latency_ms,gt_px,pred_px,gt_disp_px,iou_infer,iou_display,iou_before_next,precision,recall,false_positive,detected,confidence,width,height,iou_noflip,robot_x,robot_z,robot_yaw,t_render,t_prep,t_tensor,t_sched_wall,t_sched_cpu,n_sched_frames,t_readback,n_readback_frames,t_copy,t_post,t_apply,t_total,t_post_thread,t_post_wait,iou_display_warp,iou_before_next_warp,gt_next_px,view_mean,view_ev");
-            foreach (var r in recs) w.WriteLine(RecCols(r) + "," + r.w + "," + r.h + "," + D(r.gtPx > 0 && r.predPx >= 0 ? IoU(r.tpNoFlip, r.predPx, r.gtPx) : double.NaN) + "," + D(r.rx) + "," + D(r.rz) + "," + D(r.ryaw, "F2") + "," + D(r.tm.renderMs) + "," + D(r.tm.prepMs) + "," + D(r.tm.tensorMs) + "," + D(r.tm.scheduleWallMs) + "," + D(r.tm.scheduleCpuMs) + "," + r.tm.scheduleFrames + "," + D(r.tm.readbackWaitMs) + "," + r.tm.readbackFrames + "," + D(r.tm.copyMs) + "," + D(r.tm.postMs) + "," + D(r.tm.applyMs) + "," + D(r.tm.totalMs) + "," + D(r.tm.postThreadMs) + "," + D(r.tm.postWaitMs) + "," + WarpCols(r) + "," + D(r.viewMean) + "," + D(r.viewEv, "F2"));
+            w.WriteLine("infer_id,infer_start,infer_end,display_time,latency_ms,gt_px,pred_px,gt_disp_px,iou_infer,iou_display,iou_before_next,precision,recall,false_positive,detected,confidence,width,height,iou_noflip,robot_x,robot_z,robot_yaw,t_render,t_prep,t_tensor,t_sched_wall,t_sched_cpu,n_sched_frames,t_readback,n_readback_frames,t_copy,t_post,t_apply,t_total,t_post_thread,t_post_wait,iou_display_warp,iou_before_next_warp,gt_next_px,view_mean,view_ev,neg_in_view");
+            foreach (var r in recs) w.WriteLine(RecCols(r) + "," + r.w + "," + r.h + "," + D(r.gtPx > 0 && r.predPx >= 0 ? IoU(r.tpNoFlip, r.predPx, r.gtPx) : double.NaN) + "," + D(r.rx) + "," + D(r.rz) + "," + D(r.ryaw, "F2") + "," + D(r.tm.renderMs) + "," + D(r.tm.prepMs) + "," + D(r.tm.tensorMs) + "," + D(r.tm.scheduleWallMs) + "," + D(r.tm.scheduleCpuMs) + "," + r.tm.scheduleFrames + "," + D(r.tm.readbackWaitMs) + "," + r.tm.readbackFrames + "," + D(r.tm.copyMs) + "," + D(r.tm.postMs) + "," + D(r.tm.applyMs) + "," + D(r.tm.totalMs) + "," + D(r.tm.postThreadMs) + "," + D(r.tm.postWaitMs) + "," + WarpCols(r) + "," + D(r.viewMean) + "," + D(r.viewEv, "F2") + "," + r.negInView);
         }
         File.AppendAllText(Path.Combine(outDir, "meta.txt"), "frames=" + frames.Count + " infers=" + recs.Count + " videoFrames=" + VideoFrames + " explorationDone=" + robot.HasCompletedExploration + " liquidsEnd=" + GameObject.FindGameObjectsWithTag("Liquid").Length + "\n");
     }

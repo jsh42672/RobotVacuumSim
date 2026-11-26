@@ -9,7 +9,7 @@ python ml/evaluate.py --splits ml/splits.json --out ml/eval_results \
 - real_val           : 실사 검증(학습에 안 쓴 20%)
 - unity_flat_water / unity_flat_cola / unity_meta_water / unity_meta_cola : Unity 평가 세트(제외 묶음 빼고)
 - unity_empty        : 빈 장면(오탐률 = 액체 픽셀이 하나라도 나온 이미지 비율)
-- v3_*               : eval_set_v3 (교체된 바닥·가까운 거리 포함)
+- v3_* / v4_*        : eval_set_v3 / eval_set_v4 (교체된 바닥·가까운 거리 포함, v4 = 하이라이트 수정 후)
 - neg_<물체>         : 헷갈리는 물체만. 오탐 = 예측 면적이 화면의 0.25% 이상, 물체 영역 안 예측 면적도 잰다
 - negempty_<물체>    : 같은 자세의 빈 장면(오탐 비교 기준)
 - negflat_<물체>     : 액체 + 물체의 액체 IoU / negbase_<물체> : 같은 자세의 액체만(비교 기준)
@@ -115,14 +115,17 @@ def main():
     ap.add_argument("--summary", default=None, help="요약 md 경로")
     ap.add_argument("--gpu", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="세트당 최대 장수(0=전부, 동작 확인용)")
+    ap.add_argument("--sets", default="", help="쉼표로 고른 세트만(동작 확인용, 빈 값 = 전부)")
     ap.add_argument("--threshold", type=float, default=0.5)
     a = ap.parse_args()
 
     sp = load_splits(a.splits)
     sets = {"real_val": sp["real_val"]}
-    for key, prefix in (("eval_unity", "unity_"), ("eval_v3", "v3_"), ("eval_neg", "")):
+    for key, prefix in (("eval_unity", "unity_"), ("eval_v3", "v3_"), ("eval_v4", "v4_"), ("eval_neg", "")):
         for style, items in sp.get(key, {}).items():
             sets[prefix + style] = items
+    if a.sets:
+        sets = {k: sets[k] for k in a.sets.split(",")}
     out = ensure_dir(a.out)
 
     table, failed, neg_rows = [], [], {}

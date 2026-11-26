@@ -38,6 +38,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     public int seedCount = 10;
     [Tooltip("false = Metaball 생략(Empty·Flat 만). 사실감 지표 세트 등")]
     public bool includeMetaball = true;
+    [Tooltip("false = Flat 장면을 저장하지 않음(Empty·Metaball 만). 배치 보정과 조명 가시성 미리보기는 그대로 해 조명 분포를 맞춤. negMode 는 none 이어야 함")]
+    public bool includeFlat = true;
     [Tooltip("true = Flat 액체를 물만 (콜라 제외)")]
     public bool flatWaterOnly = false;
 
@@ -74,6 +76,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     public bool useLightingModel = true;
     [Tooltip("자동 노출(올리는 건 +3 EV 까지) + 부분 자동 WB + 게인 노이즈. Empty 에서 정하고 같은 포즈의 Flat 에 그대로 사용")]
     public bool useCameraModel = true;
+    [Tooltip("기준 노출 고정(오프셋 EV, 자동 노출 목표). 목표가 0 이면 첫 장면에서 잼")]
+    public float fixedAcesEv = 0f, fixedMeterTarget = 0f;
     [Tooltip("조명·반사가 바뀐 뒤 버리는 예열 렌더 수 (같은 설정 = 픽셀 동일)")]
     public int warmupRenders = 2;
     [Tooltip("확인용: 포즈마다 밝은/어두운 장면을 번갈아 (5:5)")]
@@ -121,6 +125,8 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     public int negMin = 1, negMax = 3;
     [Tooltip("평가용 물체 변형(크기·색·구김을 학습이 쓰지 않는 구간에서)")]
     public bool negEvalVariant = false;
+    [Tooltip("eval 모드: 0 이상이면 시드와 상관없이 이 종류만(미리보기용)")]
+    public int negOnlyKind = -1;
     [Tooltip("eval 모드: 물체 종류 하나에 쓰는 시드 수")]
     public int negSeedsPerKind = 5;
     public float negDistMin = 0.15f, negDistMax = 1.5f;
@@ -475,6 +481,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
                     // ── Flat ──────────────────────────────────────────────
                     if (!running) yield break;
+                    if (!includeFlat) continue;
                     ClearLiquid();
                     yield return null;
                     UnityEngine.Random.state = liquidRandState;
@@ -1195,7 +1202,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         foreach (var vt in variants)
         {
             if (includeMetaball && !File.Exists(Path.Combine(OutRoot, StyleDir("Metaball", vt), baseName + "_rgb.png"))) return false;
-            if (!File.Exists(Path.Combine(OutRoot, StyleDir("Flat", vt), baseName + "_rgb.png"))) return false;
+            if (includeFlat && !File.Exists(Path.Combine(OutRoot, StyleDir("Flat", vt), baseName + "_rgb.png"))) return false;
         }
         return true;
     }
@@ -1253,6 +1260,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         if (waterMaterial == null) waterMaterial = FindWaterMaterial();
         // 실제 렌더에 쓰인 머티리얼 (인스턴스일 수 있음)
         var mats = GameObject.FindGameObjectsWithTag("Liquid").SelectMany(g => g.GetComponentsInChildren<Renderer>(true)).Select(r => r.material).Distinct().ToList();
+        Directory.CreateDirectory(Path.Combine(OutRoot, "Flat"));
         foreach (var entry in ablations.Split(';'))
         {
             if (string.IsNullOrWhiteSpace(entry)) continue;
@@ -1447,6 +1455,16 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     void EnsureBaseExposure()
     {
+        // T5: 기준 노출은 첫 장면 하나로 재므로 장면에 따라 달라진다(3.9~6.0, 어두운 첫 장면에서는 발산해 10.45). 이어하기 때 바뀌지 않게
+        // 작업이 정한 값 > 이 출력 폴더에 저장된 값 > 측정(범위를 벗어나면 train_set_v3 값) 순으로 쓴다
+        string expoPath = Path.Combine(OutRoot, "base_exposure.txt");
+        float savedEv = fixedAcesEv, savedMeter = fixedMeterTarget;
+        if (savedMeter <= 0f && File.Exists(expoPath))
+        {
+            var sp = File.ReadAllText(expoPath).Trim().Split(' ');
+            if (sp.Length == 2) { savedEv = float.Parse(sp[0], CultureInfo.InvariantCulture); savedMeter = float.Parse(sp[1], CultureInfo.InvariantCulture); }
+        }
+        if (savedMeter > 0f) { UseBaseExposure(savedEv, savedMeter, expoPath, "고정"); return; }
         // 기준 노출: 기준 장면(4000K, 주변 1, 헤드라이트 끔)의 화면 평균이 룩뎁 보정 목표(0.1933, wood 실사 바닥에 맞춘 값)가 되도록
         // 노출 오프셋을 정함. 기존 BaseEv -5 는 옛 헤드라이트(0.4, 바닥 바로 위)가 화면 대부분을 밝히던 때의 값이라
         // 헤드라이트 없는 방은 약 -6.5 EV 수준으로 거의 검게 나옴(M1 첫 확인 캡처 1/10 통과 원인)
@@ -1464,7 +1482,18 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         CaptureExposure.Set(0f);
         WarmupRenders();
         meterTarget = MeterLinear();
-        Debug.Log("[EvalCapture] 캡처 기준 노출 오프셋 = " + CaptureExposure.AcesEvOffset.ToString("F2", CultureInfo.InvariantCulture) + " EV");
+        bool bad = meterTarget < 0.17f || meterTarget > 0.25f;
+        if (bad) Debug.LogWarning("[EvalCapture] 기준 노출 측정이 범위를 벗어남(오프셋 " + CaptureExposure.AcesEvOffset.ToString("F2", CultureInfo.InvariantCulture) + ", 평균 " + meterTarget.ToString("F4", CultureInfo.InvariantCulture) + ") → 기본값 사용");
+        UseBaseExposure(bad ? DefaultAcesEv : CaptureExposure.AcesEvOffset, bad ? DefaultMeterTarget : meterTarget, expoPath, bad ? "기본값" : "측정");
+    }
+
+    const float DefaultAcesEv = 5.75f, DefaultMeterTarget = 0.2074f;   // train_set·train_set_v3 생성 때 측정값
+    void UseBaseExposure(float ev, float meter, string path, string how)
+    {
+        CaptureExposure.AcesEvOffset = ev; meterTarget = meter;
+        CaptureExposure.Set(0f);
+        File.WriteAllText(path, ev.ToString("R", CultureInfo.InvariantCulture) + " " + meter.ToString("R", CultureInfo.InvariantCulture));
+        Debug.Log("[EvalCapture] 캡처 기준 노출 오프셋 = " + ev.ToString("F2", CultureInfo.InvariantCulture) + " EV (" + how + ")");
         Debug.Log("[EvalCapture] 자동 노출 목표(기준 장면 화면 평균, 선형) = " + meterTarget.ToString("F4", CultureInfo.InvariantCulture));
         CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
         CaptureLightingModel.RenderReflection(robotCamera);
@@ -1581,7 +1610,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         cmd.SetGlobalFloat(s_GTUseMaskId, 0f);
         foreach (var h in objs)
             foreach (var r in h.GetComponentsInChildren<Renderer>(true))
-                for (int sm = 0; sm < GetSubMeshCount(r); sm++) cmd.DrawRenderer(r, gtMaskMaterial, sm, 0);
+                for (int sm = 0; sm < GetSubMeshCount(r) && r.name != HardNegativeObject.ShadowName; sm++) cmd.DrawRenderer(r, gtMaskMaterial, sm, 0);
         Graphics.ExecuteCommandBuffer(cmd); cmd.Dispose();
         var t = new Texture2D(exportWidth, exportHeight, TextureFormat.RGBA32, false, false);
         RenderTexture.active = rt; t.ReadPixels(new Rect(0, 0, exportWidth, exportHeight), 0, 0); t.Apply(false, false); RenderTexture.active = null;
@@ -1615,7 +1644,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         Vector3 fwd = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized, ground = new Vector3(cam.position.x, floorY, cam.position.z);
         for (int i = 0; i < count; i++)
         {
-            int kind = negMode == "eval" ? Mathf.Clamp((seed - seedStart) / Mathf.Max(1, negSeedsPerKind), 0, negPrefabs.Length - 1) : rng.Next(negPrefabs.Length);
+            int kind = negMode == "eval" && negOnlyKind >= 0 ? negOnlyKind : negMode == "eval" ? Mathf.Clamp((seed - seedStart) / Mathf.Max(1, negSeedsPerKind), 0, negPrefabs.Length - 1) : rng.Next(negPrefabs.Length);
             // 거리를 먼저 정하고(로그 균등) 그 거리에서 방향·형상을 바꿔 가며 시도 → 액체를 피하느라 먼 쪽으로만 몰리지 않게.
             // 평가 모드는 시드마다 거리 구간을 나눠 0.15~1.5m 를 고르게 채움(안 되면 아무 거리)
             float lo = Mathf.Log(negDistMin), hi = Mathf.Log(negDistMax), d = 0f;
@@ -1627,6 +1656,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                 int objSeed = rng.Next(1, 1000000);
                 Vector3 p = ground + Quaternion.AngleAxis(R(-28f, 28f), Vector3.up) * fwd * d;
                 var obj = Instantiate(negPrefabs[kind], p, Quaternion.Euler(0f, R(0f, 360f), 0f));
+                obj.floorLuma = FloorLuma();
                 obj.Build(objSeed, negEvalVariant);
                 bool ok = Mathf.Abs(p.x) < half - obj.Radius - 0.03f && Mathf.Abs(p.z) < half - obj.Radius - 0.03f
                           && (obj.Height < 0.02f || d - obj.Radius > 0.05f) && ClearOfFurniture(p, obj.Radius);
@@ -1635,7 +1665,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                     var m = MaskFrom(CaptureNegMask(new[] { obj }));
                     int n = 0, hit = 0;
                     for (int k = 0; k < m.Length; k++) if (m[k]) { n++; if (blocked[k]) hit++; }
-                    ok = n >= 150 && n <= m.Length * (alone ? 0.45f : 0.3f) && hit == 0;
+                    ok = n >= (obj.kind == HardNegativeKind.DryStain ? 2500 : 150) && n <= m.Length * (alone ? 0.45f : 0.3f) && hit == 0;
                     if (ok) for (int k = 0; k < m.Length; k++) if (m[k]) blocked[k] = true;   // 물체끼리도 겹치지 않게
                 }
                 if (ok) { curNegs.Add(obj); curNegDist.Add(d); break; }
@@ -1643,6 +1673,26 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                 obj.gameObject.SetActive(false); Destroy(obj.gameObject);
             }
         }
+    }
+
+    Material floorLumaMat; float floorLumaVal = -1f;
+    /// <summary>현재 바닥 머티리얼 기본 색의 평균 휘도(선형)</summary>
+    float FloorLuma()
+    {
+        var m = floorMatFixed;
+        if (m == null) return -1f;
+        if (m == floorLumaMat) return floorLumaVal;
+        floorLumaMat = m;
+        Texture tex = m.HasProperty("_BaseMap") ? m.GetTexture("_BaseMap") : null;
+        Color bc = m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor").linear : Color.white;
+        var rt = RenderTexture.GetTemporary(16, 16, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+        Graphics.Blit(tex != null ? tex : Texture2D.whiteTexture, rt);
+        var t = new Texture2D(16, 16, TextureFormat.RGBAHalf, false, true);
+        var act = RenderTexture.active; RenderTexture.active = rt; t.ReadPixels(new Rect(0, 0, 16, 16), 0, 0); RenderTexture.active = act; RenderTexture.ReleaseTemporary(rt);
+        float l = 0f; foreach (var c in t.GetPixels()) l += 0.2126f * c.r * bc.r + 0.7152f * c.g * bc.g + 0.0722f * c.b * bc.b;
+        Destroy(t); floorLumaVal = l / 256f;
+        Debug.Log("[EvalCapture] 바닥 평균 휘도 " + m.name + " = " + floorLumaVal.ToString("F3", CultureInfo.InvariantCulture));
+        return floorLumaVal;
     }
 
     bool ClearOfFurniture(Vector3 p, float radius)

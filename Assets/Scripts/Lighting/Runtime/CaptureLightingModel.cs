@@ -176,6 +176,14 @@ public static class CaptureLightingModel
         if (l != null && !lightOrig.ContainsKey(l)) lightOrig[l] = (l.intensity, l.color, l.enabled);
     }
 
+    /// <summary>천장 조명 바로 위(수평 0.1m 이내) 발광 기구의 아랫면 높이. 물에 비친 조명 원판이 평면 반사의 기구와 겹치게 함. 없으면 조명 높이</summary>
+    public static float FixtureY(Scene room, Vector3 lightPos)
+    {
+        foreach (var r in InScene<Renderer>(room))
+            if (r.name == "CeilingFixture" && Mathf.Abs(r.bounds.center.x - lightPos.x) < 0.1f && Mathf.Abs(r.bounds.center.z - lightPos.z) < 0.1f) return r.bounds.min.y;
+        return lightPos.y;
+    }
+
     /// <summary>조명 표본 적용 (Apply 후 RenderReflection, 예열 렌더 2회 권장)</summary>
     public static void Apply(Sample s, Light headLight, Camera cam, Material waterMaterial = null)
     {
@@ -216,7 +224,7 @@ public static class CaptureLightingModel
             if (n < 16 && l.name.StartsWith("CeilLight_"))
             {
                 col[n] = new Vector4(cc.r, cc.g, cc.b, 1f);
-                pos[n++] = new Vector4(l.transform.position.x, l.transform.position.y, l.transform.position.z, l.intensity * s.ambient);
+                pos[n++] = new Vector4(l.transform.position.x, FixtureY(room, l.transform.position), l.transform.position.z, l.intensity * s.ambient);
             }
         Shader.SetGlobalVectorArray("_SpecLightPos", pos);
         Shader.SetGlobalVectorArray("_SpecLightCol", col);

@@ -48,9 +48,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::HardNegativeObject
   kind: 1
   materials:
-  - {fileID: 2100000, guid: a6709234d98fa4d42b2eccf4268187d8, type: 2}
+  - {fileID: 2100000, guid: 0e7d477b7e17c8947a9cfcd3174f0da5, type: 2}
+  - {fileID: 2100000, guid: d4560716af6a7ac43ad76e8ce105ae26, type: 2}
+  - {fileID: 2100000, guid: 83007280c2b8a5b45b15082f064c8c49, type: 2}
+  - {fileID: 2100000, guid: 87c79270aafa3a24aa7d0dc68eb7fb89, type: 2}
   textures: []
   evalTextures: 2
+  meshes:
+  - {fileID: 4300000, guid: d83756225b95d7540b972cea6640fae3, type: 2}
+  floorLuma: -1
   lightBase: 1.2
 --- !u!33 &4692944447188650998
 MeshFilter:
@@ -85,7 +91,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: a6709234d98fa4d42b2eccf4268187d8, type: 2}
+  - {fileID: 2100000, guid: 0e7d477b7e17c8947a9cfcd3174f0da5, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0

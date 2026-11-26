@@ -388,7 +388,7 @@ public class RoomSizeManager : MonoBehaviour
         foreach (var root in scene.GetRootGameObjects())
             foreach (var l in root.GetComponentsInChildren<Light>(true))
                 if (n < MaxSpecLights && l.name.StartsWith("CeilLight_"))
-                    arr[n++] = new Vector4(l.transform.position.x, l.transform.position.y, l.transform.position.z, l.intensity);
+                    arr[n++] = new Vector4(l.transform.position.x, CaptureLightingModel.FixtureY(scene, l.transform.position), l.transform.position.z, l.intensity);
         Shader.SetGlobalVectorArray(s_SpecLightPosId, arr);
         Shader.SetGlobalFloat(s_SpecLightCountId, n);
     }

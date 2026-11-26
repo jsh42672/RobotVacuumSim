@@ -88,6 +88,13 @@ Shader "Custom/FlatLiquidSurface"
         _GlintStrength     ("Glint Strength",             Range(0, 4))    = 0
         _SpecLightStrength ("Ceiling Spec-only Lights",   Range(0, 20))   = 0
         _SpecLightSmooth   ("Spec-only Smoothness",       Range(0.5, 1))  = 0.97
+        // T5: 천장 조명 전용 스펙큘러를 점광원 Blinn-Phong(넓은 꼬리가 포화 → 흰 페인트) 대신 조명 원판의 거울상으로. 0 = 기존
+        _SpecDisc          ("Ceiling Light as Reflected Disc", Range(0, 1)) = 0
+        _SpecDiscRadius    ("Reflected Disc Radius (m)",  Range(0.02, 0.4)) = 0.16
+        // 하이라이트 밝기 상한: 노출 적용 뒤 선형 값(로봇 카메라, CaptureExposure). 다른 카메라는 바닥 밝기의 6배
+        _SpecDiscMax       ("Highlight Max (exposed linear)", Range(0.1, 4)) = 0.9
+        // 원판 반사에 쓰는 노멀의 잔물결 비율(1 = 전부)
+        _SpecDiscNormal    ("Disc Normal Ripple",         Range(0, 1)) = 0.35
         [Toggle] _GTMode        ("GT Mode (white mask)", Float) = 0
         // 디버그: 1=OpaqueTexture 원본만 출력
         [Toggle] _DebugOpaqueOnly ("Debug: Opaque Only", Float) = 0
@@ -142,6 +149,8 @@ Shader "Custom/FlatLiquidSurface"
             float4 _SpecLightTint;
             // l1: 조명별 색 (실시간 조명 모드). rgb 합이 0 이면 _SpecLightTint
             float4 _SpecLightCol[16];
+            // 로봇 카메라 후처리 노출 배율 2^EV (CaptureExposure 가 설정, 없으면 0)
+            float _CaptureExposureMul;
             float3 SpecTint() { return dot(_SpecLightTint.rgb, 1.0.xxx) > 0.0 ? _SpecLightTint.rgb : float3(1.0, 0.98, 0.94); }
 
             CBUFFER_START(UnityPerMaterial)
@@ -208,6 +217,10 @@ Shader "Custom/FlatLiquidSurface"
                 float  _GlintStrength;
                 float  _SpecLightStrength;
                 float  _SpecLightSmooth;
+                float  _SpecDisc;
+                float  _SpecDiscRadius;
+                float  _SpecDiscMax;
+                float  _SpecDiscNormal;
                 float4 _MaskTex_TexelSize;
             CBUFFER_END
 
@@ -277,6 +290,32 @@ Shader "Custom/FlatLiquidSurface"
                 return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
             }
 
+            // 반사 광선이 천장 높이와 만나는 점이 조명 원판 안이면 빛남 → 조명 모양(원)의 작은 거울상. 밝기 = 원판 휘도 × 프레넬
+            float3 DiscSpecular(float3 normalWS, float3 geomNormalWS, float3 viewDir, float3 positionWS)
+            {
+                float3 n = normalize(lerp(geomNormalWS, normalWS, _SpecDiscNormal));
+                float3 R = reflect(-viewDir, n);
+                int cnt = (int)_SpecLightCount;
+                if (cnt <= 0 || _SpecLightStrength <= 0.0) return 0;
+                float2 slope = R.xz / max(R.y, 0.02);
+                // 화면 한 픽셀이 천장에서 차지하는 크기(m) → 가장자리 안티에일리어싱, 원판보다 크면 덮는 비율만큼 약하게
+                float px = length(fwidth(positionWS.xz + slope * 2.5));
+                float r = _SpecDiscRadius, w = clamp(px, 0.08 * r, r);
+                float cover = saturate(r * r / max(px * px, 1e-6));
+                float nv = saturate(dot(n, viewDir));
+                float f = saturate((_FresnelF0 + (1.0 - _FresnelF0) * pow(1.0 - nv, 5.0)) * _ReflectionStrength);
+                float3 s = 0;
+                for (int k = 0; k < cnt; k++)
+                {
+                    float h = _SpecLightPos[k].y - positionWS.y;
+                    float d = length(positionWS.xz + slope * h - _SpecLightPos[k].xz);
+                    float disc = (1.0 - smoothstep(r - w, r + w, d)) * cover * step(0.02, R.y);
+                    float3 lc = dot(_SpecLightCol[k].rgb, 1.0.xxx) > 0.0 ? _SpecLightCol[k].rgb : SpecTint();
+                    s += lc * (_SpecLightPos[k].w / (r * r) * disc * f);
+                }
+                return s;
+            }
+
             // 메인·추가·전용 스펙큘러 합 (smooth 만 다르게 두 번 호출: 보통 / 테두리·방울용 날카로운)
             float3 SumSpecular(float3 normalWS, float3 viewDir, float3 positionWS, float4 shadowCoord, float smooth, float specOnlySmooth, float2 screenUV, bool includeAdd = true)
             {
@@ -296,7 +335,7 @@ Shader "Custom/FlatLiquidSurface"
                     LIGHT_LOOP_END
                 }
                 #endif
-                if (_SpecLightStrength > 0.0)
+                if (_SpecLightStrength > 0.0 && _SpecDisc < 0.5)
                 {
                     int cnt = (int)_SpecLightCount;
                     // Blinn-Phong 정규화 (p+8)/(8π): 매끈할수록 작고 밝은 점
@@ -499,13 +538,24 @@ Shader "Custom/FlatLiquidSurface"
                 float edgeSpecW = saturate(max(rimBand, thickBand) * 4.0);
                 if (edgeSpecW > 0.0 && _CausticBand > 0.0)
                     specular = lerp(specular, SumSpecular(normalWS, viewDir, input.positionWS, shadowCoord, _Smoothness, _SpecLightSmooth, screenUV, false), edgeSpecW);
+                // T5: 천장 조명 = 원판 거울상, 모든 스펙큘러에 밝기 상한
+                float specCap = 1e6; float3 discSpec = 0;
+                if (_SpecDisc > 0.5)
+                {
+                    specCap = _FloorPlanarReflActive > 0.5 && _CaptureExposureMul > 0.0 ? _SpecDiscMax / _CaptureExposureMul : max(Luminance(opaqueColor), 1e-3) * 6.0;
+                    float3 gn = normalize(input.normalWS); if (dot(gn, viewDir) < 0.0) gn = -gn;
+                    discSpec = DiscSpecular(normalWS, gn, viewDir, input.positionWS);
+                    specular += discSpec;
+                    float sl = max(specular.r, max(specular.g, specular.b));
+                    specular *= min(1.0, specCap / max(sl, 1e-6));   // 색을 유지하며 상한
+                }
                 float sharpW = max(rimBand, domeW);
                 float3 specSharp = specular;
                 if (sharpW > 0.0 && _RimSmooth > 0.0)
                 {
                     float3 sharpAll = SumSpecular(normalWS, viewDir, input.positionWS, shadowCoord, _RimSmooth, max(_RimSmooth, _SpecLightSmooth), screenUV, true);
                     float3 sharpArr = SumSpecular(normalWS, viewDir, input.positionWS, shadowCoord, _RimSmooth, max(_RimSmooth, _SpecLightSmooth), screenUV, false);
-                    specSharp = rimBand >= domeW ? sharpArr : sharpAll;   // 테두리 = 천장(전용 배열) 반짝임만, 물방울 = 모든 조명
+                    specSharp = min((rimBand >= domeW ? sharpArr : sharpAll) + discSpec, specCap);   // 테두리 = 천장(전용 배열) 반짝임만, 물방울 = 모든 조명
                 }
 
                 // ── 반사 (프레넬 Schlick, 물 F0=0.02) ─────────────────
@@ -544,7 +594,16 @@ Shader "Custom/FlatLiquidSurface"
                 if (sharpW > 0.0)
                     specOut = lerp(specular, min(specSharp * (1.0 + _RimBrightness), _RimMaxAdd), sharpW);
                 if (_PhysEdge > 0.5) glint *= saturate(physH / physHMax);   // D0: 글린트 ∝ 높이
-                float3 finalColor = lerp(baseColor, reflColor, reflW) + specOut + glint * reflW;
+                // 원판과 글린트(평면 반사의 밝은 점)가 겹쳐 커지지 않게 합에 같은 상한
+                float3 addSpec = specOut + glint * reflW;
+                addSpec *= min(1.0, specCap / max(max(addSpec.r, max(addSpec.g, addSpec.b)), 1e-6));
+                float3 finalColor = lerp(baseColor, reflColor, reflW) + addSpec;
+                // 반사(천장 조명 기구·밝은 무늬)까지 더한 값도 상한의 1.25배를 넘지 않게
+                if (_SpecDisc > 0.5)
+                {
+                    float fl = max(finalColor.r, max(finalColor.g, finalColor.b)), fcap = max(specCap * 1.25, max(opaqueColor.r, max(opaqueColor.g, opaqueColor.b)));
+                    finalColor *= min(1.0, fcap / max(fl, 1e-6));
+                }
                 if (_ThickPx > 0.0 && thickBand > 0.0 && (_ThickBright > 0.0 || _ThickDark > 0.0))
                 {
                     // 천장 조명 방향(세기 가중 합)을 표면 접평면으로

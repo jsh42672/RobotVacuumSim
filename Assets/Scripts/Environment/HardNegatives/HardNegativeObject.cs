@@ -16,6 +16,10 @@ public sealed class HardNegativeObject : MonoBehaviour
     [Tooltip("얼룩 마스크·조명 쿠키. 뒤쪽 evalTextures 장은 평가 변형 전용")]
     public Texture2D[] textures;
     public int evalTextures = 2;
+    [Tooltip("원본 메시(읽기 가능, 바닥 y=0)")]
+    public Mesh[] meshes;
+    [Tooltip("바닥 평균 휘도(선형). 마른 얼룩의 색 계열을 고르는 데 씀. 음수 = 모름")]
+    public float floorLuma = -1f;
     [Tooltip("조명 얼룩 기준 세기(밝은 장면)")]
     public float lightBase = 1.2f;
 
@@ -117,6 +121,11 @@ public sealed class HardNegativeObject : MonoBehaviour
         m.SetVertices(b.v); m.SetUVs(0, b.uv); m.subMeshCount = b.sub.Count;
         for (int i = 0; i < b.sub.Count; i++) m.SetTriangles(b.sub[i], i);
         m.RecalculateNormals(); m.RecalculateTangents(); m.RecalculateBounds();
+        CommitMesh(m, mats);
+    }
+
+    void CommitMesh(Mesh m, params Material[] mats)
+    {
         owned.Add(m);
         var mf = GetComponent<MeshFilter>(); if (mf == null) mf = gameObject.AddComponent<MeshFilter>();
         var mr = GetComponent<MeshRenderer>(); if (mr == null) mr = gameObject.AddComponent<MeshRenderer>();
@@ -144,52 +153,128 @@ public sealed class HardNegativeObject : MonoBehaviour
         Detail = $"{w:F2}x{h:F2}";
     }
 
-    // ── 구겨진 비닐봉지: 각진 주름 면, 불규칙한 윤곽, 손잡이 ──
+    // ── 비닐봉지(Poly Haven trashbag, CC0): (a) 서 있는 봉투 = 원래 모양, (b) 바닥에 퍼진 봉투 = Y 를 누르고 XZ 를 키움, 반투명 ──
+    // materials: 0 검정(원본 색), 1 흰색·유색(무채색 무늬 × 색), 2 반투명
     void Bag()
     {
-        float r = U(0.06f, 0.15f), H = U(0.025f, 0.085f), asp = U(0.7f, 1.35f), f = U(1.5f, 3.2f), o = Any(0, 500);
-        int n = 22; bool flat = true;
-        var b = new MB(); var p = new Vector3[n + 1, n + 1];
-        for (int i = 0; i <= n; i++)
-            for (int j = 0; j <= n; j++)
-            {
-                float x = 2f * i / n - 1, z = 2f * j / n - 1;
-                // 정사각형 → 원판, 윤곽은 노이즈로 들쭉날쭉
-                float dx = x * Mathf.Sqrt(1 - z * z / 2), dz = z * Mathf.Sqrt(1 - x * x / 2), q = Mathf.Sqrt(dx * dx + dz * dz), ang = Mathf.Atan2(dz, dx);
-                float outl = 0.72f + 0.45f * N(Mathf.Cos(ang), Mathf.Sin(ang), 1.6f, o) + 0.12f * Ridge(Mathf.Cos(ang), Mathf.Sin(ang), 4f, o + 9);
-                float crease = 0.72f * Ridge(dx, dz, f, o + 3) + 0.28f * Ridge(dx, dz, f * 1.9f, o + 17);
-                float y = H * Mathf.Pow(Mathf.Max(0, 1 - q * q), 0.55f) * (0.35f + 0.75f * crease * crease);
-                y += 0.003f * Ridge(dx, dz, f * 1.5f, o + 41) * (q > 0.75f ? 1f : 0.3f);
-                float jx = (N(dx, dz, f * 1.7f, o + 60) - 0.5f) * 0.2f, jz = (N(dx, dz, f * 1.7f, o + 80) - 0.5f) * 0.2f;
-                p[i, j] = new Vector3((dx * outl + jx) * r * asp, 0.0015f + y, (dz * outl + jz) * r / asp);
-            }
-        for (int i = 0; i < n; i++)
-            for (int j = 0; j < n; j++)
-            {
-                Vector3 a = p[i, j], c1 = p[i, j + 1], d = p[i + 1, j + 1], e = p[i + 1, j];
-                if (flat)   // 면마다 따로(각진 주름)
-                {
-                    var t = b.Sub(0); int k = b.v.Count;
-                    b.Vert(a, Vector2.zero); b.Vert(c1, Vector2.up); b.Vert(d, Vector2.one); b.Vert(a, Vector2.zero); b.Vert(d, Vector2.one); b.Vert(e, Vector2.right);
-                    for (int q = 0; q < 6; q++) t.Add(k + q);
-                }
-            }
-        // 손잡이 고리 2개
-        for (int s = -1; s <= 1; s += 2)
+        bool spread = R01() < 0.5f;
+        float sc = spread ? U(0.28f, 0.62f) : U(0.35f, 0.85f), sy = spread ? U(0.2f, 0.37f) : 1f, sxz = spread ? U(1.1f, 1.3f) : 1f, asp = U(0.9f, 1.1f);
+        float o = Any(0, 500), amp = Any(0.01f, 0.035f);
+        var src = meshes[0]; var v = src.vertices; var nrm = src.normals; var tan = src.tangents;
+        var k = new Vector3(sc * sxz * asp, sc * sy, sc * sxz / asp);
+        // 바닥 쪽 5% 를 눌러 평평하게: 최저점 = 바닥, 몇 점이 아니라 면으로 닿게
+        float sink = src.bounds.max.y * (spread ? 0.09f : 0.06f);
+        for (int q = 0; q < v.Length; q++)
         {
-            float hw = r * Any(0.12f, 0.2f), len = r * Any(0.5f, 0.9f); Vector3 c = new Vector3(s * r * 0.35f, 0.004f, r / asp * 0.75f);
-            Vector3 prevA = c, prevB = c + new Vector3(hw, 0.002f, 0);
-            for (int k = 1; k <= 10; k++)
-            {
-                float a = Mathf.PI * k / 10f; Vector3 q = c + new Vector3(s * Mathf.Sin(a) * hw * 1.5f, 0.004f + 0.008f * Mathf.Sin(a) * R01(), (1 - Mathf.Cos(a)) * 0.5f * len);
-                Vector3 qb = q + new Vector3(hw, 0.003f * R01(), 0); b.Face(0, prevA, q, qb, prevB); prevA = q; prevB = qb;
-            }
+            // 낮은 주파수로 조금씩 찌그러뜨려 같은 모델이라도 모양이 다르게(바닥 닿는 곳은 그대로)
+            Vector3 p = v[q]; float w = Mathf.Clamp01(p.y / 0.08f);
+            p.x += (N(p.y, p.z, 5f, o) - 0.5f) * amp * 2f * w; p.z += (N(p.x, p.y, 5f, o + 71) - 0.5f) * amp * 2f * w; p.y *= 1f + (N(p.x, p.z, 4f, o + 143) - 0.5f) * 0.18f;
+            p.y = Mathf.Max(0f, p.y - sink);
+            v[q] = Vector3.Scale(p, k) + Vector3.up * 0.0006f;
+            nrm[q] = new Vector3(nrm[q].x / k.x, nrm[q].y / k.y, nrm[q].z / k.z).normalized;
+            Vector3 t = Vector3.Scale(tan[q], k).normalized; tan[q] = new Vector4(t.x, t.y, t.z, tan[q].w);
         }
-        // 노출 기준에서 흰색(1)은 하얗게 날아가므로 반투명 비닐의 확산 반사율을 낮춤
-        Color col = Pick(new[] { new Color(.5f, .5f, .5f), new Color(.45f, .47f, .5f), new Color(.38f, .42f, .5f), new Color(.36f, .45f, .39f), new Color(.06f, .06f, .065f), new Color(.5f, .44f, .3f) });
-        col.a = U(0.22f, 0.65f);
-        Commit(b, Mat(0, m => { m.SetColor("_BaseColor", col); m.SetFloat("_Smoothness", Any(.68f, .9f)); }));
-        Detail = $"a{col.a:F2}";
+        var m = new Mesh { name = "HN_" + kind, indexFormat = src.indexFormat };
+        m.vertices = v; m.normals = nrm; m.tangents = tan; m.uv = src.uv; m.triangles = src.triangles; m.RecalculateBounds();
+        // 바닥 윤곽(각도별 최대 반지름): 접힌 테두리·접지 그림자에 씀
+        const int A = 72; var sil = new float[A]; var foot = new float[A]; Vector3 cen = m.bounds.center; cen.y = 0f; float top = m.bounds.max.y;
+        foreach (var p in v)
+        {
+            Vector3 q = p - cen; float r = new Vector2(q.x, q.z).magnitude; int a = (int)(Mathf.Repeat(Mathf.Atan2(q.z, q.x) / (2f * Mathf.PI), 1f) * A) % A;
+            if (p.y < Mathf.Max(0.03f, 0.35f * top)) sil[a] = Mathf.Max(sil[a], r);
+            if (p.y < Mathf.Max(0.012f, 0.07f * top)) foot[a] = Mathf.Max(foot[a], r);
+        }
+        Fill(sil, m.bounds.extents.x * 0.6f); Fill(foot, m.bounds.extents.x * 0.5f);
+        if (spread)
+        {
+            // (b) 우유빛 흰색·옅은 파랑, 불투명도 0.6~0.85(바닥색이 그대로 비치면 물처럼 보임), 주름 노멀을 세게
+            Color c = Pick(new[] { new Color(.66f, .67f, .68f), new Color(.56f, .63f, .72f), new Color(.63f, .66f, .7f), new Color(.68f, .68f, .66f), new Color(.52f, .6f, .71f), new Color(.6f, .64f, .69f) });
+            c.a = U(0.6f, 0.815f); float bump = Any(1.9f, 2.8f), sm = Any(0.85f, 1f);
+            Material body = Mat(2, x => { x.SetColor("_BaseColor", c); x.SetFloat("_Smoothness", sm); x.SetFloat("_BumpScale", bump); });
+            Color ce = c * 0.86f;   // 테두리는 살짝 어둡게(접힌 선이 하얗게 날아가지 않고 보이게)
+            ce.a = Mathf.Min(0.95f, c.a + 0.1f);
+            Material edge = Mat(2, x => { x.SetColor("_BaseColor", ce); x.SetFloat("_Smoothness", sm); x.SetFloat("_BumpScale", 1f); x.SetFloat("_Cull", 0f); });
+            AddFoldedEdge(m, sil, cen);
+            CommitMesh(m, body, edge);
+            ContactShadow(foot, cen, 0.5f);
+            Detail = "spread milky a" + c.a.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + $" h{Height:F2}";
+            return;
+        }
+        int mode = rng.Next(3);   // 0 흰색, 1 검정, 2 반투명
+        Material mat; string name;
+        if (mode == 1) { float g = Any(0.8f, 1.6f); mat = Mat(0, x => { x.SetColor("_BaseColor", new Color(g, g, g, 1f)); x.SetFloat("_Smoothness", Any(0.75f, 1f)); }); name = "black"; }
+        else if (mode == 0)
+        {
+            Color c = Pick(new[] { new Color(.62f, .62f, .6f), new Color(.55f, .56f, .58f), new Color(.6f, .58f, .52f), new Color(.68f, .68f, .67f), new Color(.5f, .52f, .55f), new Color(.58f, .6f, .58f) });
+            mat = Mat(1, x => { x.SetColor("_BaseColor", c); x.SetFloat("_Smoothness", Any(0.75f, 1f)); }); name = "white";
+        }
+        else
+        {
+            // 노출 기준에서 흰색(1)은 하얗게 날아가므로 반투명 비닐의 확산 반사율을 낮춤
+            Color c = Pick(new[] { new Color(.45f, .45f, .45f), new Color(.4f, .43f, .47f), new Color(.46f, .44f, .4f), new Color(.36f, .42f, .4f), new Color(.14f, .14f, .15f), new Color(.38f, .4f, .44f) });
+            c.a = U(0.4f, 0.66f); mat = Mat(2, x => { x.SetColor("_BaseColor", c); x.SetFloat("_Smoothness", Any(0.85f, 1f)); x.SetFloat("_BumpScale", 1.5f); }); name = "clear a" + c.a.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        CommitMesh(m, mat);
+        ContactShadow(foot, cen, mode == 2 ? 0.6f : 0.85f);
+        Detail = "stand " + name + $" h{Height:F2}";
+    }
+
+    static void Fill(float[] a, float def)
+    {
+        // 빈 각도는 이웃 값으로, 그다음 가볍게 평활
+        int n = a.Length; var o = (float[])a.Clone();
+        for (int i = 0; i < n; i++) if (o[i] <= 0f) { for (int d = 1; d < n / 2 && a[i] <= 0f; d++) a[i] = Mathf.Max(o[(i + d) % n], o[(i + n - d) % n]); if (a[i] <= 0f) a[i] = def; }
+        o = (float[])a.Clone(); for (int i = 0; i < n; i++) a[i] = 0.25f * o[(i + n - 1) % n] + 0.5f * o[i] + 0.25f * o[(i + 1) % n];
+    }
+
+    /// <summary>퍼진 봉투의 접힌 테두리(물결 모양 두 겹 띠)와 손잡이 고리 2개 → 서브메시 1</summary>
+    void AddFoldedEdge(Mesh m, float[] sil, Vector3 cen)
+    {
+        var v = new List<Vector3>(m.vertices); var uv = new List<Vector2>(m.uv); var t = new List<int>(); int A = sil.Length; float o = Any(0, 300), wd = U(0.016f, 0.034f);
+        Vector3 Dir(float a) => new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+        int first = v.Count; const int ringN = 4;
+        for (int i = 0; i <= A; i++)
+        {
+            float a = 2f * Mathf.PI * i / A, r = sil[i % A], n1 = N(Mathf.Cos(a), Mathf.Sin(a), 5f, o), n2 = Ridge(Mathf.Cos(a), Mathf.Sin(a), 7f, o + 40); float w = wd * (0.5f + 1.0f * n1);
+            Vector3 d = Dir(a), c = cen + d * r;
+            // 안쪽에서 나와 → 바닥에 닿아 퍼지고 → 말려 올라와 → 안으로 접힘
+            var pr = new[] { c - d * (0.25f * w) + Vector3.up * (0.006f + 0.008f * n2), c + d * w + Vector3.up * 0.0012f, c + d * (w * 1.08f) + Vector3.up * (0.0035f + 0.007f * n2), c + d * (w * 0.45f) + Vector3.up * (0.005f + 0.012f * n2) };
+            for (int k = 0; k < ringN; k++) { v.Add(pr[k]); uv.Add(new Vector2(i / (float)A * 3f, 0.1f + 0.06f * k)); }
+        }
+        void Q(int a, int b, int c, int d) { t.Add(a); t.Add(b); t.Add(c); t.Add(a); t.Add(c); t.Add(d); }
+        for (int i = 0; i < A; i++) for (int k = 0; k + 1 < ringN; k++) { int x = first + i * ringN + k; Q(x, x + ringN, x + ringN + 1, x + 1); }
+        // 손잡이: 테두리 밖으로 나온 납작한 고리
+        float ha = Any(0, 2f * Mathf.PI);
+        for (int h = -1; h <= 1; h += 2)
+        {
+            float a = ha + h * 0.42f; int ai = (int)(Mathf.Repeat(a / (2f * Mathf.PI), 1f) * A) % A; Vector3 d = Dir(a), side = new Vector3(-d.z, 0f, d.x), c = cen + d * (sil[ai] * 0.97f);
+            float len = U(0.05f, 0.11f), hw = len * Any(0.3f, 0.45f), bw = U(0.008f, 0.016f); int f0 = v.Count, seg = 18;
+            for (int s = 0; s <= seg; s++)
+            {
+                float q = Mathf.PI * s / seg; Vector3 p = c + side * (Mathf.Cos(q) * hw) + d * (Mathf.Sin(q) * len) + Vector3.up * (0.004f + 0.006f * N(s, h, 0.35f, o + 9)), nrm2 = (side * (Mathf.Cos(q) * len) + d * (Mathf.Sin(q) * hw)).normalized;
+                v.Add(p - nrm2 * bw); uv.Add(new Vector2(s * 0.08f, 0.3f)); v.Add(p + nrm2 * bw + Vector3.up * 0.002f); uv.Add(new Vector2(s * 0.08f, 0.36f));
+            }
+            for (int s = 0; s < seg; s++) { int x = f0 + s * 2; Q(x, x + 2, x + 3, x + 1); }
+        }
+        var n0 = m.normals; var t0 = m.triangles; int baseN = n0.Length;
+        m.SetVertices(v); m.SetUVs(0, uv); m.subMeshCount = 2; m.SetTriangles(t0, 0); m.SetTriangles(t, 1);
+        // 본체 노멀은 원본을 쓰고 테두리만 새로 계산
+        m.RecalculateNormals(); var rn = m.normals; System.Array.Copy(n0, rn, baseN); for (int i = baseN; i < rn.Length; i++) if (rn[i].y < 0) rn[i] = -rn[i];
+        m.normals = rn; m.RecalculateTangents(); m.RecalculateBounds();
+    }
+
+    /// <summary>접지 그림자 데칼(자식). 물체 영역 마스크에는 그리지 않는다</summary>
+    public const string ShadowName = "HN_ContactShadow";
+    void ContactShadow(float[] foot, Vector3 cen, float strength)
+    {
+        if (materials == null || materials.Length < 4 || materials[3] == null) return;
+        var old = transform.Find(ShadowName); var go = old != null ? old.gameObject : new GameObject(ShadowName); go.transform.SetParent(transform, false);
+        int A = foot.Length; var v = new List<Vector3> { cen + Vector3.up * 0.0011f }; var uv = new List<Vector2> { new Vector2(0f, 0.5f) }; var t = new List<int>();
+        for (int i = 0; i < A; i++) { float a = 2f * Mathf.PI * i / A; v.Add(cen + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * (foot[i] * 1.12f + 0.035f) + Vector3.up * 0.0011f); uv.Add(new Vector2(1f, 0.5f)); }
+        for (int i = 0; i < A; i++) { t.Add(0); t.Add(1 + (i + 1) % A); t.Add(1 + i); }
+        var m = new Mesh { name = ShadowName }; m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(t, 0); m.RecalculateNormals(); m.RecalculateBounds(); owned.Add(m);
+        var mf = go.GetComponent<MeshFilter>(); if (mf == null) mf = go.AddComponent<MeshFilter>(); var mr = go.GetComponent<MeshRenderer>(); if (mr == null) mr = go.AddComponent<MeshRenderer>();
+        mf.sharedMesh = m; mr.sharedMaterial = Mat(3, x => x.SetColor("_BaseColor", new Color(0f, 0f, 0f, strength))); mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
     }
 
     // ── 투명 비닐 시트·랩: 능선 주름, 접힌 모서리 ──
@@ -355,16 +440,23 @@ public sealed class HardNegativeObject : MonoBehaviour
         patch.intensity = lightBase * patchRel * (dark ? Mathf.Clamp(ambient * 0.5f, 0.004f, 1f) : 1f);
     }
 
-    // ── 마른 얼룩: 광택 없는 데칼(가장자리가 진한 고리) ──
+    // ── 마른 얼룩(커피 자국): 불투명·무광. 안쪽은 옅은 갈색, 가장자리 고리는 진함(텍스처 RGB 가 농도, 알파는 윤곽) ──
+    // 투명해 보이면 물과 헷갈려 라벨 잡음이 되므로 안쪽도 불투명. 어두운 바닥에는 더 어두운 갈색이나 회색
     void Stain()
     {
-        float w = U(0.07f, 0.28f), h = w * U(0.7f, 1.4f); var b = new MB();
+        float w = U(0.14f, 0.36f), h = w * U(0.75f, 1.3f); var b = new MB();
         b.Face(0, new Vector3(-w / 2, 0.0012f, -h / 2), new Vector3(-w / 2, 0.0012f, h / 2), new Vector3(w / 2, 0.0012f, h / 2), new Vector3(w / 2, 0.0012f, -h / 2));
         for (int i = 0; i < 4; i++) b.uv[i] = new Vector2(b.v[i].x > 0 ? 1 : 0, b.v[i].z > 0 ? 1 : 0);
-        Color col = Pick(new[] { new Color(.2f, .12f, .06f), new Color(.75f, .73f, .7f), new Color(.06f, .04f, .03f), new Color(.12f, .1f, .09f), new Color(.5f, .42f, .33f), new Color(.65f, .62f, .55f) });
-        col.a = U(0.45f, 0.9f);
+        string tone; Color col;
+        Color[] mid = { new Color(.44f, .31f, .19f), new Color(.4f, .33f, .27f), new Color(.38f, .26f, .15f), new Color(.46f, .36f, .26f), new Color(.36f, .29f, .23f), new Color(.42f, .28f, .17f) };
+        Color[] dark = { new Color(.17f, .1f, .06f), new Color(.15f, .12f, .1f), new Color(.2f, .12f, .07f), new Color(.13f, .085f, .06f), new Color(.16f, .13f, .11f), new Color(.18f, .11f, .065f) };
+        Color[] gray = { new Color(.47f, .46f, .45f), new Color(.43f, .43f, .43f), new Color(.5f, .48f, .46f), new Color(.45f, .44f, .41f), new Color(.4f, .4f, .39f), new Color(.46f, .46f, .44f) };
+        if (floorLuma >= 0f && floorLuma < 0.05f) { bool g = R01() < 0.6f; col = Pick(g ? gray : dark); tone = g ? "gray" : "dark"; }
+        else if (floorLuma >= 0f && floorLuma < 0.12f) { col = Pick(dark); tone = "dark"; }
+        else { col = Pick(mid); tone = "brown"; }
+        col.a = 1f;
         var tex = PickTex();
-        Commit(b, Mat(0, m => { m.SetColor("_BaseColor", col); if (tex != null) m.SetTexture("_BaseMap", tex); m.SetFloat("_Smoothness", Any(0.05f, 0.25f)); }));
-        Detail = $"{w:F2}x{h:F2}";
+        Commit(b, Mat(0, m => { m.SetColor("_BaseColor", col); if (tex != null) m.SetTexture("_BaseMap", tex); m.SetFloat("_Smoothness", 0f); }));
+        Detail = $"{w:F2}x{h:F2} " + tone;
     }
 }

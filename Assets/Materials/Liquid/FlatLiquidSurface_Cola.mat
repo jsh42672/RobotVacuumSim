@@ -84,6 +84,10 @@ Material:
     - _RingPx: 1.5
     - _Smoothness: 0.93
     - _SparkleFreq: 160
+    - _SpecDisc: 1
+    - _SpecDiscMax: 0.9
+    - _SpecDiscNormal: 0.1
+    - _SpecDiscRadius: 0.16
     - _SpecLightSmooth: 0.95
     - _SpecLightStrength: 6
     - _SpecularStrength: 1.2

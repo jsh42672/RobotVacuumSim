@@ -15,6 +15,7 @@ public static class CaptureExposure
     static Volume volume;
     static ColorAdjustments colorAdjustments;
     static Tonemapping tonemapping;
+    static readonly int s_MulId = Shader.PropertyToID("_CaptureExposureMul");
 
     /// <summary>확인용: ACES 톤매핑 켬/끔</summary>
     public static void SetTonemapping(bool on) { Ensure(); tonemapping.active = on; }
@@ -35,6 +36,7 @@ public static class CaptureExposure
     {
         Ensure();
         colorAdjustments.postExposure.Override(BaseEv + AcesEvOffset + relativeEv);
+        Shader.SetGlobalFloat(s_MulId, Mathf.Pow(2f, BaseEv + AcesEvOffset + relativeEv));   // 액체 셰이더 하이라이트 상한용
         CurrentEv = relativeEv;
     }
 
@@ -51,6 +53,7 @@ public static class CaptureExposure
     public static void Release()
     {
         AcesEvOffset = 0f; CurrentEv = 0f;
+        Shader.SetGlobalFloat(s_MulId, 0f);
         if (volume != null)
         {
             var profile = volume.sharedProfile;

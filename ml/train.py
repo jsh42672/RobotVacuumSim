@@ -6,6 +6,8 @@
 실험 C (v3 전체):     python ml/train.py --splits ml/splits_v3.json --use real,synth --synth-key synth_train --synth-weight 0.5 --iters 8000 --seed 42 --out ml/runs/C
 실험 C_noneg (물체 뺌): 같은 명령에서 --synth-key synth_train_noneg --out ml/runs/C_noneg
 
+실험 C2 (C + Metaball): --splits ml/splits_c2.json --synth-key synth_train_c2 --meta-weight 0.15 --out ml/runs/C2
+
 - 사전학습: nvidia/mit-b0 (ImageNet 사전학습 인코더, Hugging Face)
 - 2클래스(배경/액체), 손실 = CrossEntropy + Dice
 - 실사와 합성을 함께 쓸 때는 한 배치에 두 종류가 고르게 섞이도록 가중 샘플링(--synth-weight)
@@ -74,7 +76,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--splits", required=True)
     ap.add_argument("--use", default="real", help="real | real,synth | synth")
-    ap.add_argument("--synth-key", default="synth_train", help="splits 의 합성 목록 이름(synth_train | synth_train_noneg)")
+    ap.add_argument("--synth-key", default="synth_train", help="splits 의 합성 목록 이름(synth_train | synth_train_noneg | synth_train_c2)")
+    ap.add_argument("--meta-weight", type=float, default=0.0, help="합성 표본 중 Metaball(meta=True) 비율. 0 = 장수대로")
     ap.add_argument("--out", required=True)
     ap.add_argument("--pretrained", default="nvidia/mit-b0")
     ap.add_argument("--iters", type=int, default=8000, help="총 반복 수(A·B 같게)")
@@ -103,7 +106,16 @@ def main():
     if real and synth:
         w_real = (1 - a.synth_weight) / len(real)
         w_syn = a.synth_weight / len(synth)
-        weights = [w_real] * len(real) + [w_syn] * len(synth)
+        n_meta = sum(bool(it.get("meta")) for it in synth)
+        if a.meta_weight > 0:
+            if not 0 < n_meta < len(synth):
+                raise SystemExit(f"--meta-weight 를 쓰려면 Metaball 과 나머지가 모두 있어야 함: {n_meta}/{len(synth)}")
+            w_meta = a.synth_weight * a.meta_weight / n_meta
+            w_rest = a.synth_weight * (1 - a.meta_weight) / (len(synth) - n_meta)
+            weights = [w_real] * len(real) + [w_meta if it.get("meta") else w_rest for it in synth]
+            print(f"Metaball {n_meta}장, 합성 배치의 {a.meta_weight:.0%}")
+        else:
+            weights = [w_real] * len(real) + [w_syn] * len(synth)
     else:
         weights = [1.0] * len(items)
     sampler = WeightedRandomSampler(weights, num_samples=a.iters * a.bs, replacement=True)
