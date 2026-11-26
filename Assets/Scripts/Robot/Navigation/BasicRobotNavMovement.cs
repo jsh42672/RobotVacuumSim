@@ -743,6 +743,12 @@ public class BasicRobotNavMovement : MonoBehaviour
             return false;
         }
 
+        // 탈출·갇힘 복구 목적지에 도착: 행 웨이포인트와 거리가 멀어도 원래 행 계획으로 돌아가야 함
+        // (예전에는 여기서 false 가 되어 도착한 자리에 계속 서 있었음 → 12x12 등에서 갇힘의 주원인)
+        if (_resumeCurrentRowAfterEscape) {
+            return true;
+        }
+
         if (!_useBoustrophedon || _boustrophedonNav == null || _boustrophedonNav.IsPlanComplete) {
             return true;
         }
@@ -1155,6 +1161,30 @@ public class BasicRobotNavMovement : MonoBehaviour
         return false;
     }
 
+    // ── 반복 테스트 갇힘 복구: 0.3m 후진 → 지정 위치(아직 안 간 가장 가까운 칸)로 경로 재계획 ──
+    float _backupDurationOverride;
+    bool _recoveryPending;
+    Vector3? _recoveryTarget;
+
+    /// <summary>갇힘 복구 시작. 감지 정지 중이면 false</summary>
+    public bool BeginStuckRecovery(Vector3? target, float backupDistance = 0.3f)
+    {
+        if (liquidCurrentlyDetected || !TryEnsureAgentOnNavMesh()) return false;
+        _proximityPauseTimer = 0f; _isProximitySlowdown = false;
+        agent.isStopped = true;
+        agent.ResetPath();
+        state = RobotState.Exploring;
+        _isBackingUp = true;
+        _shouldSkipRowAfterBackup = false;
+        _isObstacleCooldown = false;
+        _backupTimer = 0f;
+        _backupDurationOverride = backupDistance / Mathf.Max(0.05f, backupSpeed) + 0.15f;
+        _recoveryPending = true; _recoveryTarget = target;
+        stuckTimer = 0f; _watchdogStuckTimer = 0f;
+        Debug.Log($"[Robot] 갇힘 복구: {backupDistance:F1}m 후진 → {(target.HasValue ? target.Value.ToString("F2") : "임의 탈출")}");
+        return true;
+    }
+
     void BeginObstacleBackup()
     {
         if (_isBackingUp) {
@@ -1191,14 +1221,33 @@ public class BasicRobotNavMovement : MonoBehaviour
                 2.0f * Time.deltaTime);
         }
 
-        if (_backupTimer < BACKUP_DURATION) {
+        if (_backupTimer < (_backupDurationOverride > 0f ? _backupDurationOverride : BACKUP_DURATION)) {
             return;
         }
 
         _isBackingUp = false;
         _backupTimer = 0f;
+        _backupDurationOverride = 0f;
 
         if (!TryEnsureAgentOnNavMesh()) {
+            return;
+        }
+
+        if (_recoveryPending) {
+            _recoveryPending = false;
+            agent.velocity = Vector3.zero;
+            agent.isStopped = false;
+            state = RobotState.Exploring;
+            lastPosition = transform.position;
+            bool ok = false;
+            if (_recoveryTarget.HasValue) {
+                var path = new NavMeshPath();
+                if (agent.CalculatePath(_recoveryTarget.Value, path) && path.status == NavMeshPathStatus.PathComplete) {
+                    agent.SetPath(path); lastDestination = _recoveryTarget.Value; sameDestinationTimer = 0f; ok = true;
+                }
+            }
+            if (!ok && !TrySetWatchdogEscapeDestination()) SetRandomDestination();
+            _resumeCurrentRowAfterEscape = true;   // 도착하면 원래 행 계획으로 복귀(계획이 끝났으면 임의 목적지)
             return;
         }
 

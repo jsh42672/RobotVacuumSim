@@ -57,6 +57,10 @@ public class RoomSizeManager : MonoBehaviour
     public bool IsBakedRoomActive => !string.IsNullOrEmpty(loadedRoomScene);
     public bool IsRoomScenePending => !string.IsNullOrEmpty(pendingRoomScene);
     public string LoadedRoomScene => loadedRoomScene;
+    // 방 씬 교체(로드·이전 씬 해제) 중이거나 직후 몇 프레임: 수동 Camera.Render 를 하면 해제 중인 반사 프로브로 URP 오류가 나고
+    // 콘솔 Error Pause 가 켜져 있으면 에디터가 멈춤 → 탑뷰 수동 렌더는 이 동안 건너뜀
+    bool _roomSceneUnloading; int _roomSwapBusyUntilFrame = -1;
+    public bool IsRoomSceneSwapping => IsRoomScenePending || _roomSceneUnloading || Time.frameCount <= _roomSwapBusyUntilFrame;
 
     // 런타임에 동적으로 생성된 천장 조명 목록
     private readonly List<GameObject> _dynLightObjects = new List<GameObject>();
@@ -336,6 +340,7 @@ public class RoomSizeManager : MonoBehaviour
             return;
         }
         pendingRoomScene = sceneName;
+        _roomSwapBusyUntilFrame = int.MaxValue;
         var op = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Additive);
         op.completed += _ => OnRoomSceneLoaded(sceneName);
     }
@@ -368,10 +373,15 @@ public class RoomSizeManager : MonoBehaviour
         LightProbes.TetrahedralizeAsync();
         PublishSpecLights(scene);
         loadedRoomScene = sceneName;
+        _roomSwapBusyUntilFrame = Time.frameCount + 5;
         if (!string.IsNullOrEmpty(previous) && previous != sceneName)
         {
             var unload = SceneManager.UnloadSceneAsync(previous);
-            if (unload != null) unload.completed += _ => LightProbes.TetrahedralizeAsync();
+            if (unload != null)
+            {
+                _roomSceneUnloading = true;
+                unload.completed += _ => { LightProbes.TetrahedralizeAsync(); _roomSceneUnloading = false; _roomSwapBusyUntilFrame = Time.frameCount + 5; };
+            }
         }
         Debug.Log($"[RoomSizeManager] 베이크 방 씬 적용: {sceneName} (미러 {bound}개)");
     }

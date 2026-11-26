@@ -67,7 +67,18 @@ public class SetupPanelUI : MonoBehaviour
     public bool  repeatRandomNegatives = true;
     [Range(0, 3)] public int repeatMaxNegatives = 3;
     [Min(10f)] public float repeatTimeLimitSeconds = 300f;
+    [Tooltip("켜면 회차 시간 제한을 방 크기에 비례(4x4 150s · 8x8 300s · 12x12 600s, 시뮬레이션 시간)")]
+    public bool  repeatTimeLimitByRoom = true;
     public bool  repeatRandomFurniture = false;
+    [Tooltip("시간 일관성 필터: 최근 3회 추론 중 2회 이상 같은 바닥 위치(15cm)에서 감지될 때만 감지 확정·마스크 표시")]
+    // 11/26 N=10 비교(같은 추론): 오탐률 0.23%→0.11%, 오탐 사건률 0.30%→0.10%, 첫 감지 지연 +0.07s → 기본 켬
+    public bool  temporalFilterEnabled = true;
+    [Tooltip("반복 테스트 빠른 모드: 탑뷰 렌더 끔·화면 글자 1초 간격·프레임 상한 120(로봇 카메라·추론·채점만 유지)")]
+    public bool  repeatFastMode = false;
+    [Tooltip("이번 실행에 백그라운드 부하(게임 등)가 있음을 config.json·요약에 표시(FPS·지연은 참고용)")]
+    public bool  repeatBackgroundLoad = false;
+    [Tooltip("켜면 같은 설정으로 필터 끔 → 필터 켬 두 세트를 연달아 실행")]
+    public bool  repeatFilterBoth = false;
     [Range(0, 20)] public int repeatMaxFurniture = 3;
     [Tooltip("회차마다 frame_log.csv·infer_log.csv 저장(outputs/runs/<날짜시각>/iter_XX/)")]
     public bool  repeatWriteFrameLogs = false;
@@ -719,9 +730,11 @@ public class SetupPanelUI : MonoBehaviour
     // ── 반복 설정 줄(실행 방식 패널 안, 코드로 배치) ─────────────────────
     RectTransform repeatRoot;
     InputField repeatCountField, repeatSeedField, repeatLimitField;
-    Image repeatRoomFixedChip, repeatRoomRandomChip, repeatNegOnChip, repeatNegOffChip, repeatFurnFixedChip, repeatFurnRandomChip;
+    Image repeatLimitRoomChip, repeatLimitFixedChip;
+    Image repeatRoomFixedChip, repeatRoomRandomChip, repeatNegOnChip, repeatNegOffChip, repeatFurnFixedChip, repeatFurnRandomChip, repeatFilterOffChip, repeatFilterOnChip;
     Text repeatEstimateText;
     readonly Image[] repeatSpeedChips = new Image[4];
+    Image repeatFastChip;
 
     void EnsureRepeatOptions()
     {
@@ -733,7 +746,7 @@ public class SetupPanelUI : MonoBehaviour
         // 칩 아래(위에서 150px)부터 패널 아래까지
         repeatRoot = DashUi.Rect(panel, "RepeatOptions", new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(12f, 12f), new Vector2(-12f, -150f));
         const int fs = 20;
-        float rowH = 1f / 8f;
+        float rowH = 1f / 9f;
         Vector2 A(float x, int row) => new Vector2(x, 1f - (row + 1) * rowH);
         Vector2 B(float x, int row) => new Vector2(x, 1f - row * rowH);
         DashUi.Label(repeatRoot, "L_count", "회차 수 (1~100)", fs, A(0f, 0), B(0.48f, 0), TextAnchor.MiddleLeft, DashUi.Sub);
@@ -749,15 +762,21 @@ public class SetupPanelUI : MonoBehaviour
         DashUi.Label(repeatRoot, "L_furn", "가구", fs, A(0f, 4), B(0.3f, 4), TextAnchor.MiddleLeft, DashUi.Sub);
         repeatFurnFixedChip = DashUi.Button(repeatRoot, "Chip_furnFixed", "설정값", fs - 2, A(0.3f, 4), B(0.64f, 4), () => { repeatRandomFurniture = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
         repeatFurnRandomChip = DashUi.Button(repeatRoot, "Chip_furnRandom", "0~" + repeatMaxFurniture + "개 랜덤", fs - 2, A(0.66f, 4), B(1f, 4), () => { repeatRandomFurniture = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
-        DashUi.Label(repeatRoot, "L_limit", "회차 제한(초)", fs, A(0f, 5), B(0.48f, 5), TextAnchor.MiddleLeft, DashUi.Sub);
-        repeatLimitField = DashUi.Input(repeatRoot, "In_limit", Mathf.RoundToInt(repeatTimeLimitSeconds).ToString(), fs, A(0.5f, 5), B(0.8f, 5), s => { if (int.TryParse(s, out int v)) repeatTimeLimitSeconds = Mathf.Clamp(v, 10, 3600); RefreshRepeatOptions(); }, new Vector2(0, 6), new Vector2(0, -6));
+        DashUi.Label(repeatRoot, "L_limit", "회차 제한", fs, A(0f, 5), B(0.3f, 5), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatLimitRoomChip = DashUi.Button(repeatRoot, "Chip_limitRoom", "방 비례", fs - 2, A(0.3f, 5), B(0.56f, 5), () => { repeatTimeLimitByRoom = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        repeatLimitFixedChip = DashUi.Button(repeatRoot, "Chip_limitFixed", "고정(초)", fs - 2, A(0.58f, 5), B(0.8f, 5), () => { repeatTimeLimitByRoom = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        repeatLimitField = DashUi.Input(repeatRoot, "In_limit", Mathf.RoundToInt(repeatTimeLimitSeconds).ToString(), fs, A(0.82f, 5), B(1f, 5), s => { if (int.TryParse(s, out int v)) repeatTimeLimitSeconds = Mathf.Clamp(v, 10, 3600); RefreshRepeatOptions(); }, new Vector2(0, 6), new Vector2(0, -6));
         DashUi.Label(repeatRoot, "L_speed", "배속", fs, A(0f, 6), B(0.3f, 6), TextAnchor.MiddleLeft, DashUi.Sub);
         for (int i = 0; i < 4; i++)
         {
             int ts = i + 1;
-            repeatSpeedChips[i] = DashUi.Button(repeatRoot, "Chip_speed" + ts, ts + "x", fs - 2, A(0.3f + i * 0.175f, 6), B(0.3f + (i + 1) * 0.175f, 6), () => { repeatTimeScale = ts; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+            repeatSpeedChips[i] = DashUi.Button(repeatRoot, "Chip_speed" + ts, ts + "x", fs - 2, A(0.3f + i * 0.12f, 6), B(0.3f + (i + 1) * 0.12f, 6), () => { repeatTimeScale = ts; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
         }
-        repeatEstimateText = DashUi.Label(repeatRoot, "Estimate", "", fs - 2, A(0f, 7), B(1f, 7), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatFastChip = DashUi.Button(repeatRoot, "Chip_fast", "빠른 모드", fs - 2, A(0.8f, 6), B(1f, 6), () => { repeatFastMode = !repeatFastMode; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        DashUi.Label(repeatRoot, "L_filter", "시간 필터", fs, A(0f, 7), B(0.3f, 7), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatFilterOffChip = DashUi.Button(repeatRoot, "Chip_filterOff", "끔", fs - 2, A(0.3f, 7), B(0.64f, 7), () => { temporalFilterEnabled = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        repeatFilterOnChip = DashUi.Button(repeatRoot, "Chip_filterOn", "켬 (3회 중 2회·15cm)", fs - 2, A(0.66f, 7), B(1f, 7), () => { temporalFilterEnabled = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        repeatEstimateText = DashUi.Label(repeatRoot, "Estimate", "", fs - 2, A(0f, 8), B(1f, 8), TextAnchor.MiddleLeft, DashUi.Sub);
     }
 
     void RefreshRepeatOptions()
@@ -774,11 +793,16 @@ public class SetupPanelUI : MonoBehaviour
         DashUi.SetChip(repeatFurnFixedChip, !repeatRandomFurniture);
         DashUi.SetChip(repeatFurnRandomChip, repeatRandomFurniture);
         for (int i = 0; i < repeatSpeedChips.Length; i++) DashUi.SetChip(repeatSpeedChips[i], repeatTimeScale == i + 1);
+        DashUi.SetChip(repeatLimitRoomChip, repeatTimeLimitByRoom);
+        DashUi.SetChip(repeatLimitFixedChip, !repeatTimeLimitByRoom);
+        DashUi.SetChip(repeatFastChip, repeatFastMode);
+        DashUi.SetChip(repeatFilterOffChip, !temporalFilterEnabled);
+        DashUi.SetChip(repeatFilterOnChip, temporalFilterEnabled);
         if (repeatCountField != null && !repeatCountField.isFocused) repeatCountField.SetTextWithoutNotify(configuredIterations.ToString());
         if (repeatSeedField != null && !repeatSeedField.isFocused) repeatSeedField.SetTextWithoutNotify(repeatBaseSeed.ToString());
         if (repeatLimitField != null && !repeatLimitField.isFocused) repeatLimitField.SetTextWithoutNotify(Mathf.RoundToInt(repeatTimeLimitSeconds).ToString());
         if (repeatEstimateText != null)
-            repeatEstimateText.text = "시드 " + repeatBaseSeed + "~" + (repeatBaseSeed + configuredIterations - 1) + " · " + repeatTimeScale + "배속(추론 실제 " + (30 * repeatTimeScale) + "/s) · 최대 약 " + Mathf.CeilToInt(configuredIterations * (repeatTimeLimitSeconds / Mathf.Max(1, repeatTimeScale) + 8f) / 60f) + "분";
+            repeatEstimateText.text = "시드 " + repeatBaseSeed + "~" + (repeatBaseSeed + configuredIterations - 1) + " · " + repeatTimeScale + "배속" + (repeatFastMode ? "·빠른 모드" : "") + "(추론 " + Mathf.RoundToInt(configuredInferenceRate) + "Hz → 실제 " + Mathf.RoundToInt(configuredInferenceRate * repeatTimeScale) + "/s) · 제한 " + (repeatTimeLimitByRoom ? "4x4 150s·8x8 300s·12x12 600s" : Mathf.RoundToInt(repeatTimeLimitSeconds) + "s") + " · 최대 약 " + Mathf.CeilToInt(configuredIterations * ((repeatTimeLimitByRoom ? 600f : repeatTimeLimitSeconds) / Mathf.Max(1, repeatTimeScale) + 8f) / 60f) + "분";
     }
 
     /// <summary>

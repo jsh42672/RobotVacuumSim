@@ -1926,14 +1926,18 @@ public class SimulationManager : MonoBehaviour
         TryCaptureFailureFrame(result);
         WriteDetectionEventLog(result);
 
-        if (!notifyRobotControllerFromPredictions || robotMovement == null || result == null || !result.HasLiquid) {
+        // 시간 일관성 필터(켜져 있으면): 최근 3회 중 2회 이상 같은 바닥 위치(15cm)에서 감지될 때만 감지로 확정
+        bool filterActive = TemporalLiquidFilter.Active;
+        bool liquidNow = result != null && result.HasLiquid && (!filterActive || TemporalLiquidFilter.Instance.Evaluate(result));
+
+        if (!notifyRobotControllerFromPredictions || robotMovement == null || result == null || !liquidNow) {
             // Proximity pause 중 ONNX가 isDetected를 확인하면 accepted 로 등록 (UI 변경 없음)
             bool inProximityPause = robotMovement != null && robotMovement.IsInProximityFullStop;
             bool proximityGtPassForDiagnostics = false;
             bool proximityRegisteredForDiagnostics = false;
             if (inProximityPause) {
                 float rawRatio = result != null ? result.rawLiquidPixelRatio : 0f;
-                bool proximitySignalPresent = result != null && result.HasLiquid;
+                bool proximitySignalPresent = liquidNow;
 
                 if (!_proximityOnnxAcceptedThisPause && proximitySignalPresent) {
                     IReadOnlyList<YoloDetectionResult> proximityDetections = ConvertSegmentationResultToDetections(result);
@@ -2253,7 +2257,8 @@ public class SimulationManager : MonoBehaviour
             return false;
         }
 
-        if (!enableSegmentationTemporalConsensus || segmentationConsensusRequiredHits <= 1) {
+        // 시간 일관성 필터가 켜져 있으면 확정 판정을 이미 거쳤으므로 화면 좌표 연속 판정은 건너뜀
+        if (!enableSegmentationTemporalConsensus || segmentationConsensusRequiredHits <= 1 || TemporalLiquidFilter.Active) {
             lastSegmentationConsensusRect = rect;
             lastSegmentationConsensusObservationTime = Time.unscaledTime;
             segmentationConsensusHitCount = 1;

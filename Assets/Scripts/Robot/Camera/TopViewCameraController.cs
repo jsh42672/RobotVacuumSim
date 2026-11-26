@@ -61,6 +61,9 @@ public class TopViewCameraController : MonoBehaviour
     public float manualRenderHz = 0f;
     bool _active;
     float _nextRender;
+    [Tooltip("수동 렌더(manualRenderHz>0) 때만 잠깐 끄는 렌더러")]
+    public System.Collections.Generic.List<Renderer> hideInRender = new System.Collections.Generic.List<Renderer>();
+    readonly System.Collections.Generic.List<Renderer> _hidden = new System.Collections.Generic.List<Renderer>();
     public Camera Cam => _cam;
 
     /// <summary>탑뷰 UI가 표시될 때만 렌더링. false면 카메라 비활성화로 GPU 부하 제거.</summary>
@@ -78,7 +81,17 @@ public class TopViewCameraController : MonoBehaviour
             _cam.enabled = false;
             if (!_active) return;
             Place();
-            if (Time.unscaledTime >= _nextRender) { _nextRender = Time.unscaledTime + 1f / manualRenderHz; _cam.Render(); }
+            if (roomSizeManager == null) roomSizeManager = FindAnyObjectByType<RoomSizeManager>();
+            if (roomSizeManager != null && roomSizeManager.IsRoomSceneSwapping) return;   // 방 씬 교체 중 수동 렌더 금지(URP 반사 프로브 오류 → Error Pause 멈춤)
+            if (Time.unscaledTime >= _nextRender)
+            {
+                _nextRender = Time.unscaledTime + 1f / manualRenderHz;
+                // 탑뷰에서만 숨길 렌더러(예: 로봇 모델 — UI 기호 하나로 표시)
+                _hidden.Clear();
+                foreach (var r in hideInRender) if (r != null && r.enabled) { r.enabled = false; _hidden.Add(r); }
+                _cam.Render();
+                foreach (var r in _hidden) if (r != null) r.enabled = true;
+            }
             return;
         }
         if (!_cam.enabled) return;

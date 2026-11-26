@@ -210,6 +210,7 @@ public class SimulationDashboard : MonoBehaviour
     {
         if (Scorer == null) Scorer = GetComponent<LiveGtScorer>() ?? gameObject.AddComponent<LiveGtScorer>();
         if (Runner == null) Runner = GetComponent<RepeatTestRunner>() ?? gameObject.AddComponent<RepeatTestRunner>();
+        if (TemporalLiquidFilter.Instance == null) { if (GetComponent<TemporalLiquidFilter>() == null) gameObject.AddComponent<TemporalLiquidFilter>(); }
     }
 
     public string CurrentModelName()
@@ -219,7 +220,7 @@ public class SimulationDashboard : MonoBehaviour
     }
 
     public bool IsExplorationComplete() =>
-        ResolveCoverage01() >= 0.97f || (robotMovement != null && robotMovement.HasCompletedExploration);
+        ResolveCoverage01() >= 0.95f || (robotMovement != null && robotMovement.HasCompletedExploration);
 
     public float CoveragePercent() => ResolveCoverage01() * 100f;
 
@@ -233,12 +234,13 @@ public class SimulationDashboard : MonoBehaviour
         if (IsRepeatRunning) return;
         Time.timeScale = 1f;   // 결과 화면에서 0 으로 멈춘 상태에서 다시 실행할 때
         resultPanel?.UnfreezeSnapshot();
+        if (TemporalLiquidFilter.Instance != null) TemporalLiquidFilter.Instance.active = setupPanel.temporalFilterEnabled;
 
         if (setupPanel.batchModeEnabled) {
             simulationPanel?.ClearLog();
             var s = new RepeatTestRunner.Settings {
                 count = setupPanel.configuredIterations, baseSeed = setupPanel.repeatBaseSeed, randomRoom = setupPanel.repeatRandomRoom,
-                randomNegatives = setupPanel.repeatRandomNegatives, maxNegatives = setupPanel.repeatMaxNegatives, timeLimit = setupPanel.repeatTimeLimitSeconds,
+                randomNegatives = setupPanel.repeatRandomNegatives, maxNegatives = setupPanel.repeatMaxNegatives, timeLimit = setupPanel.repeatTimeLimitSeconds, timeLimitByRoom = setupPanel.repeatTimeLimitByRoom, fastMode = setupPanel.repeatFastMode, backgroundLoad = setupPanel.repeatBackgroundLoad,
                 randomFurniture = setupPanel.repeatRandomFurniture, maxFurniture = setupPanel.repeatMaxFurniture, writeFrameLogs = setupPanel.repeatWriteFrameLogs, timeScale = setupPanel.repeatTimeScale };
             CurrentRunSet = null;
             Debug.Log($"[Dashboard] 반복 테스트 시작 N={s.count} seed={s.baseSeed} roomRandom={s.randomRoom} neg={s.randomNegatives}");
@@ -251,6 +253,7 @@ public class SimulationDashboard : MonoBehaviour
         CurrentRunSet.Begin();
         singleRecord = new RunRecord { index = 1, seed = seed, model = CurrentRunSet.model, room = setupPanel.ResolveMapLabel(), furniture = setupPanel.configuredFurnitureCount };
         singleFinishing = false;
+        Scorer.fpDir = CurrentRunSet.outDir + "/fp"; Scorer.fpTag = "run";
         StartCoroutine(StartIterationAsync(seed, () => RepeatTestRunner.FillConditions(singleRecord, this, new List<HardNegativeObject>())));
     }
 
@@ -258,12 +261,20 @@ public class SimulationDashboard : MonoBehaviour
     {
         SetPage(DashboardPage.Simulation);
         CurrentRunSet = null;
-        var co = Runner.Run(this, setupPanel, s);
-        // Run 이 시작하자마자 Set 을 만들므로 한 프레임 뒤 결과 묶음 연결
-        while (co.MoveNext()) {
-            if (CurrentRunSet == null && Runner.Set != null) CurrentRunSet = Runner.Set;
-            yield return co.Current;
+        int passes = setupPanel.repeatFilterBoth ? 2 : 1;
+        for (int pass = 0; pass < passes; pass++) {
+            if (setupPanel.repeatFilterBoth && TemporalLiquidFilter.Instance != null) TemporalLiquidFilter.Instance.active = pass == 1;   // 끔 → 켬
+            CurrentRunSet = null;
+            var co = Runner.Run(this, setupPanel, s);
+            // Run 이 시작하자마자 Set 을 만들므로 한 프레임 뒤 결과 묶음 연결
+            while (co.MoveNext()) {
+                if (CurrentRunSet == null && Runner.Set != null) CurrentRunSet = Runner.Set;
+                yield return co.Current;
+            }
+            if (Runner.Set != null) Debug.Log("[Dashboard] 반복 세트 끝(필터 " + (TemporalLiquidFilter.Active ? "켬" : "끔") + "): " + Runner.Set.outDir);
+            if (pass + 1 < passes) { SetPage(DashboardPage.Simulation); yield return new WaitForSecondsRealtime(2f); }
         }
+        if (setupPanel.repeatFilterBoth && TemporalLiquidFilter.Instance != null) TemporalLiquidFilter.Instance.active = setupPanel.temporalFilterEnabled;
         repeatCo = null;
     }
 
@@ -283,6 +294,7 @@ public class SimulationDashboard : MonoBehaviour
         PrepareSimulationLogSession();
         Debug.Log($"[Dashboard] 회차 시작 seed={seed}");
         yield return StartCoroutine(StartSimulationAsync(scenarioReady));
+        Scorer.lightingLabel = setupPanel.ResolveLightingLabel();
         if (segmentationDetector != null && robotDownCamera != null) Scorer.Begin(segmentationDetector, robotDownCamera, robotMovement);
         simulationPanel?.AddLog(IsRepeatRunning ? $"회차 {Runner.Current}/{Runner.Total} 시작 (시드 {seed})" : $"시뮬레이션 시작 (시드 {seed})");
     }
@@ -619,7 +631,7 @@ public class SimulationDashboard : MonoBehaviour
     DashboardStage ResolveStage()
     {
         if (robotMovement != null && robotMovement.IsLiquidCurrentlyDetected) return DashboardStage.Detection;
-        bool done = (runStarted && ResolveCoverage01() >= 0.97f)
+        bool done = (runStarted && ResolveCoverage01() >= 0.95f)
                  || (runStarted && robotMovement != null && robotMovement.HasCompletedExploration);
         if (done) return DashboardStage.Complete;
         if (runStarted && Mathf.Approximately(Time.timeScale, 0f)) return DashboardStage.Paused;
