@@ -942,6 +942,10 @@ public class SimulationManager : MonoBehaviour
         if (robotDownCamera != null) robotDownCamera.BeginLiveDrive();
     }
 
+    [Tooltip("0 이상이면 시나리오 랜덤(조명·바닥·가구·로봇 시작·액체) 각 단계 직전에 이 시드로 Random 을 다시 맞춤 — 같은 시드 = 같은 배치(사이 프레임의 다른 Random 사용과 무관)")]
+    public int scenarioSeed = -1;
+    void SeedStep(int step) { if (scenarioSeed >= 0) Random.InitState(unchecked(scenarioSeed * 131 + step * 7919)); }
+
     IEnumerator InitializeScenarioCore()
     {
         BindInferenceReferences();
@@ -963,39 +967,51 @@ public class SimulationManager : MonoBehaviour
 
         if (enableEnvironmentRandomization) {
             if (environmentRandomizer != null) {
+                SeedStep(0);
                 environmentRandomizer.ApplyRandomization();
             }
+            SeedStep(1);
             RandomizeLighting();
             yield return null;
+            SeedStep(2);
             RandomizeFloorIfAllowed();
             yield return null;
+            SeedStep(3);
             RandomizeFurniture();
             yield return null;
+            SeedStep(4);
             RandomizeRobotStart();
             yield return null;
+            SeedStep(5);
             RandomizeLiquid();
             yield return null;
         }
         else {
             if (applyLightingOnStart) {
+                SeedStep(1);
                 RandomizeLighting();
             }
+            SeedStep(2);
             RandomizeFloorIfAllowed();
             yield return null;
 
             if (spawnFurnitureOnStart) {
+                SeedStep(3);
                 RandomizeFurniture();
                 yield return null;
             }
 
             if (spawnLiquidsOnStart) {
+                SeedStep(4);
                 RandomizeRobotStart();
                 yield return null;
+                SeedStep(5);
                 RandomizeLiquid();
                 yield return null;
             }
 
             if (spawnFurnitureOnStart && !spawnLiquidsOnStart) {
+                SeedStep(4);
                 RandomizeRobotStart();
             }
         }

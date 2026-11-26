@@ -57,15 +57,36 @@ public class TopViewCameraController : MonoBehaviour
         transform.position = p;
     }
 
+    [Tooltip("0 보다 크면 카메라를 끈 채 이 주기(Hz)로만 직접 렌더 — 시뮬레이션 화면에 상시 표시할 때 GPU 부하 절약")]
+    public float manualRenderHz = 0f;
+    bool _active;
+    float _nextRender;
+    public Camera Cam => _cam;
+
     /// <summary>탑뷰 UI가 표시될 때만 렌더링. false면 카메라 비활성화로 GPU 부하 제거.</summary>
     public void SetRenderingActive(bool active)
     {
-        if (_cam != null) _cam.enabled = active;
+        _active = active;
+        if (_cam != null) _cam.enabled = active && manualRenderHz <= 0f;
     }
 
     void LateUpdate()
     {
-        if (_cam == null || !_cam.enabled) return;
+        if (_cam == null) return;
+        if (manualRenderHz > 0f)
+        {
+            _cam.enabled = false;
+            if (!_active) return;
+            Place();
+            if (Time.unscaledTime >= _nextRender) { _nextRender = Time.unscaledTime + 1f / manualRenderHz; _cam.Render(); }
+            return;
+        }
+        if (!_cam.enabled) return;
+        Place();
+    }
+
+    void Place()
+    {
 
         // 방 크기에 맞춰 orthographic size 자동 조정
         // 4×4 → size=3 / 8×8 → size=5 / 12×12 → size=7

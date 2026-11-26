@@ -60,7 +60,21 @@ public class SetupPanelUI : MonoBehaviour
     // ?? 諛곗튂 ?쒕??덉씠??????????????????????????????????????????????????
     [Header("Batch Simulation")]
     public bool batchModeEnabled = false;
-    [Range(1, 200)] public int   configuredIterations     = 10;
+    [Range(1, 100)] public int   configuredIterations     = 5;
+    [Tooltip("반복 테스트: 회차 i 의 시드 = 시작 시드 + i")]
+    public int   repeatBaseSeed       = 1000;
+    public bool  repeatRandomRoom     = false;
+    public bool  repeatRandomNegatives = true;
+    [Range(0, 3)] public int repeatMaxNegatives = 3;
+    [Min(10f)] public float repeatTimeLimitSeconds = 300f;
+    public bool  repeatRandomFurniture = false;
+    [Range(0, 20)] public int repeatMaxFurniture = 3;
+    [Tooltip("회차마다 frame_log.csv·infer_log.csv 저장(outputs/runs/<날짜시각>/iter_XX/)")]
+    public bool  repeatWriteFrameLogs = false;
+    [Tooltip("반복 배속(Time.timeScale, 로봇 속도는 그대로). 추론 목표는 시뮬레이션 초당 30회 = 실제 30·배속 회/s")]
+    [Range(1, 4)] public int repeatTimeScale = 1;
+    [Tooltip("초당 추론 목표(1~30). SimulationManager.segmentationTargetHz 로 적용")]
+    [Range(1f, 30f)] public float configuredInferenceRate = 30f;
     [Range(0f, 1f)] public float batchLightIntensityMin01 = 0.35f;
     [Range(0f, 1f)] public float batchLightIntensityMax01 = 0.75f;
     [Range(0, 20)]  public int   batchFurnitureCountMin   = 2;
@@ -137,7 +151,7 @@ public class SetupPanelUI : MonoBehaviour
     [SerializeField] public Image[] speedChipsArray = new Image[0];
 
     // ?? ?됱긽 ?곸닔 ??????????????????????????????????????????????????????
-    static readonly Color Active        = new Color(0.38f, 0.38f, 0.38f, 1f);
+    static readonly Color Active        = new Color(0.10f, 0.10f, 0.10f, 1f);
     static readonly Color Surface       = Color.white;
     static readonly Color Chrome        = new Color(0.942f, 0.936f, 0.910f, 1f);
     static readonly Color TextSecondary = new Color(0.36f, 0.36f, 0.36f, 1f);
@@ -286,6 +300,12 @@ public class SetupPanelUI : MonoBehaviour
 
     void ResolveBatchModeUiReferences()
     {
+        if (NeedsChipResolve(batchModeChipsArray, 2)) {
+            // 오브젝트 이름으로 먼저(아래 글자 비교는 소스 인코딩이 깨져 있어 맞지 않음)
+            var sChip = FindChildTransformIncludingInactive(transform, "Chip_단일");
+            var bChip = FindChildTransformIncludingInactive(transform, "Chip_반복");
+            if (sChip != null && bChip != null) batchModeChipsArray = new[] { sChip.GetComponent<Image>(), bChip.GetComponent<Image>() };
+        }
         if (NeedsChipResolve(batchModeChipsArray, 2)) {
             Image singleChip = FindButtonImageByText("?⑥씪");
             Image batchChip  = FindButtonImageByText("諛섎났");
@@ -444,18 +464,18 @@ public class SetupPanelUI : MonoBehaviour
         if (minPixelRatioText        != null) minPixelRatioText.text        = config != null ? config.minLiquidPixelRatio.ToString("F4") : "0.0050";
         // ?щ씪?대뜑 ?꾩튂??BindSceneReferences()?먯꽌 珥덇린?뷀븯怨?onValueChanged 由ъ뒪?덈줈 ?좎?.
         // Refresh?먯꽌 留??꾨젅??SetValueWithoutNotify瑜??몄텧?섎㈃ ?쒕옒洹멸? 諛⑺빐?섎?濡??몄텧?섏? ?딆쓬.
-        float curInterval = segmentationDetector != null ? segmentationDetector.inferenceInterval : 0.5f;
-        float curRate     = 1f / Mathf.Max(0.01f, curInterval);
+        float curRate     = Mathf.Clamp(configuredInferenceRate, 1f, 30f);
         if (inferenceIntervalText != null) inferenceIntervalText.text = Mathf.RoundToInt(curRate) + "/s";
         if (inferenceIntervalSlider != null)
-            inferenceIntervalSlider.SetValueWithoutNotify(Mathf.Clamp01(Mathf.InverseLerp(1f, 10f, curRate)));
+            inferenceIntervalSlider.SetValueWithoutNotify(Mathf.Clamp01(Mathf.InverseLerp(1f, 30f, curRate)));
+        RefreshRepeatOptions();
         if (lightIntensityText       != null) lightIntensityText.text       = ResolveLightBrightnessLabel(lightIntensity01);
         if (colorTempKelvinText      != null) colorTempKelvinText.text      = Mathf.RoundToInt(fixedColorTemperatureK) + "K";
         if (liquidCountText          != null) liquidCountText.text          = configuredLiquidCount.ToString();
         if (furnitureCountText       != null) furnitureCountText.text       = configuredFurnitureCount.ToString();
         if (batchIterationText       != null) batchIterationText.text       = configuredIterations.ToString();
-        if (batchIterationRow        != null) batchIterationRow.SetActive(batchModeEnabled);
-        if (batchSettingsRoot        != null) batchSettingsRoot.SetActive(batchModeEnabled);
+        if (batchIterationRow        != null) batchIterationRow.SetActive(false);   // 예전 반복 줄 — 코드로 만든 RepeatOptions 로 대체
+        if (batchSettingsRoot        != null) batchSettingsRoot.SetActive(false);
         RefreshBatchSettingsTexts();
 
         RefreshChips(lightBrightnessChips, selectedLightBrightnessIndex);
@@ -688,10 +708,77 @@ public class SetupPanelUI : MonoBehaviour
     public void SelectBatchMode(int index)
     {
         // 諛섎났 ?ㅽ뻾? ?꾩옱 UI?먯꽌 ?쒓났?섏? ?딆쑝誘濡??대┃/吏곸젒 ?대깽??紐⑤몢 ?⑥씪 紐⑤뱶濡?怨좎젙?⑸땲??
-        batchModeEnabled = false;
-        if (batchIterationRow != null) batchIterationRow.SetActive(batchModeEnabled);
-        if (batchSettingsRoot != null) batchSettingsRoot.SetActive(batchModeEnabled);
+        // 0 = 단일, 1 = 반복(RepeatTestRunner). 예전 반복 범위 슬라이더(BatchIterRow·BatchSettingsRoot)는 쓰지 않고 코드로 만든 반복 설정 줄을 씀
+        batchModeEnabled = index == 1;
+        if (batchIterationRow != null) batchIterationRow.SetActive(false);
+        if (batchSettingsRoot != null) batchSettingsRoot.SetActive(false);
         RefreshBatchModeChips();
+        RefreshRepeatOptions();
+    }
+
+    // ── 반복 설정 줄(실행 방식 패널 안, 코드로 배치) ─────────────────────
+    RectTransform repeatRoot;
+    InputField repeatCountField, repeatSeedField, repeatLimitField;
+    Image repeatRoomFixedChip, repeatRoomRandomChip, repeatNegOnChip, repeatNegOffChip, repeatFurnFixedChip, repeatFurnRandomChip;
+    Text repeatEstimateText;
+    readonly Image[] repeatSpeedChips = new Image[4];
+
+    void EnsureRepeatOptions()
+    {
+        if (repeatRoot != null) return;
+        Transform panel = null;
+        if (batchModeChipsArray != null && batchModeChipsArray.Length > 0 && batchModeChipsArray[0] != null)
+            panel = batchModeChipsArray[0].transform.parent != null ? batchModeChipsArray[0].transform.parent.parent : null;
+        if (panel == null) return;
+        // 칩 아래(위에서 150px)부터 패널 아래까지
+        repeatRoot = DashUi.Rect(panel, "RepeatOptions", new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(12f, 12f), new Vector2(-12f, -150f));
+        const int fs = 20;
+        float rowH = 1f / 8f;
+        Vector2 A(float x, int row) => new Vector2(x, 1f - (row + 1) * rowH);
+        Vector2 B(float x, int row) => new Vector2(x, 1f - row * rowH);
+        DashUi.Label(repeatRoot, "L_count", "회차 수 (1~100)", fs, A(0f, 0), B(0.48f, 0), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatCountField = DashUi.Input(repeatRoot, "In_count", configuredIterations.ToString(), fs, A(0.5f, 0), B(0.8f, 0), s => { if (int.TryParse(s, out int v)) configuredIterations = Mathf.Clamp(v, 1, 100); RefreshRepeatOptions(); }, new Vector2(0, 6), new Vector2(0, -6));
+        DashUi.Label(repeatRoot, "L_seed", "시작 시드", fs, A(0f, 1), B(0.48f, 1), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatSeedField = DashUi.Input(repeatRoot, "In_seed", repeatBaseSeed.ToString(), fs, A(0.5f, 1), B(0.8f, 1), s => { if (int.TryParse(s, out int v)) repeatBaseSeed = Mathf.Max(0, v); RefreshRepeatOptions(); }, new Vector2(0, 6), new Vector2(0, -6));
+        DashUi.Label(repeatRoot, "L_room", "방 크기", fs, A(0f, 2), B(0.3f, 2), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatRoomFixedChip = DashUi.Button(repeatRoot, "Chip_roomFixed", "선택 크기", fs - 2, A(0.3f, 2), B(0.64f, 2), () => { repeatRandomRoom = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        repeatRoomRandomChip = DashUi.Button(repeatRoot, "Chip_roomRandom", "랜덤", fs - 2, A(0.66f, 2), B(1f, 2), () => { repeatRandomRoom = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        DashUi.Label(repeatRoot, "L_neg", "헷갈리는 물체", fs, A(0f, 3), B(0.3f, 3), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatNegOnChip = DashUi.Button(repeatRoot, "Chip_negOn", "0~3개 랜덤", fs - 2, A(0.3f, 3), B(0.64f, 3), () => { repeatRandomNegatives = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        repeatNegOffChip = DashUi.Button(repeatRoot, "Chip_negOff", "없음", fs - 2, A(0.66f, 3), B(1f, 3), () => { repeatRandomNegatives = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        DashUi.Label(repeatRoot, "L_furn", "가구", fs, A(0f, 4), B(0.3f, 4), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatFurnFixedChip = DashUi.Button(repeatRoot, "Chip_furnFixed", "설정값", fs - 2, A(0.3f, 4), B(0.64f, 4), () => { repeatRandomFurniture = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        repeatFurnRandomChip = DashUi.Button(repeatRoot, "Chip_furnRandom", "0~" + repeatMaxFurniture + "개 랜덤", fs - 2, A(0.66f, 4), B(1f, 4), () => { repeatRandomFurniture = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        DashUi.Label(repeatRoot, "L_limit", "회차 제한(초)", fs, A(0f, 5), B(0.48f, 5), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatLimitField = DashUi.Input(repeatRoot, "In_limit", Mathf.RoundToInt(repeatTimeLimitSeconds).ToString(), fs, A(0.5f, 5), B(0.8f, 5), s => { if (int.TryParse(s, out int v)) repeatTimeLimitSeconds = Mathf.Clamp(v, 10, 3600); RefreshRepeatOptions(); }, new Vector2(0, 6), new Vector2(0, -6));
+        DashUi.Label(repeatRoot, "L_speed", "배속", fs, A(0f, 6), B(0.3f, 6), TextAnchor.MiddleLeft, DashUi.Sub);
+        for (int i = 0; i < 4; i++)
+        {
+            int ts = i + 1;
+            repeatSpeedChips[i] = DashUi.Button(repeatRoot, "Chip_speed" + ts, ts + "x", fs - 2, A(0.3f + i * 0.175f, 6), B(0.3f + (i + 1) * 0.175f, 6), () => { repeatTimeScale = ts; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
+        }
+        repeatEstimateText = DashUi.Label(repeatRoot, "Estimate", "", fs - 2, A(0f, 7), B(1f, 7), TextAnchor.MiddleLeft, DashUi.Sub);
+    }
+
+    void RefreshRepeatOptions()
+    {
+        if (!Application.isPlaying) return;
+        EnsureRepeatOptions();
+        if (repeatRoot == null) return;
+        repeatRoot.gameObject.SetActive(batchModeEnabled);
+        if (!batchModeEnabled) return;
+        DashUi.SetChip(repeatRoomFixedChip, !repeatRandomRoom);
+        DashUi.SetChip(repeatRoomRandomChip, repeatRandomRoom);
+        DashUi.SetChip(repeatNegOnChip, repeatRandomNegatives);
+        DashUi.SetChip(repeatNegOffChip, !repeatRandomNegatives);
+        DashUi.SetChip(repeatFurnFixedChip, !repeatRandomFurniture);
+        DashUi.SetChip(repeatFurnRandomChip, repeatRandomFurniture);
+        for (int i = 0; i < repeatSpeedChips.Length; i++) DashUi.SetChip(repeatSpeedChips[i], repeatTimeScale == i + 1);
+        if (repeatCountField != null && !repeatCountField.isFocused) repeatCountField.SetTextWithoutNotify(configuredIterations.ToString());
+        if (repeatSeedField != null && !repeatSeedField.isFocused) repeatSeedField.SetTextWithoutNotify(repeatBaseSeed.ToString());
+        if (repeatLimitField != null && !repeatLimitField.isFocused) repeatLimitField.SetTextWithoutNotify(Mathf.RoundToInt(repeatTimeLimitSeconds).ToString());
+        if (repeatEstimateText != null)
+            repeatEstimateText.text = "시드 " + repeatBaseSeed + "~" + (repeatBaseSeed + configuredIterations - 1) + " · " + repeatTimeScale + "배속(추론 실제 " + (30 * repeatTimeScale) + "/s) · 최대 약 " + Mathf.CeilToInt(configuredIterations * (repeatTimeLimitSeconds / Mathf.Max(1, repeatTimeScale) + 8f) / 60f) + "분";
     }
 
     /// <summary>
@@ -721,7 +808,7 @@ public class SetupPanelUI : MonoBehaviour
                 var txt = chip.GetComponentInChildren<Text>(true);
                 if (txt != null) txt.color = Color.white;
             }
-            else if (i == 1)
+            else if (i == 1 && !Application.isPlaying)   // 예전: 반복 칩 잠금(지금은 실행 중 선택 가능)
             {
                 // 諛섎났 移???鍮꾩꽑????鍮꾪솢???ㅽ???+ ?대┃ 李⑤떒
                 chip.color = Chrome;
@@ -778,10 +865,8 @@ public class SetupPanelUI : MonoBehaviour
             minPixelRatioSlider.SetValueWithoutNotify(
                 Mathf.Clamp(cfg.minLiquidPixelRatio, 0f, 0.05f));
 
-        if (inferenceIntervalSlider != null) {
-            float rate = 1f / Mathf.Max(0.01f, segmentationDetector.inferenceInterval);
-            inferenceIntervalSlider.SetValueWithoutNotify(Mathf.Clamp01(Mathf.InverseLerp(1f, 10f, rate)));
-        }
+        if (inferenceIntervalSlider != null)
+            inferenceIntervalSlider.SetValueWithoutNotify(Mathf.Clamp01(Mathf.InverseLerp(1f, 30f, configuredInferenceRate)));
     }
 
     public void SelectBoxOverlay()  => SelectOverlayMode(0);
@@ -809,7 +894,7 @@ public class SetupPanelUI : MonoBehaviour
 
     public void OnIterationCountChanged(float v)
     {
-        configuredIterations = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(1f, 200f, v)), 1, 200);
+        configuredIterations = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(1f, 100f, v)), 1, 100);
         if (batchIterationText != null) batchIterationText.text = configuredIterations.ToString();
     }
 
@@ -879,11 +964,24 @@ public class SetupPanelUI : MonoBehaviour
     /// </summary>
     public void OnInferenceIntervalChanged(float v)
     {
-        float rate     = Mathf.Lerp(1f, 10f, Mathf.Clamp01(v));
-        float interval = 1f / rate;
-        if (segmentationDetector != null) segmentationDetector.inferenceInterval = interval;
+        configuredInferenceRate = Mathf.Round(Mathf.Lerp(1f, 30f, Mathf.Clamp01(v)));
+        ApplyInferenceRate();
         if (inferenceIntervalText != null)
-            inferenceIntervalText.text = Mathf.RoundToInt(rate) + "/s";
+            inferenceIntervalText.text = Mathf.RoundToInt(configuredInferenceRate) + "/s";
+    }
+
+    /// <summary>
+    /// 실제 추론은 SimulationManager 가 로봇 시점 분석 주기로 구동(driveSegmentationInferenceFromRobotViewAnalysis) —
+    /// 목표 횟수 = segmentationTargetHz, 분석 주기도 같이 맞춤. 추론이 끝나기 전에는 다음을 시작하지 않으므로 상한이다.
+    /// </summary>
+    public void ApplyInferenceRate()
+    {
+        float rate = Mathf.Clamp(configuredInferenceRate, 1f, 30f);
+        if (simulationManager != null) {
+            simulationManager.segmentationTargetHz = rate;
+            simulationManager.robotViewAnalysisInterval = 1f / rate;
+        }
+        if (segmentationDetector != null) segmentationDetector.inferenceInterval = 1f / rate;
     }
 
     // ?? ?쒖뒪???곸슜 ????????????????????????????????????????????????????
@@ -898,8 +996,8 @@ public class SetupPanelUI : MonoBehaviour
         if (liquidRandomizer != null) {
             if (cachedLiquidPrefabs == null || cachedLiquidPrefabs.Length == 0)
                 cachedLiquidPrefabs = liquidRandomizer.liquidPrefabs;
-            liquidRandomizer.liquidCountMin = batchModeEnabled ? batchLiquidCountMin : configuredLiquidCount;
-            liquidRandomizer.liquidCountMax = batchModeEnabled ? batchLiquidCountMax : configuredLiquidCount;
+            liquidRandomizer.liquidCountMin = configuredLiquidCount;
+            liquidRandomizer.liquidCountMax = configuredLiquidCount;
             liquidRandomizer.liquidPrefabs  = cachedLiquidPrefabs; // ?명삎 ?꾩껜 ?ъ슜, ??낆? preset?쇰줈 ?쒖뼱
             // UI ?좏깮 ??LiquidManager.allowWater / allowCola ?숆린??
             liquidRandomizer.SetAllowedTypes(
@@ -909,8 +1007,8 @@ public class SetupPanelUI : MonoBehaviour
         }
         if (simulationManager != null && simulationManager.liquidRandomizer != null
             && simulationManager.liquidRandomizer != liquidRandomizer) {
-            simulationManager.liquidRandomizer.liquidCountMin = batchModeEnabled ? batchLiquidCountMin : configuredLiquidCount;
-            simulationManager.liquidRandomizer.liquidCountMax = batchModeEnabled ? batchLiquidCountMax : configuredLiquidCount;
+            simulationManager.liquidRandomizer.liquidCountMin = configuredLiquidCount;
+            simulationManager.liquidRandomizer.liquidCountMax = configuredLiquidCount;
             simulationManager.liquidRandomizer.liquidPrefabs  = cachedLiquidPrefabs;
             simulationManager.liquidRandomizer.SetAllowedTypes(
                 water: IsLiquidTypeSelected(0),
@@ -919,18 +1017,18 @@ public class SetupPanelUI : MonoBehaviour
         }
         if (furnitureRandomizer != null) {
             furnitureRandomizer.furnitureCount    = configuredFurnitureCount;
-            furnitureRandomizer.furnitureCountMin = batchModeEnabled ? batchFurnitureCountMin : configuredFurnitureCount;
-            furnitureRandomizer.furnitureCountMax = batchModeEnabled ? batchFurnitureCountMax : configuredFurnitureCount;
+            furnitureRandomizer.furnitureCountMin = configuredFurnitureCount;
+            furnitureRandomizer.furnitureCountMax = configuredFurnitureCount;
         }
         if (simulationManager != null && simulationManager.furnitureRandomizer != null) {
             simulationManager.furnitureRandomizer.furnitureCount    = configuredFurnitureCount;
-            simulationManager.furnitureRandomizer.furnitureCountMin = batchModeEnabled ? batchFurnitureCountMin : configuredFurnitureCount;
-            simulationManager.furnitureRandomizer.furnitureCountMax = batchModeEnabled ? batchFurnitureCountMax : configuredFurnitureCount;
+            simulationManager.furnitureRandomizer.furnitureCountMin = configuredFurnitureCount;
+            simulationManager.furnitureRandomizer.furnitureCountMax = configuredFurnitureCount;
         }
         if (simulationManager != null) {
             simulationManager.spawnFurnitureOnStart  = configuredFurnitureCount > 0;
             // Setup?먯꽌 議곕챸??吏곸젒 ?ㅼ젙?섎?濡??쒕??덉씠?섏쓽 ?쒕뜡 議곕챸 鍮꾪솢?깊솕
-            simulationManager.applyLightingOnStart = batchModeEnabled;
+            simulationManager.applyLightingOnStart = false;   // 반복 테스트도 조명은 시작 화면 값 그대로(회차 랜덤 아님)
         }
 
         ApplyConfiguredFloor();
@@ -954,7 +1052,8 @@ public class SetupPanelUI : MonoBehaviour
                 rm.autoResumeAfterLiquidDetection = autoResumeAfterDetectionInSimulation;
                 rm.autoResumeAfterLiquidDetectionDelay = Mathf.Max(0f, autoResumeAfterDetectionDelay);
             }
-            simulationManager.useBatchLightIntensityOverride          = batchModeEnabled;
+            simulationManager.useBatchLightIntensityOverride          = false;
+            ApplyInferenceRate();
             simulationManager.batchLightPrimaryIntensityMin           = ResolvePrimaryLightIntensity(batchLightIntensityMin01);
             simulationManager.batchLightPrimaryIntensityMax           = ResolvePrimaryLightIntensity(batchLightIntensityMax01);
             simulationManager.randomizeFloorOnIterationStart          = false;
@@ -1096,7 +1195,7 @@ public class SetupPanelUI : MonoBehaviour
 
     public int ResolveActiveLiquidCount()
     {
-        int fallback = batchModeEnabled ? batchLiquidCountMax : configuredLiquidCount;
+        int fallback = configuredLiquidCount;
         try { int c = GameObject.FindGameObjectsWithTag("Liquid").Length; return c > 0 ? c : fallback; }
         catch (UnityException) { return fallback; }
     }
@@ -1128,10 +1227,7 @@ public class SetupPanelUI : MonoBehaviour
         var rm     = simulationManager != null ? simulationManager.robotMovement : null;
 
         string inferenceRate = "-", threshold = "-", minPixel = "-", proxStop = "-";
-        if (det != null) {
-            int rateHz = Mathf.RoundToInt(1f / Mathf.Max(0.01f, det.inferenceInterval));
-            inferenceRate = rateHz + "/s";
-        }
+        if (det != null) inferenceRate = "최대 " + Mathf.RoundToInt(configuredInferenceRate) + "/s";
         if (config != null) {
             threshold = config.probabilityThreshold.ToString("F2");
             minPixel  = config.minLiquidPixelRatio.ToString("F4");
@@ -1252,6 +1348,9 @@ public class SetupPanelUI : MonoBehaviour
             chip.color = active ? Active : Surface;
             var text = chip.GetComponentInChildren<Text>(true);
             if (text != null) text.color = active ? Color.white : TextSecondary;
+            // 일부 칩(바닥·방 크기·ON/OFF)은 TMP 글자 — 선택 시 흰 글자로(예전에는 회색으로 남아 거의 안 보였음)
+            var tmp = chip.GetComponentInChildren<TMPro.TMP_Text>(true);
+            if (tmp != null) tmp.color = active ? Color.white : new Color(0.196f, 0.196f, 0.196f, 1f);
             // 鍮꾪솢?깊솕 蹂듭썝 (RefreshDisabledChips媛 ??뼱?곌린 ??湲곕낯媛?蹂댁옣)
             var btn = chip.GetComponent<Button>();
             if (btn != null) btn.interactable = true;

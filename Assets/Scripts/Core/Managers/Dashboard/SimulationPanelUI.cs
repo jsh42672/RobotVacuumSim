@@ -169,17 +169,20 @@ public class SimulationPanelUI : MonoBehaviour
         segmentationDetector = sd;
         robotDownCamera      = rdc;
         setupPanel           = sp;
-        // detectionStatusValueText — Inspector 미연결 시 이름으로 자동 탐색
-        if (detectionStatusValueText == null) {
-            var go = UnityEngine.GameObject.Find("Value_감지여부");
-            if (go != null) detectionStatusValueText = go.GetComponent<Text>();
-        }
-        // detectedLiquidCountText — Inspector 미연결 시 이름으로 자동 탐색
-        if (detectedLiquidCountText == null) {
-            var go = UnityEngine.GameObject.Find("Value_감지");
-            if (go != null) detectedLiquidCountText = go.GetComponent<Text>();
-        }
+        // Inspector 미연결 시 이름으로 자동 탐색. GameObject.Find 는 페이지가 꺼져 있을 때(시작 시점) 못 찾아 칸이 비어 있었음 → 비활성 포함 자식 탐색
+        if (detectionStatusValueText == null) detectionStatusValueText = FindChildText(transform, "Value_감지여부");
+        if (detectedLiquidCountText == null) detectedLiquidCountText = FindChildText(transform, "Value_감지");
     }
+
+    static Text FindChildText(Transform root, string name)
+    {
+        foreach (var t in root.GetComponentsInChildren<Text>(true)) if (t.gameObject.name == name) return t;
+        return null;
+    }
+
+    /// <summary>액체 단위 감지 수(GT 비교 기준, 없으면 로봇 감지 횟수)</summary>
+    public System.Func<string> DetectedLiquidLabel { get; set; }
+    public System.Func<string> RepeatProgressLabel { get; set; }
 
     // ── Public Refresh ───────────────────────────────────────────────────
     public void Refresh(SimulationDashboard.DashboardStage stage, bool disableSpeedControl, int speedIndex)
@@ -245,26 +248,20 @@ public class SimulationPanelUI : MonoBehaviour
         if (detectionStatusValueText != null)
             detectionStatusValueText.text = BuildDetectionStatusText();
         if (detectedLiquidCountText != null && setupPanel != null) {
-            int detected = robotMovement != null ? robotMovement.DetectionEventCount : 0;
-            int total    = setupPanel.ResolveActiveLiquidCount();
-            detectedLiquidCountText.text = detected + " / " + total;
+            if (DetectedLiquidLabel != null) detectedLiquidCountText.text = DetectedLiquidLabel();
+            else {
+                int detected = robotMovement != null ? robotMovement.DetectionEventCount : 0;
+                int total    = setupPanel.ResolveActiveLiquidCount();
+                detectedLiquidCountText.text = detected + " / " + total;
+            }
         }
 
         float coverage01 = ResolveCoverage01();
         if (progressFill != null) progressFill.rectTransform.anchorMax = new Vector2(coverage01, 1f);
         if (progressText != null) progressText.text = Mathf.RoundToInt(coverage01 * 100f) + "%";
 
-        if (batchProgressText != null && setupPanel != null && setupPanel.batchModeEnabled && simulationManager != null) {
-            int total = Mathf.Max(1, simulationManager.totalIterations);
-            int cur   = Mathf.Clamp(
-                simulationManager.IsSimulationRunning
-                    ? Mathf.Max(simulationManager.currentIteration, simulationManager.CompletedIterations)
-                    : simulationManager.CompletedIterations,
-                0, total);
-            batchProgressText.text = $"회차: {cur}/{total}";
-        } else if (batchProgressText != null) {
-            batchProgressText.text = string.Empty;
-        }
+        // 반복 회차는 RepeatTestRunner 기준(예전 SimulationLoop 의 totalIterations 는 쓰지 않음)
+        if (batchProgressText != null) batchProgressText.text = RepeatProgressLabel != null ? RepeatProgressLabel() : string.Empty;
 
         RefreshViewButtons();
         RefreshChips(speedChips, speedIndex);
@@ -275,24 +272,34 @@ public class SimulationPanelUI : MonoBehaviour
 
     // ── View Mode ─────────────────────────────────────────────────────────
     public void SetTopView()   { viewMode = SimulationViewMode.TopView;    SyncTopViewCamera(); }
-    public void SetSceneView() { viewMode = SimulationViewMode.Scene3D;    SyncTopViewCamera(); }
+    // 3인칭 모드는 표시할 텍스처가 없어 빈 화면이었음 → 로봇 카메라로 대체
+    public void SetSceneView() { viewMode = SimulationViewMode.RobotCamera; SyncTopViewCamera(); }
     public void SetRobotView() { viewMode = SimulationViewMode.RobotCamera; SyncTopViewCamera(); }
-    public void CycleView()    { viewMode = (SimulationViewMode)(((int)viewMode + 1) % 3); SyncTopViewCamera(); }
+    public void CycleView()    { viewMode = viewMode == SimulationViewMode.TopView ? SimulationViewMode.RobotCamera : SimulationViewMode.TopView; SyncTopViewCamera(); }
+
+    /// <summary>새 시뮬레이션 화면(SimulationLiveView)이 탑뷰를 항상 보여 주면 true</summary>
+    public bool KeepTopViewActive { get; set; }
+    public TopViewCameraController TopViewCamera => topViewCamera;
 
     void SyncTopViewCamera()
     {
         if (topViewCamera != null)
-            topViewCamera.SetRenderingActive(viewMode == SimulationViewMode.TopView);
+            topViewCamera.SetRenderingActive(KeepTopViewActive || viewMode == SimulationViewMode.TopView);
     }
+
+    public void ForceTopViewActive() { KeepTopViewActive = true; SyncTopViewCamera(); }
 
     // ── Logging — 3등급 ──────────────────────────────────────────────────
     /// <summary>Tier 1: 중요 이벤트. 타임스탬프와 함께 FIFO에 추가.</summary>
     public void AddLog(string message)
     {
-        int maxEvents = Mathf.Max(1, logRows.Count - 2);
+        int maxEvents = Mathf.Max(12, logRows.Count - 2);
         eventLog.Insert(0, "[" + System.DateTime.Now.ToString("HH:mm:ss") + "] " + message);
         while (eventLog.Count > maxEvents) eventLog.RemoveAt(eventLog.Count - 1);
     }
+
+    public IReadOnlyList<string> RecentLogs => eventLog;
+    public string StatusLine => _statusLine;
 
     /// <summary>Tier 2: 현재 상태 한 줄. 매 호출마다 덮어씀.</summary>
     public void SetStatus(string message) => _statusLine = message ?? "";

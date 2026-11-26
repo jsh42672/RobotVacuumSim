@@ -85,10 +85,56 @@ public class SimulationDashboard : MonoBehaviour
         setupPanel?.BindSceneReferences();
         WireViewButtons();
         WireSpeedChips();
+        EnsureRunComponents();
+        SetupLayoutForResolutions();
+        if (simulationPanel != null) liveView = simulationPanel.GetComponent<SimulationLiveView>() ?? simulationPanel.gameObject.AddComponent<SimulationLiveView>();
+        liveView?.Init(this);
+        if (resultPanel != null) resultRunsView = resultPanel.GetComponent<ResultRunsView>() ?? resultPanel.gameObject.AddComponent<ResultRunsView>();
+        resultRunsView?.Init(this);
 
         page = startOnSetupPage ? DashboardPage.Setup : DashboardPage.Simulation;
         SetVisible(visibleOnStart);
         RefreshAll();
+    }
+
+    /// <summary>
+    /// 해상도 대응: 1920×1080 기준 화면을 가로 기준(Match 0)으로 맞춰 4:3 에서도 가로가 줄지 않게(세로 여유가 생김).
+    /// 글씨: 작은 글씨(18 미만)를 1.3배로 키우되 칸에 안 들어가면 원래 크기까지 줄어들게(best fit).
+    /// </summary>
+    void SetupLayoutForResolutions()
+    {
+        var canvas = setupPanel != null ? setupPanel.GetComponentInParent<Canvas>(true) : null;
+        if (canvas == null && canvasRoot != null) canvas = canvasRoot.GetComponent<Canvas>();
+        if (canvas == null) return;
+        var scaler = canvas.GetComponent<CanvasScaler>();
+        if (scaler != null) {
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0f;
+        }
+        // 시작 화면은 위/아래/전체 늘림 앵커가 섞여 있어 4:3 에서 세로가 늘면 줄끼리 겹침 → 16:9 비율을 유지(4:3 에서는 위아래 여백)
+        var setupRoot = setupPanel != null ? GetCanvasDirectChild(setupPanel.transform) : null;
+        if (setupRoot != null && setupRoot.GetComponent<AspectRatioFitter>() == null) {
+            var fit = setupRoot.AddComponent<AspectRatioFitter>();
+            fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            fit.aspectRatio = 16f / 9f;
+            var srt = (RectTransform)setupRoot.transform;
+            srt.pivot = new Vector2(0.5f, 0.5f);
+            // 안쪽 Screen 은 바깥 오프셋(왼쪽 +32)을 상쇄하는 음수 오프셋을 갖고 있었음 → 비율 상자에 꼭 맞게
+            var screen = setupRoot.transform.Find("Screen") as RectTransform;
+            if (screen != null) { screen.anchorMin = Vector2.zero; screen.anchorMax = Vector2.one; screen.offsetMin = new Vector2(8f, 8f); screen.offsetMax = new Vector2(-8f, -8f); }
+        }
+        // 시작 화면은 라벨 바로 뒤에 값이 붙어 있는 줄이 많아(라벨 칸이 넓음) 15 이상은 그대로 두고 아주 작은 글씨만 키움
+        foreach (var t in canvas.GetComponentsInChildren<Text>(true)) {
+            if (t == null || t.fontSize >= 18) continue;
+            if (setupRoot != null && t.transform.IsChildOf(setupRoot.transform) && t.fontSize >= 15) continue;
+            int orig = t.fontSize;
+            t.resizeTextForBestFit = true;
+            t.resizeTextMinSize = Mathf.Max(8, orig);
+            t.resizeTextMaxSize = Mathf.RoundToInt(orig * 1.3f);
+            t.fontSize = t.resizeTextMaxSize;
+        }
     }
 
     /// <summary>배속 칩 버튼을 런타임에 SetSimulationSpeed에 연결합니다.</summary>
@@ -149,20 +195,132 @@ public class SimulationDashboard : MonoBehaviour
     // ── Public Actions ─────────────────────────────────────────────────
     public void StartConfiguredSimulation() => StartConfiguredSimulation(allowAutoStartOverrides: false);
 
+    // ── 실행 기록·반복 테스트 ──────────────────────────────────────────
+    public LiveGtScorer Scorer { get; private set; }
+    public RepeatTestRunner Runner { get; private set; }
+    public RunSet CurrentRunSet { get; private set; }
+    public bool IsRepeatRunning => Runner != null && Runner.Running;
+    Coroutine repeatCo;
+    RunRecord singleRecord;
+    bool singleFinishing;
+    SimulationLiveView liveView;
+    ResultRunsView resultRunsView;
+
+    void EnsureRunComponents()
+    {
+        if (Scorer == null) Scorer = GetComponent<LiveGtScorer>() ?? gameObject.AddComponent<LiveGtScorer>();
+        if (Runner == null) Runner = GetComponent<RepeatTestRunner>() ?? gameObject.AddComponent<RepeatTestRunner>();
+    }
+
+    public string CurrentModelName()
+    {
+        var det = segmentationDetector ?? simulationManager?.robotViewSegmentationDetector;
+        return det?.config?.modelAsset != null ? det.config.modelAsset.name : "미연결";
+    }
+
+    public bool IsExplorationComplete() =>
+        ResolveCoverage01() >= 0.97f || (robotMovement != null && robotMovement.HasCompletedExploration);
+
+    public float CoveragePercent() => ResolveCoverage01() * 100f;
+
     void StartConfiguredSimulation(bool allowAutoStartOverrides)
     {
         BindReferences();
         PushReferencesToPanels();
         if (setupPanel == null) return;
         setupPanel.BindSceneReferences();
+        EnsureRunComponents();
+        if (IsRepeatRunning) return;
+        Time.timeScale = 1f;   // 결과 화면에서 0 으로 멈춘 상태에서 다시 실행할 때
+        resultPanel?.UnfreezeSnapshot();
 
-        currentSeed = UnityEngine.Random.Range(0, int.MaxValue);
-        UnityEngine.Random.InitState(currentSeed);
+        if (setupPanel.batchModeEnabled) {
+            simulationPanel?.ClearLog();
+            var s = new RepeatTestRunner.Settings {
+                count = setupPanel.configuredIterations, baseSeed = setupPanel.repeatBaseSeed, randomRoom = setupPanel.repeatRandomRoom,
+                randomNegatives = setupPanel.repeatRandomNegatives, maxNegatives = setupPanel.repeatMaxNegatives, timeLimit = setupPanel.repeatTimeLimitSeconds,
+                randomFurniture = setupPanel.repeatRandomFurniture, maxFurniture = setupPanel.repeatMaxFurniture, writeFrameLogs = setupPanel.repeatWriteFrameLogs, timeScale = setupPanel.repeatTimeScale };
+            CurrentRunSet = null;
+            Debug.Log($"[Dashboard] 반복 테스트 시작 N={s.count} seed={s.baseSeed} roomRandom={s.randomRoom} neg={s.randomNegatives}");
+            repeatCo = StartCoroutine(RepeatMain(s));
+            return;
+        }
+
+        int seed = UnityEngine.Random.Range(0, int.MaxValue);
+        CurrentRunSet = new RunSet { repeat = false, planned = 1, baseSeed = seed, model = CurrentModelName() };
+        CurrentRunSet.Begin();
+        singleRecord = new RunRecord { index = 1, seed = seed, model = CurrentRunSet.model, room = setupPanel.ResolveMapLabel(), furniture = setupPanel.configuredFurnitureCount };
+        singleFinishing = false;
+        StartCoroutine(StartIterationAsync(seed, () => RepeatTestRunner.FillConditions(singleRecord, this, new List<HardNegativeObject>())));
+    }
+
+    IEnumerator RepeatMain(RepeatTestRunner.Settings s)
+    {
+        SetPage(DashboardPage.Simulation);
+        CurrentRunSet = null;
+        var co = Runner.Run(this, setupPanel, s);
+        // Run 이 시작하자마자 Set 을 만들므로 한 프레임 뒤 결과 묶음 연결
+        while (co.MoveNext()) {
+            if (CurrentRunSet == null && Runner.Set != null) CurrentRunSet = Runner.Set;
+            yield return co.Current;
+        }
+        repeatCo = null;
+    }
+
+    /// <summary>
+    /// 한 회차 시작: 시드 고정 → 설정 적용 → 시나리오(로봇 시작·액체, scenarioSeed) → scenarioReady(물체 배치·조건 기록) → 로봇 출발 → GT 비교 시작
+    /// </summary>
+    public IEnumerator StartIterationAsync(int seed, System.Action scenarioReady)
+    {
+        BindReferences();
+        PushReferencesToPanels();
+        EnsureRunComponents();
+        currentSeed = seed;
+        UnityEngine.Random.InitState(seed);
         setupPanel.ApplySetupToSystems();
         if (coverageTracker != null) coverageTracker.ResetCoverage();
+        if (simulationManager != null) simulationManager.scenarioSeed = seed;
         PrepareSimulationLogSession();
-        Debug.Log($"[Dashboard] StartConfiguredSimulation seed={currentSeed}");
-        StartCoroutine(StartSimulationAsync());
+        Debug.Log($"[Dashboard] 회차 시작 seed={seed}");
+        yield return StartCoroutine(StartSimulationAsync(scenarioReady));
+        if (segmentationDetector != null && robotDownCamera != null) Scorer.Begin(segmentationDetector, robotDownCamera, robotMovement);
+        simulationPanel?.AddLog(IsRepeatRunning ? $"회차 {Runner.Current}/{Runner.Total} 시작 (시드 {seed})" : $"시뮬레이션 시작 (시드 {seed})");
+    }
+
+    /// <summary>회차 끝: 로봇 정지·추론 끔·누적 초기화(페이지·로그는 그대로)</summary>
+    public void EndIteration()
+    {
+        Time.timeScale = 1f;
+        if (robotMovement != null) robotMovement.ForceStop();
+        if (coverageTracker != null) coverageTracker.ResetCoverage();
+        if (simulationManager != null) {
+            if (simulationManager.IsSimulationRunning) simulationManager.StopSimulation();
+            simulationManager.ResetForNextSimulation();
+        }
+        runStarted = false;
+    }
+
+    public void OnRunSetFinished(RunSet set)
+    {
+        CurrentRunSet = set;
+        simulationPanel?.AddLog($"반복 끝: {set.records.Count}회 · 저장 {set.outDir}");
+        SetPage(DashboardPage.Result);
+    }
+
+    IEnumerator FinishSingleRun()
+    {
+        singleFinishing = true;
+        LiveGtScorer.Metrics got = null;
+        yield return Scorer.EndAsync(m => got = m);
+        if (singleRecord != null && CurrentRunSet != null && !CurrentRunSet.repeat) {
+            singleRecord.m = got ?? new LiveGtScorer.Metrics();
+            singleRecord.coverage = CoveragePercent();
+            singleRecord.endReason = "coverage";
+            CurrentRunSet.Append(singleRecord);
+            CurrentRunSet.finished = true;
+            CurrentRunSet.WriteSummary();
+            simulationPanel?.AddLog("결과 저장: " + CurrentRunSet.outDir);
+        }
     }
 
     void PrepareSimulationLogSession()
@@ -191,30 +349,24 @@ public class SimulationDashboard : MonoBehaviour
             inputResolution);
     }
 
-    IEnumerator StartSimulationAsync()
+    IEnumerator StartSimulationAsync(System.Action scenarioReady = null)
     {
         yield return null;
 
-        bool batchMode = setupPanel != null && setupPanel.batchModeEnabled;
-        bool simHandlesInit = batchMode && simulationManager != null;
+        // 예전 SimulationManager.SimulationLoop 반복 경로는 쓰지 않음(방 크기 변경 불가) — 반복은 RepeatTestRunner 가 회차마다 이 경로를 부름
+        const bool simHandlesInit = false;
 
         if (simulationManager != null) {
-            if (batchMode) {
-                simulationManager.totalIterations = Mathf.Max(1, setupPanel.configuredIterations);
-                setupPanel.ApplyConfiguredFloor();
-                setupPanel.ApplyLightOverride(true);
-                simulationManager.ResetRobotViewSegmentationRuntimeStats();
-                simulationManager.SetRobotViewSegmentationInferenceEnabled(true);
-                simulationManager.StartSimulation();
-            } else {
-                yield return StartCoroutine(simulationManager.InitializeScenarioAsync());
-                setupPanel.ApplyConfiguredFloor();
-                setupPanel.ApplyLightOverride(true);
-                simulationManager.ResetRobotViewSegmentationRuntimeStats();
-                // InitializeScenarioAsync 마지막에 SetInferenceEnabled(false)가 호출되므로 재활성화
-                simulationManager.SetRobotViewSegmentationInferenceEnabled(true);
-            }
+            yield return StartCoroutine(simulationManager.InitializeScenarioAsync());
+            // 바닥 광택(FloorManager 가 Random 으로 정함)도 시드로 고정
+            if (simulationManager.scenarioSeed >= 0) UnityEngine.Random.InitState(unchecked(simulationManager.scenarioSeed * 131 + 99));
+            setupPanel.ApplyConfiguredFloor();
+            setupPanel.ApplyLightOverride(true);
+            simulationManager.ResetRobotViewSegmentationRuntimeStats();
+            // InitializeScenarioAsync 마지막에 SetInferenceEnabled(false)가 호출되므로 재활성화
+            simulationManager.SetRobotViewSegmentationInferenceEnabled(true);
         }
+        scenarioReady?.Invoke();   // 로봇 출발 전: 시작 위치·액체가 정해진 상태
 
         // 검출기 초기화 및 추론 활성화 (항상 강제)
         if (segmentationDetector != null) {
@@ -249,7 +401,6 @@ public class SimulationDashboard : MonoBehaviour
         resultPanel?.SetRunContext(currentSeed, runStartedAt, runStarted);
 
         ApplySelectedSimulationSpeed(forceResume: true);
-        simulationPanel?.AddLog("시뮬레이션 시작");
         SetPage(DashboardPage.Simulation);
     }
 
@@ -282,6 +433,12 @@ public class SimulationDashboard : MonoBehaviour
     {
         // 시간 스케일 복원
         Time.timeScale = 1f;
+
+        // 반복 테스트 중단(그때까지 회차는 runs.csv 에 남음) + GT 비교 종료
+        if (repeatCo != null) { StopCoroutine(repeatCo); repeatCo = null; }
+        if (Runner != null) { Runner.RequestStop(); Runner.ClearNegatives(); }
+        if (Scorer != null && Scorer.Running) Scorer.End();
+        if (CurrentRunSet != null && CurrentRunSet.repeat && !CurrentRunSet.finished && CurrentRunSet.records.Count > 0) { CurrentRunSet.finished = true; CurrentRunSet.WriteSummary(); }
 
         // 로봇 즉시 정지
         if (robotMovement != null)
@@ -358,7 +515,8 @@ public class SimulationDashboard : MonoBehaviour
 
     // Simulation delegates
     public void SetTopView()   => simulationPanel?.SetTopView();
-    public void SetSceneView() => simulationPanel?.SetSceneView();
+    // 3인칭(장면) 뷰는 텍스처가 없어 빈 화면이 되던 경로 — 새 시뮬레이션 화면은 로봇 카메라·탑뷰를 함께 보여 주므로 로봇 카메라로 돌림
+    public void SetSceneView() => simulationPanel?.SetRobotView();
     public void SetRobotView() => simulationPanel?.SetRobotView();
     public void SelectSpeedX1()  => SetSimulationSpeed(0);
     public void SelectSpeedX2()  => SetSimulationSpeed(1);
@@ -431,6 +589,7 @@ public class SimulationDashboard : MonoBehaviour
 
         page = nextPage;
         RefreshPageVisibility();
+        if (nextPage == DashboardPage.Result) resultRunsView?.Show(CurrentRunSet);
     }
 
     void RefreshPageVisibility()
@@ -469,6 +628,8 @@ public class SimulationDashboard : MonoBehaviour
 
     bool CanOpenResultPage()
     {
+        if (CurrentRunSet != null && CurrentRunSet.finished) return true;
+        if (IsRepeatRunning) return false;
         bool lockResult = setupPanel == null || setupPanel.lockResultPageUntilSimulationComplete;
         return !lockResult || ResolveStage() == DashboardStage.Complete;
     }
@@ -688,6 +849,8 @@ public class SimulationDashboard : MonoBehaviour
         }
 
         if (stage == DashboardStage.Complete && prev != DashboardStage.Complete) {
+            if (IsRepeatRunning) return;   // 반복 중에는 RepeatTestRunner 가 회차를 마무리
+            if (Scorer != null && Scorer.Running && !singleFinishing) StartCoroutine(FinishSingleRun());
             AddMissedLiquidSummaryLog();
             simulationPanel?.AddLog("순회 완료");
             Debug.Log("[Dashboard] 순회 완료 - 결과창 자동 전환 비활성화");
@@ -832,6 +995,10 @@ public class SimulationDashboard : MonoBehaviour
             t = t.parent;
         return t != null ? t.gameObject : null;
     }
+
+    public void ToggleGtOutline() => liveView?.ToggleGt();
+
+    public string CurrentStageLabel() => IsRepeatRunning && Runner.Pending == null ? "회차 준비 중" : StageLabel(ResolveStage());
 
     static string StageLabel(DashboardStage s)
     {

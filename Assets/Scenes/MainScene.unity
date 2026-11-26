@@ -8502,8 +8502,8 @@ MonoBehaviour:
   threadedPostprocess: 1
   keepSyncedFrames: 0
   verboseLogging: 0
-  collectInputDebugStats: 1
-  logInputDebugStats: 1
+  collectInputDebugStats: 0
+  logInputDebugStats: 0
   diagnosticLogging: 0
 --- !u!1 &544480421
 GameObject:
@@ -15626,6 +15626,7 @@ MonoBehaviour:
   orthographicSize: 8
   roomSizeManager: {fileID: 8482485608341180552}
   roomMargin: 1.5
+  manualRenderHz: 0
 --- !u!114 &1038212643
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -21851,7 +21852,16 @@ MonoBehaviour:
   selectedSimulationSpeedIndex: 0
   selectedOverlayModeIndex: 1
   batchModeEnabled: 0
-  configuredIterations: 10
+  configuredIterations: 5
+  repeatBaseSeed: 1000
+  repeatRandomRoom: 0
+  repeatRandomNegatives: 1
+  repeatMaxNegatives: 3
+  repeatTimeLimitSeconds: 300
+  repeatRandomFurniture: 0
+  repeatMaxFurniture: 3
+  repeatWriteFrameLogs: 0
+  configuredInferenceRate: 30
   batchLightIntensityMin01: 0.35
   batchLightIntensityMax01: 0.75
   batchFurnitureCountMin: 2
