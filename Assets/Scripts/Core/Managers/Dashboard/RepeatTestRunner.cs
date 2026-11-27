@@ -83,6 +83,7 @@ public sealed class RunSet
         outDir = NewOutDir(); startedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
         File.WriteAllText(Path.Combine(outDir, "runs.csv"), Header + "\n", new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(outDir, "conditions.csv"), "run,seed,room,floor,robot_start,liquids,negatives,clutter\n", new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(outDir, "objects.csv"), "run,seed,object_id,category,kind,label,c3_training_group,x,z,exposures,false_positives,false_confirmations\n", new UTF8Encoding(false));
     }
 
     public void Append(RunRecord r)
@@ -91,6 +92,12 @@ public sealed class RunSet
         if (string.IsNullOrEmpty(outDir)) return;
         File.AppendAllText(Path.Combine(outDir, "runs.csv"), Row(r) + "\n", new UTF8Encoding(false));
         File.AppendAllText(Path.Combine(outDir, "conditions.csv"), r.index + "," + r.seed + "," + r.room + "," + Q(r.floor) + "," + Q(r.robotStart) + "," + Q(r.liquidPos) + "," + Q(r.negPos) + "," + Q(r.clutterPos) + "\n", new UTF8Encoding(false));
+        if (r.m.objects.Length == 0) return;
+        var rows = new StringBuilder();
+        foreach (var o in r.m.objects)
+            rows.AppendLine($"{r.index},{r.seed},{o.id},{Q(o.category)},{Q(o.kind)},{Q(o.label)},{Q(o.trainingGroup)}," +
+                $"{D(o.position.x)},{D(o.position.z)},{o.exposures},{o.falsePositives},{o.falseConfirmations}");
+        File.AppendAllText(Path.Combine(outDir, "objects.csv"), rows.ToString(), new UTF8Encoding(false));
     }
 
     public struct Stat { public double mean, std, min, max; public int n; }
@@ -144,6 +151,63 @@ public sealed class RunSet
     public Stat StatOf(Func<RunRecord, double> get, bool excludeStuck = false) { var l = new List<double>(); foreach (var r in records) if (!(excludeStuck && r.Stuck)) l.Add(get(r)); return Of(l); }
     public int StuckCount { get { int n = 0; foreach (var r in records) if (r.Stuck) n++; return n; } }
 
+    public IReadOnlyCollection<ObjectExposureResult> ObjectTotals()
+    {
+        var totals = new SortedDictionary<string, ObjectExposureResult>(StringComparer.Ordinal);
+        foreach (var r in records)
+            foreach (var o in r.m.objects)
+            {
+                string key = o.category + "/" + o.kind;
+                if (!totals.TryGetValue(key, out var total)) total = o;
+                else
+                {
+                    total.exposures += o.exposures;
+                    total.falsePositives += o.falsePositives;
+                    total.falseConfirmations += o.falseConfirmations;
+                }
+                totals[key] = total;
+            }
+        return totals.Values;
+    }
+
+    public static string ObjectCategoryLabel(string category) => category switch
+    {
+        "clutter" => "잡동사니", "furniture" => "가구", "hard_negative" => "헷갈리는 물체", _ => category
+    };
+
+    public static string ObjectFalsePositiveRate(ObjectExposureResult o) =>
+        o.exposures == 0 ? "–" : (100.0 * o.falsePositives / o.exposures).ToString("F2", CI) + "%";
+
+    void WriteObjectSummary()
+    {
+        int frames = 0, scoredWithObjects = 0, fp = 0, confirmations = 0;
+        foreach (var r in records)
+        {
+            if (r.m.objects.Length > 0) scoredWithObjects += r.m.inferences;
+            frames += r.m.objectFrames;
+            fp += r.m.fpEvents;
+            confirmations += r.m.confirmsFalse;
+        }
+        var md = new StringBuilder("# 종류별 오탐\n\n");
+        md.AppendLine("- 노출은 추론 화면에서 가려지지 않은 물체 픽셀이 1개 이상인 경우 물체당 한 번 센다.");
+        md.AppendLine("- 오탐 사건은 기존 A1 기준을 적용한다. 정답 밖 예측과 보이는 표면의 겹침 픽셀이 가장 많은 물체 한 개에 귀속한다.");
+        md.AppendLine("- 틀린 확정은 확정에 쓴 프레임 전체의 겹침 픽셀을 종류별 물체 인스턴스마다 합산하고 최댓값인 한 물체에 귀속한다. 동률은 회차 내 물체 ID가 작은 쪽을 택한다.");
+        md.AppendLine("- 조명 얼룩의 물체 영역은 스포트라이트와 쿠키가 바닥에 만드는 투영으로 계산한다.");
+        md.AppendLine($"- 물체가 배치된 회차의 물체 마스크 채점 추론 {frames:N0}/{scoredWithObjects:N0}회.");
+        md.AppendLine();
+        md.AppendLine("| 분류 | 종류 | C3 학습 | 노출 | 오탐 | 오탐/노출 | 틀린 확정 |");
+        md.AppendLine("|---|---|---|---:|---:|---:|---:|");
+        foreach (var o in ObjectTotals())
+        {
+            md.AppendLine($"| {ObjectCategoryLabel(o.category)} | {o.label} (`{o.kind}`) | {o.trainingGroup} | {o.exposures} | {o.falsePositives} | {ObjectFalsePositiveRate(o)} | {o.falseConfirmations} |");
+            fp -= o.falsePositives;
+            confirmations -= o.falseConfirmations;
+        }
+        md.AppendLine();
+        md.AppendLine($"물체에 귀속되지 않은 오탐 {fp}회, 틀린 확정 {confirmations}회. 개별 물체는 `objects.csv`에 기록된다.");
+        File.WriteAllText(Path.Combine(outDir, "object_fp_summary.md"), md.ToString(), new UTF8Encoding(false));
+    }
+
     public void WriteSummary()
     {
         if (string.IsNullOrEmpty(outDir)) return;
@@ -185,6 +249,7 @@ public sealed class RunSet
         md.AppendLine("회차별 값은 runs.csv, 조건(방·바닥·로봇 시작·액체·물체 좌표)은 conditions.csv");
         File.WriteAllText(Path.Combine(outDir, "summary.csv"), csv.ToString(), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(outDir, "summary.md"), md.ToString(), new UTF8Encoding(false));
+        WriteObjectSummary();
     }
 
     static string Fmt(double v, bool pct) => double.IsNaN(v) ? "-" : pct ? (v * 100).ToString("F1", CI) + "%" : v.ToString(v >= 100 ? "F0" : v >= 10 ? "F1" : "F3", CI);

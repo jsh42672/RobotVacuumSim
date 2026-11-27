@@ -34,6 +34,8 @@ public sealed class LiveGtScorer : MonoBehaviour
         /// 틀린·맞은 확정으로 멈춘 시간(시뮬 s), 접근 후 취소 수·취소까지 쓴 시간(시뮬 s)</summary>
         public int confirmsCorrect, confirmsFalse, confirmedLiquids, approachCancels;
         public double falseStopS, correctStopS, cancelTimeS;
+        public ObjectExposureResult[] objects = Array.Empty<ObjectExposureResult>();
+        public int objectFrames;
         public double ConfirmedLiquidRate => liquids > 0 ? confirmedLiquids / (double)liquids : double.NaN;
         public double FirstDetectDelayF => double.IsNaN(firstDetectSF) || double.IsNaN(firstDetectS) ? double.NaN : firstDetectSF - firstDetectS;
         /// <summary>감지율(전체 액체 기준)</summary>
@@ -46,8 +48,12 @@ public sealed class LiveGtScorer : MonoBehaviour
     {
         public int id, captureId, w, h; public double tCapture, tDone = -1, tDisplay = -1, sCapture, sDisplay = -1;   // t* = 실제 초, s* = 시뮬레이션 초
         public byte[] gt; public Color32[] pred; public RectInt[] rects;
-        public bool hasPred, scored, detected; public int gtPx = -1, predPx = -1, tp; public int[] tpIn, gtIn;
+        public bool hasPred, detected; public volatile bool scored;
+        public int gtPx = -1, predPx = -1, tp; public int[] tpIn, gtIn;
         public bool confirmed, hasPt, fpEvent, rgbPending; public Vector3 floorPt, camPos; public byte[] rgb; public double lumPred = double.NaN;
+        public bool objectPending;
+        public byte[] objectMask, exposedObjects;
+        public List<(byte id, int pixels)> objectOverlap;
     }
 
     // ── 오탐 이미지 저장 ──
@@ -97,6 +103,7 @@ public sealed class LiveGtScorer : MonoBehaviour
     Camera cam;
     Material gtMat, outlineMat;
     RenderTexture gtRT, gtViewRT;
+    ObjectExposureCounter objectCounter;
     readonly List<Rec> recs = new List<Rec>(4096);
     readonly List<float> frameMs = new List<float>(100000);
     readonly List<GameObject> liquids = new List<GameObject>();
@@ -141,6 +148,8 @@ public sealed class LiveGtScorer : MonoBehaviour
         if (gtMat == null) { Debug.LogWarning("[LiveGtScorer] GT 셰이더 없음"); return; }
         int W = camCtrl.targetTexture.width, H = camCtrl.targetTexture.height;
         if (gtRT == null || gtRT.width != W || gtRT.height != H || gtRT.depth == 0) { Release(); gtRT = NewRT(W, H); gtViewRT = NewRT(W, H); }
+        if (objectCounter == null) objectCounter = new ObjectExposureCounter();
+        objectCounter.Begin(W, H);
         // 예측 마스크를 원본 해상도로(GT 와 같은 크기). 끝나면 되돌림
         cfgTouched = det.config;
         if (cfgTouched != null) { prevSourceMask = cfgTouched.generateSourceResolutionMaskTexture; cfgTouched.generateSourceResolutionMaskTexture = true; }
@@ -161,11 +170,11 @@ public sealed class LiveGtScorer : MonoBehaviour
 
     public Metrics End()
     {
-        if (!Running) return Compute();
+        if (!Running) return Compute(true);
         Running = false; tEnd = Now; sEnd = SimNow;
         if (det != null) { det.InferenceInputCaptured -= OnCaptured; det.SegmentationUpdated -= OnUpdated; }
         if (cfgTouched != null) { cfgTouched.generateSourceResolutionMaskTexture = prevSourceMask; cfgTouched = null; }
-        return Compute();
+        return Compute(true);
     }
 
     /// <summary>점수 계산이 끝나지 않은 비동기 작업을 잠깐 기다린 뒤 End</summary>
@@ -180,7 +189,7 @@ public sealed class LiveGtScorer : MonoBehaviour
         if (cfgTouched != null) { cfgTouched.generateSourceResolutionMaskTexture = prevSourceMask; cfgTouched = null; }
         if (writeLogs && !string.IsNullOrEmpty(logDir)) WriteLogs();
         WriteFpLog();
-        done?.Invoke(Compute());
+        done?.Invoke(Compute(true));
     }
 
     static readonly System.Globalization.CultureInfo CI = System.Globalization.CultureInfo.InvariantCulture;
@@ -209,9 +218,10 @@ public sealed class LiveGtScorer : MonoBehaviour
 
     bool PendingScores() { for (int i = Mathf.Max(0, recs.Count - 8); i < recs.Count; i++) if (recs[i].hasPred && recs[i].gt != null && !recs[i].scored) return true; return false; }
 
-    Metrics Compute()
+    Metrics Compute(bool includeObjects = false)
     {
         var m = new Metrics { durationS = (Running ? Now : tEnd) - t0, simDurationS = (Running ? SimNow : sEnd) - s0, liquids = liquids.Count };
+        if (includeObjects && objectCounter != null) m.objects = objectCounter.NewResults();
         m.timeScale = m.durationS > 0 ? m.simDurationS / m.durationS : 1;
         var ious = new List<double>(); var lat = new List<double>(); var latSim = new List<double>();
         long sTp = 0, sPred = 0, sGt = 0; int doneN = 0;
@@ -227,6 +237,18 @@ public sealed class LiveGtScorer : MonoBehaviour
             int px = r.w * r.h;
             if (r.gtPx == 0) { m.empty++; if (r.predPx > 0) m.falsePositives++; if (r.predPx > 0 && r.confirmed) fpF++; }
             if (r.fpEvent) { m.fpEvents++; if (r.confirmed) evF++; }
+            if (includeObjects && r.exposedObjects != null)
+            {
+                m.objectFrames++;
+                foreach (byte id in r.exposedObjects) m.objects[id - 1].exposures++;
+                if (r.fpEvent && r.objectOverlap != null)
+                {
+                    int winner = 0, max = 0;
+                    foreach (var (id, pixels) in r.objectOverlap)
+                        if (pixels > max) { winner = id; max = pixels; }
+                    if (winner != 0) m.objects[winner - 1].falsePositives++;
+                }
+            }
             if (r.gtPx >= VisibleRatio * px)
             {
                 m.visible++;
@@ -247,6 +269,7 @@ public sealed class LiveGtScorer : MonoBehaviour
         var byId = new Dictionary<int, Rec>();
         foreach (var r in recs) byId[r.captureId] = r;
         var found = new HashSet<int>();
+        var confirmationPixels = includeObjects ? new int[m.objects.Length + 1] : null;
         foreach (var c in confirms)
         {
             bool ok = false;
@@ -258,7 +281,20 @@ public sealed class LiveGtScorer : MonoBehaviour
                 if (r.tpIn != null) for (int k = 0; k < r.tpIn.Length; k++) if (r.tpIn[k] >= need) found.Add(k);
             }
             double st = double.IsNaN(c.stopS) ? 0 : c.stopS;
-            if (ok) { m.confirmsCorrect++; m.correctStopS += st; } else { m.confirmsFalse++; m.falseStopS += st; }
+            if (ok) { m.confirmsCorrect++; m.correctStopS += st; }
+            else
+            {
+                m.confirmsFalse++; m.falseStopS += st;
+                if (confirmationPixels == null || m.objects.Length == 0) continue;
+                Array.Clear(confirmationPixels, 0, confirmationPixels.Length);
+                foreach (var id in c.ids)
+                    if (byId.TryGetValue(id, out var r) && r.scored && r.objectOverlap != null)
+                        foreach (var (objectId, pixels) in r.objectOverlap) confirmationPixels[objectId] += pixels;
+                int winner = 0;
+                for (int i = 1; i < confirmationPixels.Length; i++)
+                    if (confirmationPixels[i] > confirmationPixels[winner]) winner = i;
+                if (winner != 0) m.objects[winner - 1].falseConfirmations++;
+            }
         }
         m.confirmedLiquids = found.Count;
         m.approachCancels = approachCancels; m.cancelTimeS = cancelTimeS;
@@ -335,6 +371,7 @@ public sealed class LiveGtScorer : MonoBehaviour
     {
         if (det != null) { det.InferenceInputCaptured -= OnCaptured; det.SegmentationUpdated -= OnUpdated; }
         if (cfgTouched != null) cfgTouched.generateSourceResolutionMaskTexture = prevSourceMask;
+        objectCounter?.Dispose();
         Release();
     }
 
@@ -436,6 +473,23 @@ public sealed class LiveGtScorer : MonoBehaviour
         RenderGt(gtRT);
         var r = new Rec { id = recs.Count, captureId = det.LastCaptureId, w = gtRT.width, h = gtRT.height, tCapture = Now - t0, sCapture = SimNow - s0, rects = LiquidRects(gtRT.width, gtRT.height), camPos = cam.transform.position };
         recs.Add(r);
+        var objectTarget = objectCounter?.Render(cam);
+        if (objectTarget != null)
+        {
+            pendingAsync++; r.objectPending = true;
+            AsyncGPUReadback.Request(objectTarget, 0, TextureFormat.R8, q =>
+            {
+                pendingAsync--;
+                if (!q.hasError)
+                {
+                    var src = q.GetData<byte>();
+                    r.objectMask = new byte[src.Length];
+                    src.CopyTo(r.objectMask);
+                }
+                r.objectPending = false;
+                TryScore(r);
+            });
+        }
         // 오탐 이미지용 원본(저장 한도 전까지만, 채점 뒤 반납)
         if (!string.IsNullOrEmpty(fpDir) && fpSaved < MaxFpPerRun && camCtrl.targetTexture != null)
         {
@@ -457,7 +511,12 @@ public sealed class LiveGtScorer : MonoBehaviour
             TryScore(r);
         });
         // 오래된 기록의 큰 배열 반납
-        if (recs.Count > 10) { var old = recs[recs.Count - 10]; if (old.scored) { old.pred = null; old.gt = null; old.rgb = null; } }
+        if (recs.Count > 10)
+        {
+            var old = recs[recs.Count - 10];
+            old.objectMask = null;
+            if (old.scored || !old.hasPred) { old.pred = null; old.gt = null; old.rgb = null; }
+        }
     }
 
     void OnUpdated(RobotViewSegmentationResult res)
@@ -489,18 +548,32 @@ public sealed class LiveGtScorer : MonoBehaviour
 
     void TryScore(Rec r)
     {
-        if (r.scored || !r.hasPred || r.gt == null || r.rgbPending) return;
-        if (r.pred == null) { r.gt = null; return; }   // 채점 불가(해상도 다름) — 대기 목록에서 뺌
+        if (r.scored || !r.hasPred || r.gt == null || r.rgbPending || r.objectPending) return;
+        if (r.pred == null) { r.gt = null; r.objectMask = null; return; }   // 채점 불가(해상도 다름) — 대기 목록에서 뺌
         var pred = r.pred; var gt = r.gt; var rgb = r.rgb; int w = r.w, h = r.h; var rects = r.rects;
+        var objectMask = r.objectMask;
+        r.objectMask = null;
+        int objectSlots = (objectCounter?.Count ?? 0) + 1;
         Task.Run(() =>
         {
             int pp = 0, gg = 0, tp = 0; var tin = new int[rects.Length]; var gin = new int[rects.Length];
+            var exposed = objectMask != null ? new bool[objectSlots] : null;
+            var overlap = objectMask != null ? new int[objectSlots] : null;
             for (int y = 0; y < h; y++)
             {
                 int a = y * w, b = (h - 1 - y) * w;   // pred: 아래부터, GT readback: 위아래 반대
                 for (int x = 0; x < w; x++)
                 {
                     bool p = pred[a + x].a > 0, g = gt[b + x] > 127;
+                    if (objectMask != null)
+                    {
+                        byte id = objectMask[b + x];
+                        if (id != 0 && id < objectSlots)
+                        {
+                            exposed[id] = true;
+                            if (p && !g) overlap[id]++;
+                        }
+                    }
                     if (p) pp++;
                     if (!g) continue;
                     gg++; if (p) tp++;
@@ -510,6 +583,18 @@ public sealed class LiveGtScorer : MonoBehaviour
                         if (x >= rc.xMin && x < rc.xMax && y >= rc.yMin && y < rc.yMax) { gin[k]++; if (p) tin[k]++; }
                     }
                 }
+            }
+            if (exposed != null)
+            {
+                var ids = new List<byte>();
+                for (int i = 1; i < exposed.Length; i++)
+                {
+                    if (exposed[i]) ids.Add((byte)i);
+                    if (overlap[i] == 0) continue;
+                    if (r.objectOverlap == null) r.objectOverlap = new List<(byte, int)>();
+                    r.objectOverlap.Add(((byte)i, overlap[i]));
+                }
+                r.exposedObjects = ids.Count == 0 ? Array.Empty<byte>() : ids.ToArray();
             }
             r.predPx = pp; r.gtPx = gg; r.tp = tp; r.tpIn = tin; r.gtIn = gin;
             // 오탐 사건(A1): 예측 면적 0.25% 이상이면서 GT 0 이거나 예측의 50% 이상이 GT 밖
@@ -523,11 +608,11 @@ public sealed class LiveGtScorer : MonoBehaviour
             if (r.fpEvent && rgb != null) fpQueue.Enqueue(new FpItem { r = r, pred = pred, gt = gt, rgb = rgb });
             int seenNeed = Mathf.Max(1, (int)(VisibleRatio * w * h));
             for (int k = 0; k < gin.Length; k++) if (gin[k] >= seenNeed) liquidSeen[k] = true;
-            r.scored = true;
             if (gg >= VisibleRatio * w * h) LiveIoU = (pp + gg - tp) > 0 ? tp / (double)(pp + gg - tp) : 0.0;
             else LiveIoU = double.NaN;
             int need = Mathf.Max(1, (int)(LiquidHitRatio * w * h));
             for (int k = 0; k < tin.Length; k++) if (tin[k] >= need) liquidHit[k] = true;
+            r.scored = true;
         });
     }
 

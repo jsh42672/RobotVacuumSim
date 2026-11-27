@@ -11,8 +11,11 @@ using UnityEngine.UI;
 public sealed class ResultRunsView : MonoBehaviour
 {
     SimulationDashboard dash;
-    RectTransform root, content;
+    RectTransform root, content, head;
     Text title, pathText, footerPath;
+    Image runTab, objectTab;
+    ScrollRect scroll;
+    bool showObjects;
     readonly List<Text> cardVals = new List<Text>();
     RunSet shown; int shownCount = -1; bool shownFinished;
     float nextCheck;
@@ -22,6 +25,11 @@ public sealed class ResultRunsView : MonoBehaviour
     {
         ("#", 0.03f), ("시드", 0.05f), ("방", 0.045f), ("바닥", 0.085f), ("액체 물/콜라", 0.07f), ("물체", 0.1f), ("IoU", 0.05f), ("prec.", 0.05f), ("recall", 0.05f),
         ("감지(시야)", 0.1f), ("오탐률", 0.06f), ("첫 감지", 0.06f), ("FPS / 1%", 0.07f), ("추론/s(시뮬)", 0.05f), ("지연", 0.05f), ("종료", 0.065f)
+    };
+    static readonly (string head, float w)[] ObjectCols =
+    {
+        ("분류", 0.16f), ("종류", 0.24f), ("C3 학습", 0.10f), ("노출", 0.12f),
+        ("오탐", 0.12f), ("오탐/노출", 0.13f), ("틀린 확정", 0.13f)
     };
 
     public void Init(SimulationDashboard d)
@@ -33,6 +41,11 @@ public sealed class ResultRunsView : MonoBehaviour
         root = DashUi.Rect(transform, "RunsLayout", Vector2.zero, Vector2.one, new Vector2(16f, 92f), new Vector2(-16f, -12f));
         title = DashUi.Label(root, "Title", "결과", 30, new Vector2(0f, 0.92f), new Vector2(1f, 1f), TextAnchor.MiddleLeft, DashUi.Ink, FontStyle.Bold);
         pathText = DashUi.Label(root, "Path", "", 18, new Vector2(0f, 0.87f), new Vector2(1f, 0.92f), TextAnchor.MiddleLeft, DashUi.Sub);
+        title.rectTransform.anchorMax = new Vector2(0.71f, 1f);
+        runTab = DashUi.Button(root, "RunTableTab", "회차별 결과", 18, new Vector2(0.73f, 0.93f), new Vector2(0.86f, 0.99f),
+            () => SelectTable(false)).targetGraphic as Image;
+        objectTab = DashUi.Button(root, "ObjectTableTab", "종류별 오탐", 18, new Vector2(0.87f, 0.93f), new Vector2(1f, 0.99f),
+            () => SelectTable(true)).targetGraphic as Image;
         // 카드 2줄 × 6
         for (int i = 0; i < CardKeys.Length; i++)
         {
@@ -45,8 +58,7 @@ public sealed class ResultRunsView : MonoBehaviour
         }
         // 표
         var table = DashUi.Box(root, "Table", new Vector2(0f, 0f), new Vector2(1f, 0.63f), DashUi.Panel, new Vector2(4f, 0f), new Vector2(-4f, -6f), true).rectTransform;
-        var head = DashUi.Box(table, "Head", new Vector2(0f, 1f), new Vector2(1f, 1f), DashUi.Bg, new Vector2(0f, -40f), Vector2.zero).rectTransform;
-        BuildRow(head, Heads(), 18, true);
+        head = DashUi.Box(table, "Head", new Vector2(0f, 1f), new Vector2(1f, 1f), DashUi.Bg, new Vector2(0f, -40f), Vector2.zero).rectTransform;
         var viewport = DashUi.Rect(table, "Viewport", Vector2.zero, Vector2.one, new Vector2(0f, 0f), new Vector2(-14f, -40f));
         viewport.gameObject.AddComponent<RectMask2D>();
         var vpImg = viewport.gameObject.AddComponent<Image>(); vpImg.color = new Color(1f, 1f, 1f, 0.001f);   // 스크롤 입력 받기
@@ -55,6 +67,7 @@ public sealed class ResultRunsView : MonoBehaviour
         var vl = content.gameObject.AddComponent<VerticalLayoutGroup>(); vl.childControlHeight = true; vl.childControlWidth = true; vl.childForceExpandHeight = false; vl.spacing = 0f;
         content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         var sr = table.gameObject.AddComponent<ScrollRect>(); sr.viewport = viewport; sr.content = content; sr.horizontal = false; sr.scrollSensitivity = 30f; sr.movementType = ScrollRect.MovementType.Clamped;
+        scroll = sr;
         var bar = DashUi.Box(table, "Scrollbar", new Vector2(1f, 0f), new Vector2(1f, 1f), DashUi.Bg, new Vector2(-12f, 0f), new Vector2(0f, -40f));
         bar.raycastTarget = true;
         var sb = bar.gameObject.AddComponent<Scrollbar>(); sb.direction = Scrollbar.Direction.BottomToTop;
@@ -72,15 +85,21 @@ public sealed class ResultRunsView : MonoBehaviour
         if (footer != null) { var frt = (RectTransform)footer; if (frt.sizeDelta.y < 80f) footerPath.rectTransform.offsetMax = new Vector2(0f, 80f - frt.sizeDelta.y); }
     }
 
-    static string[] Heads() { var a = new string[Cols.Length]; for (int i = 0; i < a.Length; i++) a[i] = Cols[i].head; return a; }
+    void SelectTable(bool objects)
+    {
+        showObjects = objects;
+        Rebuild();
+        scroll.verticalNormalizedPosition = 1f;
+    }
 
     void BuildRow(RectTransform row, string[] cells, int fs, bool bold, Color? color = null)
     {
         float x = 0f;
-        for (int i = 0; i < Cols.Length; i++)
+        var columns = showObjects ? ObjectCols : Cols;
+        for (int i = 0; i < columns.Length; i++)
         {
-            float w = Cols[i].w;
-            var t = DashUi.Label(row, "C" + i, i < cells.Length ? cells[i] : "", fs, new Vector2(x, 0f), new Vector2(x + w, 1f), i >= 6 ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft, color ?? DashUi.Ink, bold ? FontStyle.Bold : FontStyle.Normal, new Vector2(6f, 0f), new Vector2(-6f, 0f));
+            float w = columns[i].w;
+            var t = DashUi.Label(row, "C" + i, i < cells.Length ? cells[i] : "", fs, new Vector2(x, 0f), new Vector2(x + w, 1f), i >= (showObjects ? 3 : 6) ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft, color ?? DashUi.Ink, bold ? FontStyle.Bold : FontStyle.Normal, new Vector2(6f, 0f), new Vector2(-6f, 0f));
             t.horizontalOverflow = HorizontalWrapMode.Wrap;
             x += w;
         }
@@ -105,6 +124,13 @@ public sealed class ResultRunsView : MonoBehaviour
         if (root == null) return;
         var set = shown;
         shownCount = set != null ? set.records.Count : 0; shownFinished = set != null && set.finished;
+        DashUi.SetChip(runTab, !showObjects);
+        DashUi.SetChip(objectTab, showObjects);
+        for (int i = head.childCount - 1; i >= 0; i--) Destroy(head.GetChild(i).gameObject);
+        var columns = showObjects ? ObjectCols : Cols;
+        var headers = new string[columns.Length];
+        for (int i = 0; i < columns.Length; i++) headers[i] = columns[i].head;
+        BuildRow(head, headers, 18, true);
         for (int i = content.childCount - 1; i >= 0; i--) Destroy(content.GetChild(i).gameObject);
         if (set == null) { title.text = "결과 없음"; pathText.text = ""; foreach (var v in cardVals) v.text = "-"; return; }
         title.text = (set.repeat ? "반복 테스트 결과 · " + set.timeScale + "x · " + set.records.Count + "/" + set.planned + "회" + (set.StuckCount > 0 ? " · 갇힘 " + set.StuckCount + "회" : "") : "단일 실행 결과") + " · " + set.model + " · " + set.startedAt + (set.finished ? "" : " (진행 중)");
@@ -120,6 +146,24 @@ public sealed class ResultRunsView : MonoBehaviour
             }
         }
         int idx = 0;
+        if (showObjects)
+        {
+            pathText.text = "저장 " + set.outDir + "/  (objects.csv · object_fp_summary.md)";
+            foreach (var o in set.ObjectTotals())
+            {
+                var row = DashUi.Box(content, "ObjectType" + idx, Vector2.zero, Vector2.one, idx % 2 == 0 ? DashUi.Panel : DashUi.Bg).rectTransform;
+                row.gameObject.AddComponent<LayoutElement>().preferredHeight = 38f;
+                BuildRow(row, new[] { RunSet.ObjectCategoryLabel(o.category), o.label, o.trainingGroup,
+                    o.exposures.ToString("N0"), o.falsePositives.ToString("N0"), RunSet.ObjectFalsePositiveRate(o), o.falseConfirmations.ToString("N0") }, 18, false);
+                idx++;
+            }
+            if (idx == 0)
+            {
+                var empty = DashUi.Label(content, "NoObjectData", "기록된 물체 없음", 18, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter, DashUi.Sub);
+                empty.gameObject.AddComponent<LayoutElement>().preferredHeight = 42f;
+            }
+            return;
+        }
         foreach (var r in set.records)
         {
             var row = DashUi.Box(content, "Row" + r.index, Vector2.zero, Vector2.one, idx % 2 == 0 ? DashUi.Panel : DashUi.Bg).rectTransform;
