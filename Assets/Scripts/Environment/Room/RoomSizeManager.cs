@@ -465,6 +465,7 @@ public class RoomSizeManager : MonoBehaviour
         if (furnitureRandomizer == null) return;
         float inner = Mathf.Max(1f, S - 2f);
         furnitureRandomizer.roomSizeOverride = new Vector2(inner, inner);
+        furnitureRandomizer.PerimeterRoomSize = Vector2.one * (S - 0.5f);
     }
 
     void UpdateLiquidManager(float S)

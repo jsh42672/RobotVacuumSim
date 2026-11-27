@@ -33385,15 +33385,15 @@ PrefabInstance:
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[3]'
       value: 
-      objectReference: {fileID: 7331194900767779465, guid: 28cb9be7518e3354ea1b5e0ff9a68080, type: 3}
+      objectReference: {fileID: 8381966840393136157, guid: 238e824bea786764b8b4408419e5fdb9, type: 3}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[4]'
       value: 
-      objectReference: {fileID: 5496135824365398518, guid: e2b02760f8163194caaeddd9f03c29fd, type: 3}
+      objectReference: {fileID: 743091705795976320, guid: 04fe5fa21ad3ae5419ce68b54e6109ef, type: 3}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[5]'
       value: 
-      objectReference: {fileID: 153652734267166663, guid: 33aff573cf0ad1145b3221346230c8ed, type: 3}
+      objectReference: {fileID: 8169884997927350365, guid: 3a342deb7d7d52245818d8603701571e, type: 3}
     - target: {fileID: 3876019629191525569, guid: 195281e21a7c8ef49bd08e9caba39e03, type: 3}
       propertyPath: 'furniturePrefabs.Array.data[6]'
       value: 

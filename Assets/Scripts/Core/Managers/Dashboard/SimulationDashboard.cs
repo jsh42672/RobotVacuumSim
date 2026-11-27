@@ -242,7 +242,8 @@ public class SimulationDashboard : MonoBehaviour
             var s = new RepeatTestRunner.Settings {
                 count = setupPanel.configuredIterations, baseSeed = setupPanel.repeatBaseSeed, randomRoom = setupPanel.repeatRandomRoom,
                 randomNegatives = setupPanel.repeatRandomNegatives, maxNegatives = setupPanel.repeatMaxNegatives, timeLimit = setupPanel.repeatTimeLimitSeconds, timeLimitByRoom = setupPanel.repeatTimeLimitByRoom, fastMode = setupPanel.repeatFastMode, maxClutter = setupPanel.repeatMaxClutter, clutterFixed = setupPanel.repeatClutterFixed, backgroundLoad = setupPanel.repeatBackgroundLoad,
-                randomFurniture = setupPanel.repeatRandomFurniture, maxFurniture = setupPanel.repeatMaxFurniture, writeFrameLogs = setupPanel.repeatWriteFrameLogs, timeScale = setupPanel.repeatTimeScale };
+                randomFurniture = setupPanel.repeatRandomFurniture, maxFurniture = setupPanel.repeatMaxFurniture, writeFrameLogs = setupPanel.repeatWriteFrameLogs, timeScale = setupPanel.repeatTimeScale,
+                density = setupPanel.repeatUseRoomDensity ? Mathf.Clamp(setupPanel.repeatDensity, 0.5f, 2f) : 0f };
             CurrentRunSet = null;
             Debug.Log($"[Dashboard] 반복 테스트 시작 N={s.count} seed={s.baseSeed} roomRandom={s.randomRoom} neg={s.randomNegatives}");
             repeatCo = StartCoroutine(RepeatMain(s));
@@ -282,7 +283,7 @@ public class SimulationDashboard : MonoBehaviour
     /// <summary>
     /// 한 회차 시작: 시드 고정 → 설정 적용 → 시나리오(로봇 시작·액체, scenarioSeed) → scenarioReady(물체 배치·조건 기록) → 로봇 출발 → GT 비교 시작
     /// </summary>
-    public IEnumerator StartIterationAsync(int seed, System.Action scenarioReady)
+    public IEnumerator StartIterationAsync(int seed, System.Action scenarioReady, System.Func<bool> acceptLayout = null, int? placementSeed = null)
     {
         BindReferences();
         PushReferencesToPanels();
@@ -291,13 +292,15 @@ public class SimulationDashboard : MonoBehaviour
         UnityEngine.Random.InitState(seed);
         setupPanel.ApplySetupToSystems();
         if (coverageTracker != null) coverageTracker.ResetCoverage();
-        if (simulationManager != null) simulationManager.scenarioSeed = seed;
+        if (simulationManager != null) simulationManager.scenarioSeed = placementSeed ?? seed;
         PrepareSimulationLogSession();
         Debug.Log($"[Dashboard] 회차 시작 seed={seed}");
         // 액체를 지그재그 경로 전체에 고르게(예전: 로봇 시작 기준 앞쪽 35% 우선)
         var lm = FindAnyObjectByType<LiquidManager>();
         if (lm != null) lm.preferEarlyNavPathCandidates = !setupPanel.liquidOnEarlyPathOnly;
-        yield return StartCoroutine(StartSimulationAsync(scenarioReady));
+        bool accepted = true;
+        yield return StartCoroutine(StartSimulationAsync(scenarioReady, () => accepted = acceptLayout?.Invoke() ?? true));
+        if (!accepted) yield break;
         StartCoroutine(RecomputeReachableLater());
         Scorer.lightingLabel = setupPanel.ResolveLightingLabel();
         if (segmentationDetector != null && robotDownCamera != null) Scorer.Begin(segmentationDetector, robotDownCamera, robotMovement);
@@ -375,7 +378,7 @@ public class SimulationDashboard : MonoBehaviour
             inputResolution);
     }
 
-    IEnumerator StartSimulationAsync(System.Action scenarioReady = null)
+    IEnumerator StartSimulationAsync(System.Action scenarioReady = null, System.Func<bool> acceptLayout = null)
     {
         yield return null;
 
@@ -393,6 +396,7 @@ public class SimulationDashboard : MonoBehaviour
             simulationManager.SetRobotViewSegmentationInferenceEnabled(true);
         }
         scenarioReady?.Invoke();   // 로봇 출발 전: 시작 위치·액체가 정해진 상태
+        if (acceptLayout != null && !acceptLayout()) yield break;
 
         // 검출기 초기화 및 추론 활성화 (항상 강제)
         if (segmentationDetector != null) {

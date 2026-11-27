@@ -95,6 +95,8 @@ public class LiquidManager : MonoBehaviour
     public float navPathMargin = 0.3f;
 
     private readonly List<GameObject> _spawned = new List<GameObject>();
+    public bool StrictPlacementSpacing { get; set; }
+    readonly List<Bounds> placementFurnitureBounds = new List<Bounds>();
     private Vector3 _activeNavPathCenter;
     private Vector2 _activeNavPathSize;
     private float _activeNavPathMargin;
@@ -123,6 +125,15 @@ public class LiquidManager : MonoBehaviour
             else DestroyImmediate(liquid);
         }
         _spawned.Clear();
+        placementFurnitureBounds.Clear();
+        if (StrictPlacementSpacing)
+        {
+            var furniture = FindAnyObjectByType<FurnitureManager>();
+            if (furniture != null)
+                foreach (var item in furniture.Spawned)
+                    foreach (var collider in item.GetComponentsInChildren<Collider>())
+                        if (collider.enabled) placementFurnitureBounds.Add(collider.bounds);
+        }
 
         if (liquidPrefabs == null || liquidPrefabs.Length == 0)
         {
@@ -151,11 +162,20 @@ public class LiquidManager : MonoBehaviour
             candidateSegments = BuildNavPathCandidateSegments(BuildNavPathCandidates());
             segmentUsageCounts = new int[candidateSegments.Count];
         }
+        List<Vector3> strictPositions = StrictPlacementSpacing
+            ? PlanStrictPositions(count, candidateSegments, segmentUsageCounts)
+            : null;
 
         for (int i = 0; i < count; i++)
         {
             Vector3 spawnPosition = Vector3.zero;
-            bool found = spawnOnNavPath
+            bool found;
+            if (strictPositions != null)
+            {
+                found = i < strictPositions.Count;
+                if (found) spawnPosition = strictPositions[i];
+            }
+            else found = spawnOnNavPath
                 ? TryPickSegmentedNavPathPosition(candidateSegments, segmentUsageCounts, placedPositions, out spawnPosition)
                 : TryPickRandomPosition(placedPositions, out spawnPosition);
 
@@ -247,7 +267,7 @@ public class LiquidManager : MonoBehaviour
         float minZ = roomCenter.z - roomSize.y * 0.5f + wallMargin;
         float maxZ = roomCenter.z + roomSize.y * 0.5f - wallMargin;
 
-        for (int spacingPass = 0; spacingPass < 4; spacingPass++)
+        for (int spacingPass = 0; spacingPass < (StrictPlacementSpacing ? 1 : 4); spacingPass++)
         {
             float requiredDist = minDistanceBetweenLiquids * (
                 spacingPass == 0 ? 1.00f :
@@ -266,7 +286,7 @@ public class LiquidManager : MonoBehaviour
                 else
                     position = new Vector3(candidate.x, SurfaceY, candidate.z);
 
-                if (IsTooClose(position, placedPositions, requiredDist)) continue;
+                if (IsTooClose(position, placedPositions, requiredDist) || NearPlacementFurniture(position)) continue;
 
                 result = position;
                 return true;
@@ -448,6 +468,8 @@ public class LiquidManager : MonoBehaviour
             }
         }
 
+        if (StrictPlacementSpacing) return false;
+
         foreach (int segmentIndex in BuildSegmentVisitOrder(segmentUsageCounts))
         {
             if (TryPickNavPathPositionFromCandidates(
@@ -482,7 +504,7 @@ public class LiquidManager : MonoBehaviour
         {
             Vector3 candidate = ProjectNavPathCenterPoint(pt);
 
-            if (IsTooClose(candidate, placedPositions, requiredDistance)) continue;
+            if (IsTooClose(candidate, placedPositions, requiredDistance) || NearPlacementFurniture(candidate)) continue;
 
             result = candidate;
             return true;
@@ -494,6 +516,57 @@ public class LiquidManager : MonoBehaviour
     private Vector3 ProjectNavPathCenterPoint(Vector3 centerPoint)
     {
         return ClampToRoom(new Vector3(centerPoint.x, SurfaceY, centerPoint.z));
+    }
+
+    bool NearPlacementFurniture(Vector3 p)
+    {
+        const float clearance = 0.2f;
+        foreach (var b in placementFurnitureBounds)
+            if (p.x > b.min.x - clearance && p.x < b.max.x + clearance &&
+                p.z > b.min.z - clearance && p.z < b.max.z + clearance) return true;
+        return false;
+    }
+
+    List<Vector3> PlanStrictPositions(int count, List<List<Vector3>> segments, int[] usage)
+    {
+        var best = new List<Vector3>(count);
+        while (best.Count < count)
+        {
+            bool found = spawnOnNavPath
+                ? TryPickSegmentedNavPathPosition(segments, usage, best, out var position)
+                : TryPickRandomPosition(best, out position);
+            if (!found) break;
+            best.Add(position);
+        }
+        if (best.Count == count) return best;
+
+        // 좁은 방에서 순차 배치가 막히면 격자 전체를 다시 구성한다.
+        // 주행 경로용 안쪽 사각형보다 넓은 액체 배치 범위를 사용한다.
+        // 방 크기 관리자가 계산한 범위는 물리 벽에서 이미 0.5m 들어와 있다.
+        const float margin = 0.1f;
+        float gap = minDistanceBetweenLiquids + 0.001f;
+        float minX = roomCenter.x - roomSize.x * 0.5f + margin;
+        float maxX = roomCenter.x + roomSize.x * 0.5f - margin;
+        float minZ = roomCenter.z - roomSize.y * 0.5f + margin;
+        float maxZ = roomCenter.z + roomSize.y * 0.5f - margin;
+        for (int i = 0; i < 32; i++)
+        {
+            var positions = new List<Vector3>();
+            bool staggered = i >= 16;
+            float rowStep = staggered ? gap * 0.8660254f : gap;
+            int row = 0;
+            for (float z = minZ + (i % 16 / 4) * rowStep / 4f; z <= maxZ; z += rowStep, row++)
+                for (float x = minX + (i % 4) * gap / 4f + (staggered && row % 2 != 0 ? gap * 0.5f : 0f); x <= maxX; x += gap)
+                {
+                    var p = new Vector3(x, SurfaceY, z);
+                    if (!NearPlacementFurniture(p) && NavMesh.SamplePosition(p, out _, 0.12f, NavMesh.AllAreas))
+                        positions.Add(p);
+                }
+            if (positions.Count > best.Count) best = positions;
+        }
+        ShuffleList(best);
+        if (best.Count > count) best.RemoveRange(count, best.Count - count);
+        return best;
     }
 
     // ── 공통 헬퍼 ────────────────────────────────────────────────────────────

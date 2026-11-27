@@ -1,0 +1,18 @@
+{
+  "id": "measuring_tape_01",
+  "group": "잡동사니",
+  "label": "줄자",
+  "name": "Measuring Tape 01",
+  "source": "https://polyhaven.com/a/measuring_tape_01",
+  "license": "CC0 1.0",
+  "authors": [
+    "Kuutti Siitonen"
+  ],
+  "dimensions_mm": [
+    40.56626558303833,
+    169.41863298416138,
+    73.41387253836729
+  ],
+  "resolution": "2K",
+  "md5_ok": true
+}

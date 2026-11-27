@@ -202,6 +202,30 @@ public class BasicRobotNavMovement : MonoBehaviour
     public bool IsSweepPlanComplete => _boustrophedonCompleteReported || (_boustrophedonNav != null && _boustrophedonNav.IsPlanComplete);
     /// <summary>마무리 단계 목적지(안 간 칸)로 가는 중</summary>
     public bool IsFinishTargetActive => _finishTargetActive;
+
+    /// <summary>순회 계획 또는 복구 목표에 실제로 연결된 경로의 남은 거리.</summary>
+    public bool TryGetRemainingCoveragePath(out Vector3 destination, out float remaining)
+    {
+        destination = default;
+        remaining = 0f;
+        if (agent == null || !agent.enabled || !agent.isOnNavMesh || agent.isStopped ||
+            agent.pathPending || !agent.hasPath || agent.pathStatus != NavMeshPathStatus.PathComplete ||
+            _isBackingUp || _predApproach)
+            return false;
+
+        Vector3? goal;
+        if (_finishTargetActive) goal = _finishTarget;
+        else if (_resumeCurrentRowAfterEscape) goal = _recoveryTarget;
+        else if (_useBoustrophedon && _boustrophedonNav != null && !_boustrophedonNav.IsPlanComplete)
+            goal = _boustrophedonNav.GetCurrentWaypoint();
+        else goal = null;
+        if (!goal.HasValue || (agent.destination - goal.Value).sqrMagnitude > 0.0625f)
+            return false;
+
+        destination = goal.Value;
+        remaining = agent.remainingDistance;
+        return !float.IsInfinity(remaining) && !float.IsNaN(remaining);
+    }
     bool _finishTargetActive;
     Vector3 _finishTarget;
 

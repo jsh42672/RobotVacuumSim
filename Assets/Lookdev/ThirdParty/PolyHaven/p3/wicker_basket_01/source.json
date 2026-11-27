@@ -1,0 +1,18 @@
+{
+  "id": "wicker_basket_01",
+  "group": "가구",
+  "label": "라탄 바구니",
+  "name": "Wicker Basket 01",
+  "source": "https://polyhaven.com/a/wicker_basket_01",
+  "license": "CC0 1.0",
+  "authors": [
+    "Kuutti Siitonen"
+  ],
+  "dimensions_mm": [
+    383.2242637872696,
+    295.01520097255707,
+    117.42293369024992
+  ],
+  "resolution": "2K",
+  "md5_ok": true
+}

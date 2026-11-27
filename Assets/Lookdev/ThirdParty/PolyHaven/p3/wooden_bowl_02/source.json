@@ -1,0 +1,18 @@
+{
+  "id": "wooden_bowl_02",
+  "group": "잡동사니",
+  "label": "나무 그릇",
+  "name": "Wooden Bowl 02",
+  "source": "https://polyhaven.com/a/wooden_bowl_02",
+  "license": "CC0 1.0",
+  "authors": [
+    "Kuutti Siitonen"
+  ],
+  "dimensions_mm": [
+    130.71347028017044,
+    124.53967705368996,
+    73.09794479806442
+  ],
+  "resolution": "2K",
+  "md5_ok": true
+}

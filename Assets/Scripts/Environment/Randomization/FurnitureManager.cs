@@ -33,6 +33,8 @@ public class FurnitureManager : MonoBehaviour
     public int maxRetries = 200;
 
     private readonly List<GameObject> _spawnedFurniture = new List<GameObject>();
+    public bool PreferPerimeterPlacement { get; set; }
+    public Vector2 PerimeterRoomSize { get; set; }
 
     public void Randomize()
     {
@@ -45,6 +47,12 @@ public class FurnitureManager : MonoBehaviour
 
         if (furniturePrefabs == null || furniturePrefabs.Length == 0) {
             Debug.LogWarning("[FurnitureManager] No prefabs assigned.");
+            return;
+        }
+        if (PreferPerimeterPlacement)
+        {
+            PlaceAlongWalls(targetFurnitureCount);
+            furnitureCount = targetFurnitureCount;
             return;
         }
 
@@ -110,6 +118,58 @@ public class FurnitureManager : MonoBehaviour
 
         furnitureCount = targetFurnitureCount;
         Debug.Log($"[FurnitureManager] Spawned {_spawnedFurniture.Count}/{targetFurnitureCount} furniture.");
+    }
+
+    void PlaceAlongWalls(int target)
+    {
+        const float wallGap = 0.08f, furnitureGap = 0.10f;
+        Vector2 placementSize = PerimeterRoomSize.x > 0f ? PerimeterRoomSize : roomSize;
+        var occupied = new List<Rect>();
+        var choices = new List<(GameObject prefab, Bounds bounds)>();
+        foreach (var prefab in furniturePrefabs)
+        {
+            if (prefab == null) continue;
+            var renderers = prefab.GetComponentsInChildren<Renderer>();
+            if (renderers.Length == 0) continue;
+            Bounds bounds = renderers[0].bounds;
+            foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+            choices.Add((prefab, bounds));
+        }
+        if (choices.Count == 0) return;
+        if (placementSize.x <= 4f && target > 2 && choices.Count > 4)
+        {
+            choices.Sort((a, b) => (a.bounds.size.x * a.bounds.size.z).CompareTo(b.bounds.size.x * b.bounds.size.z));
+            choices.RemoveRange(4, choices.Count - 4);
+        }
+        var pool = new List<(GameObject prefab, Bounds bounds)>(choices);
+        for (int i = 0; i < target; i++)
+        {
+            if (pool.Count == 0) pool.AddRange(choices);
+            int selected = Random.Range(0, pool.Count);
+            var (prefab, bounds) = pool[selected];
+            pool.RemoveAt(selected);
+            for (int t = 0; t < maxRetries; t++)
+            {
+                int side = Random.Range(0, 4);
+                float yaw = side * 90f;
+                var rotation = Quaternion.Euler(0f, yaw, 0f);
+                var half = rotation * bounds.extents;
+                float ex = Mathf.Abs(half.x), ez = Mathf.Abs(half.z);
+                float edgeX = placementSize.x * 0.5f - ex - wallGap;
+                float edgeZ = placementSize.y * 0.5f - ez - wallGap;
+                if (edgeX <= 0 || edgeZ <= 0) break;
+                float x = side == 0 ? -edgeX : side == 2 ? edgeX : Random.Range(-edgeX, edgeX);
+                float z = side == 1 ? -edgeZ : side == 3 ? edgeZ : Random.Range(-edgeZ, edgeZ);
+                var center = roomCenter + new Vector3(x, 0f, z);
+                var footprint = new Rect(center.x - ex - furnitureGap, center.z - ez - furnitureGap,
+                    (ex + furnitureGap) * 2f, (ez + furnitureGap) * 2f);
+                if (occupied.Exists(other => footprint.Overlaps(other))) continue;
+                SpawnAt(prefab, center - rotation * (bounds.center - prefab.transform.position), yaw);
+                occupied.Add(footprint);
+                break;
+            }
+        }
+        Debug.Log($"[FurnitureManager] Placed {_spawnedFurniture.Count}/{target} furniture along walls.");
     }
 
     private void DetectRoomBounds()
@@ -180,6 +240,7 @@ public class FurnitureManager : MonoBehaviour
             }
 
             if (Application.isPlaying) {
+                spawned.SetActive(false);
                 Destroy(spawned);
             }
             else {

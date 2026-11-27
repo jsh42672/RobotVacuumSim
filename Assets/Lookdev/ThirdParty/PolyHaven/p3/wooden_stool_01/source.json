@@ -1,0 +1,18 @@
+{
+  "id": "wooden_stool_01",
+  "group": "가구",
+  "label": "나무 스툴",
+  "name": "Wooden Stool 01",
+  "source": "https://polyhaven.com/a/wooden_stool_01",
+  "license": "CC0 1.0",
+  "authors": [
+    "Kuutti Siitonen"
+  ],
+  "dimensions_mm": [
+    425.3551661968231,
+    442.36281514167786,
+    437.35266576914
+  ],
+  "resolution": "2K",
+  "md5_ok": true
+}

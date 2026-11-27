@@ -206,6 +206,54 @@ public class ExplorationCoverageTracker : MonoBehaviour
         return _totalCells;
     }
 
+    // 실제 충돌체와 NavMesh 양쪽을 고려한 배치 전후 비교용 연결 성분.
+    public int CountConnectedPlacementCells(Vector3 from, float footprintRadius)
+    {
+        DetectRoomBounds();
+        float size = Mathf.Max(0.01f, cellSize);
+        int columns = Mathf.CeilToInt(roomSize.x / size);
+        int rows = Mathf.CeilToInt(roomSize.y / size);
+        int count = columns * rows;
+        var nodes = new Vector3[count];
+        var free = new bool[count];
+        int start = -1;
+        float nearest = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            var p = CellToWorld(new Vector2Int(i % columns, i / columns));
+            if (!NavMesh.SamplePosition(p, out var hit, size * 0.5f, NavMesh.AllAreas) ||
+                IsCellBlockedByObstacle(hit.position, Mathf.Max(size, footprintRadius / 0.45f)))
+                continue;
+            free[i] = true;
+            nodes[i] = hit.position;
+            float distance = (hit.position - from).sqrMagnitude;
+            if (distance < nearest) { nearest = distance; start = i; }
+        }
+        if (start < 0 || nearest > 1f) return 0;
+
+        var queue = new Queue<int>();
+        free[start] = false;
+        queue.Enqueue(start);
+        int visited = 0;
+        void Connect(int i, int next)
+        {
+            if (!free[next] || NavMesh.Raycast(nodes[i], nodes[next], out _, NavMesh.AllAreas)) return;
+            free[next] = false;
+            queue.Enqueue(next);
+        }
+        while (queue.Count > 0)
+        {
+            int i = queue.Dequeue();
+            visited++;
+            int column = i % columns;
+            if (column > 0) Connect(i, i - 1);
+            if (column + 1 < columns) Connect(i, i + 1);
+            if (i >= columns) Connect(i, i - columns);
+            if (i + columns < count) Connect(i, i + columns);
+        }
+        return visited;
+    }
+
     public void ResetCoverage()
     {
         _visitedCells.Clear();
