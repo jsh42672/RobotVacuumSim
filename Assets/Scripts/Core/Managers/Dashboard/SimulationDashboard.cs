@@ -673,7 +673,8 @@ public class SimulationDashboard : MonoBehaviour
     void TogglePause()
     {
         if (Mathf.Approximately(Time.timeScale, 0f)) {
-            ApplySelectedSimulationSpeed(forceResume: true);
+            if (IsRepeatRunning) Time.timeScale = Runner.TimeScale;
+            else ApplySelectedSimulationSpeed(forceResume: true);
             SetOnnxInferenceEnabled(true);
             return;
         }

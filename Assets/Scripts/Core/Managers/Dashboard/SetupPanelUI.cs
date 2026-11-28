@@ -7,7 +7,7 @@ using UnityEngine.UI;
 /// SimulationDashboard calls this to apply UI settings to the runtime systems.
 /// </summary>
 [DisallowMultipleComponent]
-public class SetupPanelUI : MonoBehaviour
+public partial class SetupPanelUI : MonoBehaviour
 {
     // ?? 諛붾떏 ???????????????????????????????????????????????????????????
     [Header("Floor")]
@@ -223,6 +223,8 @@ public class SetupPanelUI : MonoBehaviour
         // 湲곕낯媛?媛뺤젣: ?⑥씪 ?ㅽ뻾 紐⑤뱶
         batchModeEnabled = false;
 
+        setupViewInitialized = true;
+        BuildSetupView();
         Refresh();
 
         // ?뚮젅??紐⑤뱶 ?쒖옉 ??CeilLight ???숈쟻 議곕챸??base intensity瑜??ъ벙泥?
@@ -249,7 +251,7 @@ public class SetupPanelUI : MonoBehaviour
         AddChipListeners(roomSizeChipsArray,        SelectRoomSize);
         AddChipListeners(temperatureChipsArray,     SelectTemperatureMode);
         AddChipListeners(floorChipsArray,           SelectFloor);
-        AddChipListeners(liquidChipsArray,          SelectLiquid);
+        AddChipListeners(liquidChipsArray,          index => SelectLiquid(index + 1));
         AddChipListeners(batchModeChipsArray,       SelectBatchMode);
         AddChipListeners(stopOnDetectChipsArray,    SelectStopOnDetect);
         AddChipListeners(robotLightChipsArray,      SelectRobotLight);
@@ -257,8 +259,8 @@ public class SetupPanelUI : MonoBehaviour
 
     void AddMissingModelChips()
     {
-        var labels = segmentationDetector?.GetModelSlotLabels();
-        if (labels == null || modelSlotChipsArray.Length == 0 || labels.Length <= modelSlotChipsArray.Length)
+        var labels = setupModelLabels = segmentationDetector?.GetModelSlotLabels();
+        if (labels == null || labels.Length == 0 || modelSlotChipsArray.Length == 0)
             return;
 
         Image template = modelSlotChipsArray[0];
@@ -269,15 +271,8 @@ public class SetupPanelUI : MonoBehaviour
                 ? modelSlotChipsArray[i]
                 : Instantiate(template, template.transform.parent);
             chips[i] = chip;
-            var label = chip.GetComponentInChildren<TMPro.TMP_Text>(true);
-            if (label != null) label.text = i == 0 ? labels[i] + " (기본)" : labels[i];
-            var rect = chip.rectTransform;
-            int columns = (chips.Length + 1) / 2;
-            int column = i % columns;
-            rect.anchorMin = new Vector2((float)column / columns, 1f);
-            rect.anchorMax = new Vector2((float)(column + 1) / columns, 1f);
-            rect.anchoredPosition = new Vector2(0f, i < columns ? -82f : -108f);
-            rect.sizeDelta = new Vector2(-10f, 22f);
+            chip.name = "ModelSlot_" + i;
+            SetSetupButtonLabel(chip, labels[i] == "C3" ? labels[i] + " (기본)" : labels[i]);
         }
         modelSlotChipsArray = chips;
     }
@@ -287,7 +282,9 @@ public class SetupPanelUI : MonoBehaviour
         for (int i = 0; i < chips.Length; i++) {
             if (chips[i] == null) continue;
             var btn = chips[i].GetComponent<Button>();
-            if (btn == null) continue;
+            // Scene buttons can already invoke the dashboard delegates. In particular,
+            // calling a liquid toggle twice would undo the user's selection.
+            if (btn == null || HasPersistentClick(btn)) continue;
             int idx = i; // ?대줈? 罹≪쿂
             btn.onClick.AddListener(() => action(idx));
         }
@@ -543,6 +540,7 @@ public class SetupPanelUI : MonoBehaviour
         RefreshBatchModeChips();
         RefreshChips(robotLightChips,    selectedRobotLightIndex);
         if (resolutionDropdown != null) resolutionDropdown.SetValueWithoutNotify(selectedResolutionIndex);
+        RefreshSetupView();
 
         // ?щ씪?대뜑 媛믪쓣 ??議곕챸??利됱떆 諛섏쁺 ??temperature???ъ슜??議곗옉 ?쒖뿉留?蹂寃?
         ApplyLightOverride(false);
@@ -763,6 +761,7 @@ public class SetupPanelUI : MonoBehaviour
         if (batchSettingsRoot != null) batchSettingsRoot.SetActive(false);
         RefreshBatchModeChips();
         RefreshRepeatOptions();
+        RefreshSetupView();
     }
 
     // ── 반복 설정 줄(실행 방식 패널 안, 코드로 배치) ─────────────────────
@@ -777,20 +776,38 @@ public class SetupPanelUI : MonoBehaviour
     void EnsureRepeatOptions()
     {
         if (repeatRoot != null) return;
+        // The redesigned setup builds its containers in Start. Refresh can run earlier
+        // from the dashboard while setup references are still being initialized.
+        if (!setupViewInitialized) return;
         Transform panel = null;
-        if (batchModeChipsArray != null && batchModeChipsArray.Length > 0 && batchModeChipsArray[0] != null)
+        if (setupRight != null) panel = setupRight;
+        else if (batchModeChipsArray != null && batchModeChipsArray.Length > 0 && batchModeChipsArray[0] != null)
             panel = batchModeChipsArray[0].transform.parent != null ? batchModeChipsArray[0].transform.parent.parent : null;
         if (panel == null) return;
-        // 칩 아래(위에서 150px)부터 패널 아래까지
         repeatRoot = DashUi.Rect(panel, "RepeatOptions", new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(12f, 12f), new Vector2(-12f, -150f));
-        const int fs = 20;
-        float rowH = 1f / 12f;
-        Vector2 A(float x, int row) => new Vector2(x, 1f - (row + 1) * rowH);
-        Vector2 B(float x, int row) => new Vector2(x, 1f - row * rowH);
-        DashUi.Label(repeatRoot, "L_count", "회차 수 (1~100)", fs, A(0f, 0), B(0.48f, 0), TextAnchor.MiddleLeft, DashUi.Sub);
-        repeatCountField = DashUi.Input(repeatRoot, "In_count", configuredIterations.ToString(), fs, A(0.5f, 0), B(0.8f, 0), s => { if (int.TryParse(s, out int v)) configuredIterations = Mathf.Clamp(v, 1, 100); RefreshRepeatOptions(); }, new Vector2(0, 6), new Vector2(0, -6));
-        DashUi.Label(repeatRoot, "L_seed", "시작 시드", fs, A(0f, 1), B(0.48f, 1), TextAnchor.MiddleLeft, DashUi.Sub);
-        repeatSeedField = DashUi.Input(repeatRoot, "In_seed", repeatBaseSeed.ToString(), fs, A(0.5f, 1), B(0.8f, 1), s => { if (int.TryParse(s, out int v)) repeatBaseSeed = Mathf.Max(0, v); RefreshRepeatOptions(); }, new Vector2(0, 6), new Vector2(0, -6));
+        bool redesigned = setupRight != null;
+        const int fs = 23;
+        int firstRow = redesigned ? 2 : 0;
+        float rowH = 1f / (12 - firstRow);
+        Vector2 A(float x, int row) => new Vector2(x, 1f - (row - firstRow + 1) * rowH);
+        Vector2 B(float x, int row) => new Vector2(x, 1f - (row - firstRow) * rowH);
+        void CountChanged(string input) {
+            if (int.TryParse(input, out int count)) configuredIterations = Mathf.Clamp(count, 1, 100);
+            RefreshRepeatOptions();
+        }
+        void SeedChanged(string input) {
+            if (int.TryParse(input, out int seed)) repeatBaseSeed = Mathf.Max(0, seed);
+            RefreshRepeatOptions();
+        }
+        if (redesigned) {
+            repeatCountField = SetupRepeatInput("In_count", "회차 수", configuredIterations, 0f, 0.5f, CountChanged);
+            repeatSeedField = SetupRepeatInput("In_seed", "시작 시드", repeatBaseSeed, 0.5f, 1f, SeedChanged);
+        } else {
+            DashUi.Label(repeatRoot, "L_count", "회차 수 (1~100)", fs, A(0f, 0), B(0.48f, 0), TextAnchor.MiddleLeft, DashUi.Sub);
+            repeatCountField = DashUi.Input(repeatRoot, "In_count", configuredIterations.ToString(), fs, A(0.5f, 0), B(0.8f, 0), CountChanged);
+            DashUi.Label(repeatRoot, "L_seed", "시작 시드", fs, A(0f, 1), B(0.48f, 1), TextAnchor.MiddleLeft, DashUi.Sub);
+            repeatSeedField = DashUi.Input(repeatRoot, "In_seed", repeatBaseSeed.ToString(), fs, A(0.5f, 1), B(0.8f, 1), SeedChanged);
+        }
         DashUi.Label(repeatRoot, "L_room", "방 크기", fs, A(0f, 2), B(0.3f, 2), TextAnchor.MiddleLeft, DashUi.Sub);
         repeatRoomFixedChip = DashUi.Button(repeatRoot, "Chip_roomFixed", "선택 크기", fs - 2, A(0.3f, 2), B(0.64f, 2), () => { repeatRandomRoom = false; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
         repeatRoomRandomChip = DashUi.Button(repeatRoot, "Chip_roomRandom", "랜덤", fs - 2, A(0.66f, 2), B(1f, 2), () => { repeatRandomRoom = true; RefreshRepeatOptions(); }, new Vector2(2, 6), new Vector2(-2, -6)).GetComponent<Image>();
@@ -828,7 +845,8 @@ public class SetupPanelUI : MonoBehaviour
             RefreshRepeatOptions();
         }, new Vector2(0, 6), new Vector2(0, -6));
         repeatDensityField.contentType = InputField.ContentType.DecimalNumber;
-        repeatEstimateText = DashUi.Label(repeatRoot, "Estimate", "", fs - 2, A(0f, 11), B(1f, 11), TextAnchor.MiddleLeft, DashUi.Sub);
+        repeatEstimateText = DashUi.Label(repeatRoot, "Estimate", "", 20, A(0f, 11), B(1f, 11), TextAnchor.MiddleLeft, DashUi.Sub);
+        if (redesigned) StyleSetupRepeatDetails();
     }
 
     void RefreshRepeatOptions()
@@ -836,7 +854,7 @@ public class SetupPanelUI : MonoBehaviour
         if (!Application.isPlaying) return;
         EnsureRepeatOptions();
         if (repeatRoot == null) return;
-        repeatRoot.gameObject.SetActive(batchModeEnabled);
+        repeatRoot.gameObject.SetActive(batchModeEnabled && (setupView == null || setupRepeatExpanded));
         if (!batchModeEnabled) return;
         DashUi.SetChip(repeatRoomFixedChip, !repeatRandomRoom);
         DashUi.SetChip(repeatRoomRandomChip, repeatRandomRoom);
@@ -861,8 +879,12 @@ public class SetupPanelUI : MonoBehaviour
         if (repeatDensityField != null && !repeatDensityField.isFocused)
             repeatDensityField.SetTextWithoutNotify(repeatDensity.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
         if (repeatLimitField != null && !repeatLimitField.isFocused) repeatLimitField.SetTextWithoutNotify(Mathf.RoundToInt(repeatTimeLimitSeconds).ToString());
-        if (repeatEstimateText != null)
-            repeatEstimateText.text = "시드 " + repeatBaseSeed + "~" + (repeatBaseSeed + configuredIterations - 1) + " · " + repeatTimeScale + "배속" + (repeatFastMode ? "·빠른 모드" : "") + "(추론 " + Mathf.RoundToInt(configuredInferenceRate) + "Hz → 실제 " + Mathf.RoundToInt(configuredInferenceRate * repeatTimeScale) + "/s) · 제한 " + (repeatTimeLimitByRoom ? "4x4 150s·8x8 300s·12x12 600s" : Mathf.RoundToInt(repeatTimeLimitSeconds) + "s") + " · 최대 약 " + Mathf.CeilToInt(configuredIterations * ((repeatTimeLimitByRoom ? 600f : repeatTimeLimitSeconds) / Mathf.Max(1, repeatTimeScale) + 8f) / 60f) + "분";
+        if (repeatEstimateText != null) {
+            long lastSeed = (long)repeatBaseSeed + configuredIterations - 1;
+            string limit = repeatTimeLimitByRoom ? "방 크기별 시간 제한" : $"회차당 {Mathf.RoundToInt(repeatTimeLimitSeconds)}초";
+            int wallRate = Mathf.RoundToInt(configuredInferenceRate * repeatTimeScale);
+            repeatEstimateText.text = $"시드 {repeatBaseSeed}–{lastSeed} · {limit}\n추론 목표 환산 {wallRate}/s (실제 시간)";
+        }
     }
 
     /// <summary>
@@ -878,6 +900,10 @@ public class SetupPanelUI : MonoBehaviour
         }
 
         if (batchModeChips == null) return;
+        if (setupView != null) {
+            RefreshChips(batchModeChips, batchModeEnabled ? 1 : 0);
+            return;
+        }
         for (int i = 0; i < batchModeChips.Count; i++)
         {
             var chip = batchModeChips[i];
@@ -1419,6 +1445,7 @@ public class SetupPanelUI : MonoBehaviour
                 text.text  = liquidLabels != null && i < liquidLabels.Length ? liquidLabels[i] : $"Type {i}";
                 text.color = active ? Color.white : TextSecondary;
             }
+            if (setupView != null) DashUi.SetChip(chip, active);
         }
     }
 
@@ -1438,6 +1465,7 @@ public class SetupPanelUI : MonoBehaviour
             // 鍮꾪솢?깊솕 蹂듭썝 (RefreshDisabledChips媛 ??뼱?곌린 ??湲곕낯媛?蹂댁옣)
             var btn = chip.GetComponent<Button>();
             if (btn != null) btn.interactable = true;
+            if (setupView != null && chip.transform.IsChildOf(setupView)) DashUi.SetChip(chip, active);
         }
     }
 

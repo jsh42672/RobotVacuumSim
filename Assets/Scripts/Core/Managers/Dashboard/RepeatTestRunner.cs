@@ -494,6 +494,10 @@ public sealed class RepeatTestRunner : MonoBehaviour
             var tracker = dash.coverageTracker;
             while (!stopRequested)
             {
+                if (Time.timeScale == 0f) {
+                    yield return null;
+                    continue;
+                }
                 if (!Mathf.Approximately(Time.timeScale, k)) Time.timeScale = k;   // 배속 고정
                 float now = Time.time;
                 if (robot != null)

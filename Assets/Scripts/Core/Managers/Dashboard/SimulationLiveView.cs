@@ -3,20 +3,13 @@ using System.Text;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>
-/// 시뮬레이션 화면을 코드로 배치(기존 ScenePanel·Side·Footer 는 숨김, Footer 버튼은 위 막대에서 그대로 호출).
-/// 위 한 줄: 회차 k/N · 시드 · 배속 · 경과/제한 · 순회율 막대 · 일시정지 · 결과 · 설정.
-/// 왼쪽(60%): 로봇 카메라 정사각형(가운데, 잘리지 않음) + 예측 마스크(바닥 평면 보정) + GT 외곽선, 화면 안 오른쪽 위 상태 칩, 왼쪽 아래 GT 칩.
-/// 오른쪽 위: 탑뷰(바닥 영역만 잘라 채움, 로봇 = ▲ 하나), 아래 한 줄 범례.
-/// 오른쪽 아래: 지표 카드 4개(평균 IoU·오탐·초당 추론·지연) + '조건 · 로그' 접기 패널(기본 접힘).
-/// 회차 준비 중에는 카드·상태 칩을 숨기고 '다음 회차 준비 중' 한 줄만.
-/// </summary>
+/// <summary>주행 상태, 로봇 영상과 정답 오버레이, 탑뷰 및 실시간 지표를 표시한다.</summary>
 [DisallowMultipleComponent]
 public sealed class SimulationLiveView : MonoBehaviour
 {
     SimulationDashboard dash;
     SimulationPanelUI panel;
-    RectTransform root;
+    RectTransform root, leftPanel, rightPanel, infoPanel;
 
     // 위 막대
     Text runText, covText; RectTransform covFill;
@@ -30,7 +23,7 @@ public sealed class SimulationLiveView : MonoBehaviour
     Image stateChipBg;
 
     // 탑뷰
-    RawImage topImg, trailImg; AspectRatioFitter topFit;
+    RawImage topImg, trailImg;
     RectTransform topMarkers;
     Text robotMarker;
     readonly List<Image> liquidMarkers = new List<Image>();
@@ -52,7 +45,10 @@ public sealed class SimulationLiveView : MonoBehaviour
 
     static readonly Color LiquidPending = new Color(0.15f, 0.55f, 1f, 1f), LiquidFound = new Color(0.15f, 0.85f, 0.3f, 1f), NegColor = new Color(0.65f, 0.65f, 0.65f, 1f), RobotColor = new Color(1f, 0.54f, 0.12f, 1f);
     static readonly Color ChipDark = new Color(0f, 0f, 0f, 0.62f);
-    const float TopBarH = 54f;
+    const float TopBarH = 56f;
+    const float ToolbarTop = 112f;
+    const float ViewTop = ToolbarTop + TopBarH + 16f;
+    const float BottomMargin = 24f;
 
     public void Init(SimulationDashboard d)
     {
@@ -71,9 +67,16 @@ public sealed class SimulationLiveView : MonoBehaviour
             }
             footer.gameObject.SetActive(false);   // 순회율 막대 중복 제거(버튼은 위 막대로)
         }
-        root = DashUi.Rect(transform, "LiveLayout", Vector2.zero, Vector2.one, new Vector2(8f, 8f), new Vector2(-8f, -8f));
-        root.SetAsFirstSibling();
-        BuildTopBar(); BuildLeft(); BuildTopView(); BuildInfo();
+        root = DashUi.Page(transform, "LiveLayout");
+        var heading = DashUi.PageHeading(root, "시뮬레이션");
+        var fold = DashUi.Button(heading, "FoldHeader", "조건 · 로그", 20, Vector2.right, Vector2.one, ToggleFold,
+            new Vector2(-188f, 16f), new Vector2(0f, -16f));
+        foldHeaderText = fold.GetComponentInChildren<Text>();
+        BuildTopBar();
+        BuildLeft();
+        BuildTopView();
+        BuildInfo();
+        ArrangeInfo();
         panel?.ForceTopViewActive();
         var top = panel != null ? panel.TopViewCamera : null;
         if (top != null)
@@ -91,21 +94,30 @@ public sealed class SimulationLiveView : MonoBehaviour
     // ── 배치 ─────────────────────────────────────────────────────────
     void BuildTopBar()
     {
-        var bar = DashUi.Box(root, "TopBar", new Vector2(0f, 1f), Vector2.one, DashUi.Panel, new Vector2(0f, -TopBarH), Vector2.zero, true).rectTransform;
-        runText = DashUi.Label(bar, "Run", "", 21, new Vector2(0f, 0f), new Vector2(0.47f, 1f), TextAnchor.MiddleLeft, DashUi.Ink, FontStyle.Bold, new Vector2(14f, 0f), new Vector2(-6f, 0f));
-        var covBg = DashUi.Box(bar, "CovBg", new Vector2(0.47f, 0.5f), new Vector2(0.6f, 0.5f), DashUi.Bg, new Vector2(0f, -11f), new Vector2(0f, 11f), true).rectTransform;
-        covFill = DashUi.Box(covBg, "Fill", Vector2.zero, new Vector2(0f, 1f), DashUi.Accent).rectTransform;
-        covText = DashUi.Label(bar, "CovText", "순회 0%", 19, new Vector2(0.6f, 0f), new Vector2(0.695f, 1f), TextAnchor.MiddleLeft, DashUi.Ink, FontStyle.Bold, new Vector2(10f, 0f), Vector2.zero);
-        pauseBtn = DashUi.Button(bar, "Btn_Pause", "일시정지", 19, new Vector2(0.695f, 0f), new Vector2(0.80f, 1f), () => footerPause?.onClick.Invoke(), new Vector2(4f, 8f), new Vector2(-4f, -8f));
+        var bar = DashUi.Box(root, "TopBar", Vector2.up, Vector2.one, DashUi.Panel,
+            new Vector2(DashUi.PageMargin, -ToolbarTop - TopBarH), new Vector2(-DashUi.PageMargin, -ToolbarTop), true).rectTransform;
+        runText = DashUi.Label(bar, "Run", "", 22, Vector2.zero, new Vector2(0.48f, 1f), TextAnchor.MiddleLeft,
+            DashUi.Ink, FontStyle.Bold, new Vector2(22f, 0f), new Vector2(-6f, 0f));
+        var covBg = DashUi.Box(bar, "CovBg", new Vector2(0.48f, 0.5f), new Vector2(0.62f, 0.5f), DashUi.Surface,
+            new Vector2(0f, -4f), new Vector2(0f, 4f)).rectTransform;
+        covFill = DashUi.Box(covBg, "Fill", Vector2.zero, Vector2.up, DashUi.Accent).rectTransform;
+        covText = DashUi.Label(bar, "CovText", "순회 0%", 20, new Vector2(0.62f, 0f), new Vector2(0.72f, 1f),
+            TextAnchor.MiddleLeft, DashUi.Ink, FontStyle.Bold, new Vector2(14f, 0f), Vector2.zero);
+        pauseBtn = DashUi.Button(bar, "Btn_Pause", "일시정지", 20, new Vector2(0.72f, 0f), new Vector2(0.82f, 1f),
+            () => footerPause?.onClick.Invoke(), new Vector2(0f, 9f), new Vector2(-10f, -9f));
         pauseLabel = pauseBtn.GetComponentInChildren<Text>();
-        resultBtn = DashUi.Button(bar, "Btn_Result", "결과", 19, new Vector2(0.80f, 0f), new Vector2(0.895f, 1f), () => footerResult?.onClick.Invoke(), new Vector2(4f, 8f), new Vector2(-4f, -8f));
-        setupBtn = DashUi.Button(bar, "Btn_Setup", "설정", 19, new Vector2(0.895f, 0f), new Vector2(1f, 1f), () => footerSetup?.onClick.Invoke(), new Vector2(4f, 8f), new Vector2(-10f, -8f));
+        resultBtn = DashUi.Button(bar, "Btn_Result", "결과 보기", 20, new Vector2(0.82f, 0f), new Vector2(0.92f, 1f),
+            () => footerResult?.onClick.Invoke(), new Vector2(0f, 9f), new Vector2(-10f, -9f));
+        setupBtn = DashUi.Button(bar, "Btn_Setup", "설정", 20, new Vector2(0.92f, 0f), Vector2.one,
+            () => footerSetup?.onClick.Invoke(), new Vector2(0f, 9f), new Vector2(-12f, -9f));
     }
 
     void BuildLeft()
     {
-        var left = DashUi.Box(root, "RobotPanel", new Vector2(0f, 0f), new Vector2(0.6f, 1f), DashUi.Panel, Vector2.zero, new Vector2(-6f, -TopBarH - 8f), true).rectTransform;
-        var area = DashUi.Rect(left, "ViewArea", Vector2.zero, Vector2.one, new Vector2(10f, 10f), new Vector2(-10f, -10f));
+        leftPanel = DashUi.Box(root, "RobotPanel", Vector2.zero, new Vector2(0.5f, 1f), DashUi.Panel,
+            new Vector2(DashUi.PageMargin, 0f), new Vector2(-9f, -ViewTop), true).rectTransform;
+        ViewHeading(leftPanel, "로봇 카메라");
+        var area = DashUi.Rect(leftPanel, "ViewArea", Vector2.zero, Vector2.one, new Vector2(22f, 42f), new Vector2(-22f, -62f));
         var sq = DashUi.Rect(area, "Square", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
         var fit = sq.gameObject.AddComponent<AspectRatioFitter>(); fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent; fit.aspectRatio = 1f;
         DashUi.Box(sq, "Bg", Vector2.zero, Vector2.one, Color.black);
@@ -119,17 +131,15 @@ public sealed class SimulationLiveView : MonoBehaviour
         DashUi.Box(detectBorder.transform, "Left", Vector2.zero, new Vector2(0f, 1f), LiquidFound, Vector2.zero, new Vector2(bw, 0f));
         DashUi.Box(detectBorder.transform, "Right", new Vector2(1f, 0f), Vector2.one, LiquidFound, new Vector2(-bw, 0f), Vector2.zero);
         detectBorder.SetActive(false);
-        // 상태 칩(오른쪽 위)
-        stateChipBg = DashUi.Box(sq, "StateChip", Vector2.one, Vector2.one, ChipDark, new Vector2(-300f, -60f), new Vector2(-14f, -14f));
+        stateChipBg = DashUi.Box(leftPanel, "StateChip", new Vector2(0.56f, 1f), new Vector2(0.75f, 1f), DashUi.Surface,
+            new Vector2(0f, -48f), new Vector2(-12f, -16f));
         stateChip = stateChipBg.gameObject;
-        stateText = DashUi.Label(stateChip.transform, "Text", "", 22, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold, new Vector2(8f, 0f), new Vector2(-8f, 0f));
-        // GT 외곽선 칩(왼쪽 아래)
-        var gb = DashUi.Box(sq, "GtChip", Vector2.zero, Vector2.zero, ChipDark, new Vector2(14f, 14f), new Vector2(234f, 56f));
-        gb.raycastTarget = true;
-        var btn = gb.gameObject.AddComponent<Button>(); btn.targetGraphic = gb; btn.onClick.AddListener(ToggleGt);
-        gtChip = gb.gameObject;
-        gtChipText = DashUi.Label(gtChip.transform, "Text", "정답 외곽선 끔", 19, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
-        gtChipText.raycastTarget = false;
+        stateText = DashUi.Label(stateChip.transform, "Text", "", 18, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter,
+            DashUi.Ink, FontStyle.Bold, new Vector2(5f, 0f), new Vector2(-5f, 0f));
+        var button = DashUi.Button(leftPanel, "GtChip", "정답 외곽선 끔", 18, new Vector2(0.75f, 1f), Vector2.one,
+            ToggleGt, new Vector2(0f, -50f), new Vector2(-20f, -14f));
+        gtChip = button.gameObject;
+        gtChipText = button.GetComponentInChildren<Text>();
         // 회차 준비 중 한 줄
         var pl = DashUi.Box(sq, "PrepLine", new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), ChipDark, new Vector2(0f, -34f), new Vector2(0f, 34f));
         prepLine = pl.gameObject;
@@ -139,10 +149,15 @@ public sealed class SimulationLiveView : MonoBehaviour
 
     void BuildTopView()
     {
-        var p = DashUi.Box(root, "TopPanel", new Vector2(0.6f, 0.44f), new Vector2(1f, 1f), DashUi.Panel, new Vector2(6f, 6f), new Vector2(0f, -TopBarH - 8f), true).rectTransform;
-        var area = DashUi.Rect(p, "ViewArea", Vector2.zero, Vector2.one, new Vector2(8f, 40f), new Vector2(-8f, -8f));
+        rightPanel = DashUi.Box(root, "TopPanel", new Vector2(0.5f, 0f), Vector2.one, DashUi.Panel,
+            new Vector2(9f, 0f), new Vector2(-DashUi.PageMargin, -ViewTop), true).rectTransform;
+        ViewHeading(rightPanel, "탑뷰");
+        var area = DashUi.Rect(rightPanel, "ViewArea", Vector2.zero, Vector2.one, new Vector2(22f, 42f), new Vector2(-22f, -62f));
         var sq = DashUi.Rect(area, "Room", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
-        topFit = sq.gameObject.AddComponent<AspectRatioFitter>(); topFit.aspectMode = AspectRatioFitter.AspectMode.FitInParent; topFit.aspectRatio = 1f;
+        var fit = sq.gameObject.AddComponent<AspectRatioFitter>();
+        fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+        fit.aspectRatio = 1f;
+        DashUi.Box(sq, "Bg", Vector2.zero, Vector2.one, DashUi.Surface);
         topImg = DashUi.Raw(sq, "Top", Vector2.zero, Vector2.one);
         trailTex = new Texture2D(TrailN, TrailN, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
         trailPx = new Color32[TrailN * TrailN]; trailTex.SetPixels32(trailPx); trailTex.Apply(false);
@@ -150,7 +165,7 @@ public sealed class SimulationLiveView : MonoBehaviour
         topMarkers = DashUi.Rect(sq, "Markers", Vector2.zero, Vector2.one);
         robotMarker = DashUi.Label(topMarkers, "Robot", "▲", 26, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), TextAnchor.MiddleCenter, RobotColor, FontStyle.Bold, new Vector2(-16f, -16f), new Vector2(16f, 16f));
         var o = robotMarker.gameObject.AddComponent<Outline>(); o.effectColor = new Color(0f, 0f, 0f, 0.85f); o.effectDistance = new Vector2(1.5f, -1.5f);
-        DashUi.Label(p, "Legend", "<color=#2A8CFF>■</color> 액체(미감지)   <color=#26D94D>■</color> 액체(감지)   <color=#A6A6A6>◆</color> 헷갈리는 물체   <color=#FF8A1F>▲</color> 로봇   <color=#FFA03C>━</color> 경로", 17,
+        DashUi.Label(rightPanel, "Legend", "<color=#2A8CFF>■</color> 미감지 액체   <color=#21934E>■</color> 감지 액체   <color=#71716C>◆</color> 헷갈리는 물체   <color=#AC5313>▲</color> 로봇   <color=#AC5313>━</color> 경로", 17,
             new Vector2(0f, 0f), new Vector2(1f, 0f), TextAnchor.MiddleCenter, DashUi.Sub, FontStyle.Normal, new Vector2(8f, 6f), new Vector2(-8f, 36f)).supportRichText = true;
     }
 
@@ -162,43 +177,60 @@ public sealed class SimulationLiveView : MonoBehaviour
         return img;
     }
 
+    static void ViewHeading(RectTransform panel, string title)
+    {
+        DashUi.Label(panel, "Heading", title, DashUi.SectionTitleSize, Vector2.up, new Vector2(0.54f, 1f),
+            TextAnchor.MiddleLeft, DashUi.Ink, FontStyle.Bold, new Vector2(22f, -52f), new Vector2(-8f, -12f));
+        DashUi.Box(panel, "Rule", Vector2.up, Vector2.one, DashUi.Line, new Vector2(22f, -58f), new Vector2(-22f, -57f));
+    }
+
     void BuildInfo()
     {
-        var p = DashUi.Box(root, "InfoPanel", new Vector2(0.6f, 0f), new Vector2(1f, 0.44f), DashUi.Panel, new Vector2(6f, 0f), new Vector2(0f, -6f), true).rectTransform;
-        cardsRoot = DashUi.Rect(p, "Cards", new Vector2(0f, 0f), Vector2.one, new Vector2(8f, 56f), new Vector2(-8f, -8f)).gameObject;
+        infoPanel = DashUi.Box(root, "InfoPanel", Vector2.zero, Vector2.right, DashUi.Panel,
+            new Vector2(DashUi.PageMargin, BottomMargin), new Vector2(-DashUi.PageMargin, BottomMargin + 114f), true).rectTransform;
+        cardsRoot = DashUi.Rect(infoPanel, "Cards", Vector2.up, Vector2.one, new Vector2(14f, -105f), new Vector2(-14f, -8f)).gameObject;
         string[] names = { "평균 IoU", "오탐률", "초당 추론", "지연" };
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < names.Length; i++)
         {
-            int col = i % 2, row = i / 2;
-            var cell = DashUi.Box(cardsRoot.transform, "Card" + i, new Vector2(col * 0.5f, row == 0 ? 0.5f : 0f), new Vector2((col + 1) * 0.5f, row == 0 ? 1f : 0.5f), DashUi.Bg, new Vector2(4f, 4f), new Vector2(-4f, -4f)).rectTransform;
-            DashUi.Label(cell, "K", names[i], 18, new Vector2(0f, 0.66f), Vector2.one, TextAnchor.MiddleLeft, DashUi.Sub, FontStyle.Normal, new Vector2(14f, 0f), new Vector2(-8f, -4f));
-            cardVals[i] = DashUi.Label(cell, "V", "-", 32, new Vector2(0f, 0.28f), new Vector2(1f, 0.7f), TextAnchor.MiddleLeft, DashUi.Ink, FontStyle.Bold, new Vector2(14f, 0f), new Vector2(-8f, 0f));
-            cardSubs[i] = DashUi.Label(cell, "S", "", 16, new Vector2(0f, 0f), new Vector2(1f, 0.3f), TextAnchor.MiddleLeft, DashUi.Sub, FontStyle.Normal, new Vector2(14f, 4f), new Vector2(-8f, 0f));
+            var cell = DashUi.Rect(cardsRoot.transform, "Card" + i, new Vector2(i / 4f, 0f),
+                new Vector2((i + 1) / 4f, 1f), new Vector2(12f, 0f), new Vector2(-12f, 0f));
+            if (i > 0) DashUi.Box(cell, "Separator", Vector2.zero, Vector2.up, DashUi.Line, new Vector2(-12f, 8f), new Vector2(-11f, -8f));
+            DashUi.Label(cell, "K", names[i], 18, new Vector2(0f, 0.67f), Vector2.one, TextAnchor.MiddleLeft, DashUi.Sub);
+            cardVals[i] = DashUi.Label(cell, "V", "–", 28, new Vector2(0f, 0.25f), new Vector2(1f, 0.67f), TextAnchor.MiddleLeft, DashUi.Ink, FontStyle.Bold);
+            cardSubs[i] = DashUi.Label(cell, "S", "", 17, Vector2.zero, new Vector2(1f, 0.25f), TextAnchor.MiddleLeft, DashUi.Sub);
         }
-        // 접기 패널: 펼치면 카드 위를 덮음
-        foldContent = DashUi.Box(p, "FoldContent", Vector2.zero, Vector2.one, DashUi.Panel, new Vector2(8f, 56f), new Vector2(-8f, -8f), true).gameObject;
-        condText = DashUi.Label(foldContent.transform, "Cond", "", 17, new Vector2(0f, 0.55f), Vector2.one, TextAnchor.UpperLeft, DashUi.Sub, FontStyle.Normal, new Vector2(12f, 4f), new Vector2(-10f, -8f));
-        DashUi.Box(foldContent.transform, "Line", new Vector2(0f, 0.55f), new Vector2(1f, 0.55f), DashUi.Line, new Vector2(10f, 0f), new Vector2(-10f, 1f));
-        logText = DashUi.Label(foldContent.transform, "Log", "", 16, Vector2.zero, new Vector2(1f, 0.55f), TextAnchor.UpperLeft, DashUi.Ink, FontStyle.Normal, new Vector2(12f, 6f), new Vector2(-10f, -6f));
-        logText.verticalOverflow = VerticalWrapMode.Truncate; condText.verticalOverflow = VerticalWrapMode.Truncate;
+        foldContent = DashUi.Rect(infoPanel, "FoldContent", Vector2.zero, Vector2.one, new Vector2(24f, 12f), new Vector2(-24f, -112f)).gameObject;
+        condText = DashUi.Label(foldContent.transform, "Cond", "", 19, Vector2.zero, new Vector2(0.48f, 1f),
+            TextAnchor.UpperLeft, DashUi.Sub, FontStyle.Normal, Vector2.zero, new Vector2(-14f, -8f));
+        DashUi.Box(foldContent.transform, "Line", Vector2.up, Vector2.one, DashUi.Line, Vector2.down, Vector2.zero);
+        logText = DashUi.Label(foldContent.transform, "Log", "", 17, new Vector2(0.49f, 0f), Vector2.one,
+            TextAnchor.UpperLeft, DashUi.Ink, FontStyle.Normal, Vector2.zero, new Vector2(0f, -8f));
         foldContent.SetActive(false);
-        var hb = DashUi.Button(p, "FoldHeader", "▸ 조건 · 로그", 18, new Vector2(0f, 0f), new Vector2(1f, 0f), ToggleFold, new Vector2(8f, 8f), new Vector2(-8f, 50f));
-        foldHeaderText = hb.GetComponentInChildren<Text>(); foldHeaderText.alignment = TextAnchor.MiddleLeft;
-        var rt = foldHeaderText.rectTransform; rt.offsetMin = new Vector2(14f, rt.offsetMin.y);
+    }
+
+    void ArrangeInfo()
+    {
+        float height = foldOpen ? 305f : 114f;
+        infoPanel.offsetMax = new Vector2(infoPanel.offsetMax.x, BottomMargin + height);
+        float viewBottom = BottomMargin + height + 16f;
+        leftPanel.offsetMin = new Vector2(leftPanel.offsetMin.x, viewBottom);
+        rightPanel.offsetMin = new Vector2(rightPanel.offsetMin.x, viewBottom);
     }
 
     void ToggleFold()
     {
         foldOpen = !foldOpen;
         foldContent.SetActive(foldOpen);
-        foldHeaderText.text = (foldOpen ? "▾" : "▸") + " 조건 · 로그";
+        foldHeaderText.text = foldOpen ? "조건 · 로그 접기" : "조건 · 로그";
+        ArrangeInfo();
         nextText = 0f;
     }
 
     public void ToggleGt()
     {
         showGt = !showGt;
-        if (gtChipText != null) gtChipText.text = showGt ? "정답 외곽선 켬" : "정답 외곽선 끔";
+        gtChipText.text = showGt ? "정답 외곽선 켬" : "정답 외곽선 끔";
+        DashUi.SetChip(gtChip.GetComponent<Image>(), showGt);
     }
 
     string DetectedLabel()
@@ -282,11 +314,12 @@ public sealed class SimulationLiveView : MonoBehaviour
             var v0 = tc.WorldToViewportPoint(new Vector3(b.min.x, b.max.y, b.min.z));
             var v1 = tc.WorldToViewportPoint(new Vector3(b.max.x, b.max.y, b.max.z));
             float x0 = Mathf.Clamp01(Mathf.Min(v0.x, v1.x)), x1 = Mathf.Clamp01(Mathf.Max(v0.x, v1.x)), y0 = Mathf.Clamp01(Mathf.Min(v0.y, v1.y)), y1 = Mathf.Clamp01(Mathf.Max(v0.y, v1.y));
-            if (x1 - x0 > 0.05f && y1 - y0 > 0.05f) topCrop = new Rect(x0, y0, x1 - x0, y1 - y0);
+            float side = Mathf.Max(x1 - x0, y1 - y0);
+            if (x1 - x0 > 0.05f && y1 - y0 > 0.05f)
+                topCrop = new Rect(Mathf.Clamp((x0 + x1 - side) * 0.5f, 0f, 1f - side),
+                    Mathf.Clamp((y0 + y1 - side) * 0.5f, 0f, 1f - side), side, side);
         }
         topImg.uvRect = topCrop; trailImg.uvRect = topCrop;
-        float aspect = topCrop.height > 0f ? topCrop.width / topCrop.height : 1f;
-        if (Mathf.Abs(topFit.aspectRatio - aspect) > 0.001f) topFit.aspectRatio = aspect;
 
         var robot = dash.robotMovement;
         if (robot != null && top.hideInRender.Count == 0) top.hideInRender.AddRange(robot.GetComponentsInChildren<Renderer>(true));
@@ -372,7 +405,7 @@ public sealed class SimulationLiveView : MonoBehaviour
         if (repeat)
             runText.text = "회차 " + runner.Current + "/" + runner.Total + " · 시드 " + (runner.Pending != null ? runner.Pending.seed.ToString() : (runner.Config.baseSeed + runner.Current - 1).ToString()) + " · " + runner.TimeScale + "x · " + (prep ? "--:--" : Mmss(elapsed)) + " / " + Mmss(runner.Config.timeLimit);
         else
-            runText.text = (dash.CurrentRunSet != null ? "단일 실행 · 시드 " + dash.CurrentRunSet.baseSeed : "실행 대기") + " · 1x · " + Mmss(elapsed);
+            runText.text = (dash.CurrentRunSet != null ? "단일 실행 1/1 · 시드 " + dash.CurrentRunSet.baseSeed : "실행 대기") + " · 1× · " + Mmss(elapsed);
         float c01 = prep ? 0f : Mathf.Clamp01(cov / 100f);
         covFill.anchorMax = new Vector2(c01, 1f);
         covText.text = "순회 " + (prep ? "-" : cov.ToString("F0") + "%");
@@ -385,12 +418,14 @@ public sealed class SimulationLiveView : MonoBehaviour
         if (detectedNow)
         {
             stateText.text = "감지됨 · IoU " + (live && !double.IsNaN(sc.LiveIoU) ? sc.LiveIoU.ToString("F2") : "-");
-            stateChipBg.color = new Color(0.10f, 0.55f, 0.22f, 0.85f);
+            stateChipBg.color = DashUi.Selected;
+            stateText.color = DashUi.AccentInk;
         }
         else
         {
-            stateText.text = Time.timeScale <= 0f ? "일시정지" : "탐색 중";
-            stateChipBg.color = ChipDark;
+            stateText.text = dash.CurrentRunSet?.finished == true ? "순회 완료" : Time.timeScale <= 0f ? "일시정지" : "탐색 중";
+            stateChipBg.color = DashUi.Surface;
+            stateText.color = DashUi.Ink;
         }
 
         // 카드 4개
