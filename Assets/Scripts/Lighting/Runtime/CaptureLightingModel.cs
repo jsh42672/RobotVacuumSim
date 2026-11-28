@@ -85,6 +85,10 @@ public static class CaptureLightingModel
     static Color[][] origLmPix;
     static SphericalHarmonicsL2[] origSH;
     static readonly List<Texture2D> scaledLm = new List<Texture2D>();
+    // 배율(색 포함)별 축소 라이트맵 캐시: 최근 2개(실시간 주행의 '기준 조명 ↔ 설정 조명' 왕복이 다시 계산되지 않게)
+    static readonly List<(Color g, LightmapData[] lms, List<Texture2D> tex, SphericalHarmonicsL2[] sh)> giCache = new List<(Color, LightmapData[], List<Texture2D>, SphericalHarmonicsL2[])>();
+    /// <summary>라이트맵을 CPU 로 다시 계산한 횟수(성능 확인용)</summary>
+    public static int GiRecomputeCount { get; private set; }
     static readonly Dictionary<Light, (float intensity, Color color, bool enabled)> lightOrig = new Dictionary<Light, (float, Color, bool)>();
     static string roomKey;
     // 원본 머티리얼(sharedMaterial)에 쓴 값의 원래 값 — Restore 에서 되돌림
@@ -128,7 +132,16 @@ public static class CaptureLightingModel
 
     static void ApplyGi(Color g)
     {
-        foreach (var t in scaledLm) Object.Destroy(t);
+        foreach (var c in giCache)
+            if (c.g == g)
+            {
+                LightmapSettings.lightmaps = c.lms;
+                if (c.sh != null && LightmapSettings.lightProbes != null && LightmapSettings.lightProbes.count == c.sh.Length) LightmapSettings.lightProbes.bakedProbes = c.sh;
+                return;
+            }
+        GiRecomputeCount++;
+        // 오래된 캐시 하나를 버림(최근 2개 유지)
+        if (giCache.Count >= 2) { foreach (var t in giCache[0].tex) if (t != null) Object.Destroy(t); giCache.RemoveAt(0); }
         scaledLm.Clear();
         var lms = new LightmapData[origLm.Length];
         for (int i = 0; i < origLm.Length; i++)
@@ -150,6 +163,7 @@ public static class CaptureLightingModel
                 for (int c = 0; c < 9; c++) { sh[i][0, c] *= g.r; sh[i][1, c] *= g.g; sh[i][2, c] *= g.b; }
             LightmapSettings.lightProbes.bakedProbes = sh;
         }
+        giCache.Add((g, lms, new List<Texture2D>(scaledLm), LightmapSettings.lightProbes != null ? LightmapSettings.lightProbes.bakedProbes : null));
     }
 
     static void RestoreGi()
@@ -157,7 +171,8 @@ public static class CaptureLightingModel
         if (origLm != null) LightmapSettings.lightmaps = origLm;
         if (origSH != null && LightmapSettings.lightProbes != null && LightmapSettings.lightProbes.count == origSH.Length)
             LightmapSettings.lightProbes.bakedProbes = origSH;
-        foreach (var t in scaledLm) if (t != null) Object.Destroy(t);
+        foreach (var c in giCache) foreach (var t in c.tex) if (t != null) Object.Destroy(t);
+        giCache.Clear();
         scaledLm.Clear();
         origLm = null; origLmPix = null; origSH = null; roomKey = null;
     }

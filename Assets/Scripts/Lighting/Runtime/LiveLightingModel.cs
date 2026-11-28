@@ -45,6 +45,15 @@ public static class LiveLightingModel
     static float s_slider = 0.7f;
     static readonly Dictionary<ReflectionProbe, float> probeOrig = new Dictionary<ReflectionProbe, float>();
     static bool s_suspended;
+    // 마지막으로 적용한 값. 같으면 다시 적용하지 않음(시작 화면 Refresh 가 매 프레임 부르므로)
+    static bool s_dirty = true;
+    static float s_appliedAmb = -1f, s_appliedKelvin = -1f;
+    static bool s_appliedHead;
+    static string s_appliedRoom = "";
+    /// <summary>조명 모델을 실제로 적용한 횟수(성능 확인용)</summary>
+    public static int ApplyCount { get; private set; }
+    /// <summary>다른 코드가 조명을 바꿨을 때(방 조명 재캡처 등) 다음 적용을 강제</summary>
+    public static void MarkDirty() => s_dirty = true;
 
     /// <summary>시작 화면 값 적용(미리보기·주행 공통)</summary>
     public static void Apply(LightingManager lm, float slider01, bool headOn)
@@ -74,7 +83,7 @@ public static class LiveLightingModel
     public static void SuspendForRoomSwap()
     {
         if (!HasState) return;
-        s_suspended = true;
+        s_suspended = true; s_dirty = true;
         RestoreProbes();
         CaptureLightingModel.Restore();
     }
@@ -82,18 +91,25 @@ public static class LiveLightingModel
     public static void Restore()
     {
         RestoreProbes();
-        HasState = false; s_suspended = false; s_lm = null;
+        HasState = false; s_suspended = false; s_lm = null; s_dirty = true;
         CurrentAmbient = 1f; CurrentHeadOn = false;
     }
 
     static void ApplyInternal(float ambient, bool headOn)
     {
         var lm = s_lm != null ? s_lm : Object.FindAnyObjectByType<LightingManager>();
-        // 실시간 조명·환경광을 기준(1배)으로 되돌린 뒤 모델 배율을 곱한다(배율이 두 번 곱해지지 않게)
-        if (lm != null) lm.ApplyGlobalBrightness(1f);
         float kelvin = lm != null && lm.overrideColorTemperature ? lm.globalColorTemperature
                      : lm != null ? lm.AppliedColorTemperature : 5000f;
         if (kelvin <= 1000f) kelvin = 5000f;
+        string room = "";
+        for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+        {
+            var sc = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
+            if (sc.isLoaded && sc.name.StartsWith("Room")) { room = sc.path; break; }
+        }
+        if (!s_dirty && ambient == s_appliedAmb && headOn == s_appliedHead && kelvin == s_appliedKelvin && room == s_appliedRoom) return;
+        // 실시간 조명·환경광을 기준(1배)으로 되돌린 뒤 모델 배율을 곱한다(배율이 두 번 곱해지지 않게)
+        if (lm != null) lm.ApplyGlobalBrightness(1f);
         Light head = ResolveHeadLight(lm);
         var camCtrl = Object.FindAnyObjectByType<RobotDownCameraController>();
         Camera cam = camCtrl != null ? camCtrl.CaptureCamera : null;
@@ -114,6 +130,8 @@ public static class LiveLightingModel
         }
         DynamicGI.UpdateEnvironment();
         CurrentAmbient = ambient; CurrentKelvin = kelvin;
+        s_appliedAmb = ambient; s_appliedHead = headOn; s_appliedKelvin = kelvin; s_appliedRoom = room; s_dirty = false;
+        ApplyCount++;
     }
 
     static void RestoreProbes()

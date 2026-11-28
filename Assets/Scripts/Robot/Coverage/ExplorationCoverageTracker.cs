@@ -53,6 +53,20 @@ public class ExplorationCoverageTracker : MonoBehaviour
     Vector3 _prevPos;
     float _logTimer;
     readonly Dictionary<Vector3, int> _targetSource = new Dictionary<Vector3, int>();
+    // 안 간 칸(분모 안·미방문·미건너뜀) 수를 16×16칸(0.8m) 묶음별로 유지 → 가까운 안 간 칸 찾기에서 먼 묶음을 건너뜀
+    const int Block = 16;
+    int _bCols, _bRows;
+    int[] _blockAvail = new int[0];
+    bool Avail(int i) => _valid[i] && !_visited[i] && !_skip[i];
+    int BlockOf(int i) => (i / _cols) / Block * _bCols + (i % _cols) / Block;
+    void RebuildBlocks()
+    {
+        _bCols = Mathf.Max(1, (_cols + Block - 1) / Block); _bRows = Mathf.Max(1, (_rows + Block - 1) / Block);
+        _blockAvail = new int[_bCols * _bRows];
+        for (int i = 0; i < _valid.Length; i++) if (Avail(i)) _blockAvail[BlockOf(i)]++;
+    }
+    void SetVisited(int i) { if (_visited[i]) return; if (Avail(i)) _blockAvail[BlockOf(i)]--; _visited[i] = true; _visitedCount++; }
+    void SetSkip(int i) { if (_skip[i]) return; if (Avail(i)) _blockAvail[BlockOf(i)]--; _skip[i] = true; _skipCount++; }
 
     public int ValidCellCount => _totalCells;
     public int VisitedCellCount => _visitedCount;
@@ -154,7 +168,7 @@ public class ExplorationCoverageTracker : MonoBehaviour
                 if (!_valid[i] || _visited[i]) continue;
                 Vector2 c = new Vector2(_origin.x + (col + 0.5f) * _cs, _origin.z + (row + 0.5f) * _cs);
                 float t = len2 > 1e-8f ? Mathf.Clamp01(Vector2.Dot(c - p0, d) / len2) : 0f;
-                if ((p0 + d * t - c).sqrMagnitude <= r2) { _visited[i] = true; _visitedCount++; }
+                if ((p0 + d * t - c).sqrMagnitude <= r2) SetVisited(i);
             }
         }
     }
@@ -242,6 +256,7 @@ public class ExplorationCoverageTracker : MonoBehaviour
             if (IsCellBlockedByObstacle(CoverageCellCenter(i), _cs)) { _valid[i] = false; continue; }
             _totalCells++;
         }
+        RebuildBlocks();
     }
 
     private void CalculateTotalCells()
@@ -273,8 +288,8 @@ public class ExplorationCoverageTracker : MonoBehaviour
     public void MarkUnreachable(Vector3 worldPosition)
     {
         int i = CoverageCellIndex(worldPosition);
-        if (i >= 0 && _valid[i] && !_skip[i]) { _skip[i] = true; _skipCount++; }
-        if (_targetSource.TryGetValue(RoundKey(worldPosition), out int src) && _valid[src] && !_skip[src]) { _skip[src] = true; _skipCount++; }
+        if (i >= 0 && _valid[i]) SetSkip(i);
+        if (_targetSource.TryGetValue(RoundKey(worldPosition), out int src) && _valid[src]) SetSkip(src);
     }
 
     /// <summary>
@@ -387,31 +402,62 @@ public class ExplorationCoverageTracker : MonoBehaviour
         return _totalCells > 0 ? _visitedCount / (float)_totalCells * 100f : 0f;
     }
 
+    /// <summary>
+    /// 가까운 안 간 칸 최대 10개(거리, 같으면 칸 번호 순). 전체 칸을 도는 대신 안 간 칸이 있는 묶음만 가까운 순으로 보고,
+    /// 묶음까지의 최소 거리가 10번째 후보보다 멀면 멈춘다 — 결과는 전체 순회와 같다.
+    /// </summary>
+    public List<int> NearestUnvisitedCandidates(Vector3 robotPosition)
+    {
+        const int K = 10;
+        var best = new List<(float d, int i)>(K + 1);
+        if (_blockAvail.Length == 0) return new List<int>();
+        Vector3 rp = new Vector3(robotPosition.x, 0.01f, robotPosition.z);
+        var blocks = new List<(float lb, int b)>();
+        for (int bi = 0; bi < _blockAvail.Length; bi++)
+        {
+            if (_blockAvail[bi] <= 0) continue;
+            int bc = bi % _bCols, br = bi / _bCols;
+            float x0 = _origin.x + (bc * Block + 0.5f) * _cs, x1 = _origin.x + (Mathf.Min(_cols, (bc + 1) * Block) - 0.5f) * _cs;
+            float z0 = _origin.z + (br * Block + 0.5f) * _cs, z1 = _origin.z + (Mathf.Min(_rows, (br + 1) * Block) - 0.5f) * _cs;
+            float dx = Mathf.Max(0f, Mathf.Max(x0 - rp.x, rp.x - x1)), dz = Mathf.Max(0f, Mathf.Max(z0 - rp.z, rp.z - z1));
+            blocks.Add((dx * dx + dz * dz, bi));
+        }
+        blocks.Sort((p, q) => p.lb != q.lb ? p.lb.CompareTo(q.lb) : p.b.CompareTo(q.b));
+        foreach (var (lb, bi) in blocks)
+        {
+            // 경계 오차를 감안해 살짝 여유를 둠(같은 거리 후보를 놓치지 않게)
+            if (best.Count == K && lb > best[K - 1].d * 1.0001f + 1e-6f) break;
+            int bc = bi % _bCols, br = bi / _bCols;
+            int cEnd = Mathf.Min(_cols, (bc + 1) * Block), rEnd = Mathf.Min(_rows, (br + 1) * Block);
+            for (int row = br * Block; row < rEnd; row++)
+                for (int col = bc * Block; col < cEnd; col++)
+                {
+                    int i = row * _cols + col;
+                    if (!Avail(i)) continue;
+                    float d = (CoverageCellCenter(i) - rp).sqrMagnitude;
+                    if (best.Count == K && (d > best[K - 1].d || (d == best[K - 1].d && i > best[K - 1].i))) continue;
+                    int at = best.Count;
+                    while (at > 0 && (best[at - 1].d > d || (best[at - 1].d == d && best[at - 1].i > i))) at--;
+                    best.Insert(at, (d, i));
+                    if (best.Count > K) best.RemoveAt(K);
+                }
+        }
+        var res = new List<int>(best.Count);
+        foreach (var x in best) res.Add(x.i);
+        return res;
+    }
+
     public Vector3? GetNearestUnvisitedCell(Vector3 robotPosition)
     {
         if (_totalCells == 0) {
             CalculateTotalCells();
         }
 
-        // 가까운 안 간 칸 10개(부분 선택)
-        const int K = 10;
-        var best = new List<(float d, int i)>(K + 1);
-        Vector3 rp = new Vector3(robotPosition.x, 0.01f, robotPosition.z);
-        for (int i = 0; i < _valid.Length; i++) {
-            if (!_valid[i] || _visited[i] || _skip[i]) continue;
-            float d = (CoverageCellCenter(i) - rp).sqrMagnitude;
-            if (best.Count == K && d >= best[K - 1].d) continue;
-            int at = best.Count;
-            while (at > 0 && best[at - 1].d > d) at--;
-            best.Insert(at, (d, i));
-            if (best.Count > K) best.RemoveAt(K);
-        }
-
-        foreach (var (_, i) in best) {
+        foreach (int i in NearestUnvisitedCandidates(robotPosition)) {
             if (!NavMesh.SamplePosition(CoverageCellCenter(i), out NavMeshHit hit, 1f, NavMesh.AllAreas)) continue;
             // 이미 그 목적지에 와 있는데도 칸이 안 칠해졌으면 몸체로 덮을 수 없는 칸으로 보고 뺌(같은 칸을 계속 고르는 것을 막음)
             Vector2 flat = new Vector2(robotPosition.x - hit.position.x, robotPosition.z - hit.position.z);
-            if (flat.magnitude <= 0.12f) { _skip[i] = true; _skipCount++; continue; }
+            if (flat.magnitude <= 0.12f) { SetSkip(i); continue; }
             _targetSource[RoundKey(hit.position)] = i;
             return hit.position;
         }
@@ -422,7 +468,7 @@ public class ExplorationCoverageTracker : MonoBehaviour
     public void ForceMarkVisited(Vector3 worldPosition)
     {
         int i = CoverageCellIndex(worldPosition);
-        if (i >= 0 && _valid[i] && !_visited[i]) { _visited[i] = true; _visitedCount++; }
+        if (i >= 0 && _valid[i]) SetVisited(i);
     }
 
     /// <summary>디버그·캡처용: 0 = 분모 밖, 1 = 안 간 칸, 2 = 방문 칸, 3 = 건너뛴 칸</summary>

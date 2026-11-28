@@ -235,7 +235,7 @@ public partial class SetupPanelUI : MonoBehaviour
             roomSizeManager.ApplySize(sizes[Mathf.Clamp(selectedRoomSizeIndex, 0, 2)]);
         }
         if (lightingManager != null)
-            lightingManager.RecaptureAndApply();
+            lightingManager.RecaptureAndApply(); LiveLightingModel.MarkDirty();
     }
 
     /// <summary>
@@ -460,6 +460,11 @@ public partial class SetupPanelUI : MonoBehaviour
                 lightIntensitySlider.onValueChanged.RemoveListener(OnLightIntensityChanged);
                 lightIntensitySlider.SetValueWithoutNotify(Mathf.Clamp01(initBrightness01));
                 lightIntensitySlider.onValueChanged.AddListener(OnLightIntensityChanged);
+                // 밝기 조명 모델은 슬라이더를 놓을 때만 적용(끌 때마다 라이트맵을 다시 계산하지 않게)
+                var hook = lightIntensitySlider.GetComponent<SliderReleaseNotifier>();
+                if (hook == null) hook = lightIntensitySlider.gameObject.AddComponent<SliderReleaseNotifier>();
+                hook.onPress = () => brightnessDragging = true;
+                hook.onRelease = () => { brightnessDragging = false; ApplyLightOverride(false); };
             }
             lightIntensity01 = Mathf.Clamp01(initBrightness01);
 
@@ -633,7 +638,7 @@ public partial class SetupPanelUI : MonoBehaviour
         }
         // 諛??ш린 蹂寃???CeilLight媛 ?ъ깮?깅릺誘濡?base intensities ?ъ벙泥????ъ쟻??
         if (lightingManager != null)
-            { lightingManager.RecaptureAndApply(); ApplyLightOverride(false); }   // 조명 모델(어두움·로봇 라이트) 다시 적용
+            { lightingManager.RecaptureAndApply(); LiveLightingModel.MarkDirty(); ApplyLightOverride(false); }   // 조명 모델(어두움·로봇 라이트) 다시 적용
     }
 
     // ?? 媛먯? ???뺤? ???????????????????????????????????????????????????
@@ -717,6 +722,8 @@ public partial class SetupPanelUI : MonoBehaviour
 
     public bool RobotLightOn => selectedRobotLightIndex == 0;
 
+    bool brightnessDragging;
+
     public void ApplyLightOverride(bool refreshTemperature)
     {
         if (lightingManager == null) BindSceneReferences();
@@ -727,6 +734,7 @@ public partial class SetupPanelUI : MonoBehaviour
             lightingManager.ApplyGlobalColorTemperature(fixedColorTemperatureK);
         }
         // 밝기 슬라이더 → 데이터 생성과 같은 조명 모델(구운 조명·프로브·천장 발광·Key 스팟 배율 + 로봇 라이트)
+        if (brightnessDragging) return;   // 놓을 때 적용
         LiveLightingModel.Apply(lightingManager, lightIntensity01, selectedRobotLightIndex == 0);
     }
 
