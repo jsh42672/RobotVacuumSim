@@ -341,6 +341,8 @@ public class RoomSizeManager : MonoBehaviour
         }
         pendingRoomScene = sceneName;
         _roomSwapBusyUntilFrame = int.MaxValue;
+        // 조명 모델이 바꾼 라이트맵을 원래대로 돌려 둔 뒤 교체(교체 뒤 다시 적용)
+        LiveLightingModel.SuspendForRoomSwap();
         var op = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Additive);
         op.completed += _ => OnRoomSceneLoaded(sceneName);
     }
@@ -380,9 +382,11 @@ public class RoomSizeManager : MonoBehaviour
             if (unload != null)
             {
                 _roomSceneUnloading = true;
-                unload.completed += _ => { LightProbes.TetrahedralizeAsync(); _roomSceneUnloading = false; _roomSwapBusyUntilFrame = Time.frameCount + 5; };
+                unload.completed += _ => { LightProbes.TetrahedralizeAsync(); _roomSceneUnloading = false; _roomSwapBusyUntilFrame = Time.frameCount + 5; LiveLightingModel.Reapply(); };
             }
+            else LiveLightingModel.Reapply();
         }
+        else LiveLightingModel.Reapply();
         Debug.Log($"[RoomSizeManager] 베이크 방 씬 적용: {sceneName} (미러 {bound}개)");
     }
 

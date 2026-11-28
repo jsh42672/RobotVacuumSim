@@ -23,6 +23,8 @@ public sealed class RunRecord
     public int placementSeed;
     /// <summary>판단 방식: prediction(모델 예측) / gt(정답 위치 근접, 이전 방식)</summary>
     public string decisionMode = "";
+    /// <summary>조명: 밝기 단계(시작 화면 라벨), 천장(주변) 배율(LiveLightingModel), 로봇 라이트 켬</summary>
+    public string lightStep = ""; public float lightAmbient = 1f; public bool robotLight;
     public double DetectStopRatio => m != null && m.simDurationS > 0 ? detectStopS / m.simDurationS : double.NaN;
     public LiveGtScorer.Metrics m = new LiveGtScorer.Metrics();
 
@@ -61,7 +63,7 @@ public sealed class RunSet
         return dir.Replace('\\', '/');
     }
 
-    public const string Header = "run,seed,model,room,floor,furniture,liquids,water,cola,neg_count,neg_kinds,iou,iou_median,precision,recall,detect_rate,liquids_detected,fp_rate,fp_count,empty_infer,visible_infer,inferences,first_detect_s,fps,fps_low1,infer_per_s,latency_ms,latency_p95_ms,coverage,duration_s,end_reason,detect_rate_seen,liquids_seen,liquids_seen_detected,stuck,time_scale,sim_duration_s,infer_per_sim_s,latency_sim_ms,infer_warn,filter_on,iou_f,fp_rate_f,first_detect_f_s,first_detect_delay_f_s,fp_event_rate,fp_event_rate_f,fp_events,fp_saved,time_limit_s,recoveries,detect_stop_s,detect_stop_ratio,setup_tries,infer_target_hz,infer_target_ratio,mem_free_gb,mem_wait_s,reachable_cells,finish_targets,finish_start_s,decision_mode,confirms_correct,confirms_false,confirmed_liquids,confirmed_liquid_rate,false_stop_s,correct_stop_s,approach_cancels,cancel_time_s,clutter_count,clutter_kinds,target_furniture,target_liquids,target_clutter,clear_room_cells,placed_room_cells,placement_seed";
+    public const string Header = "run,seed,model,room,floor,furniture,liquids,water,cola,neg_count,neg_kinds,iou,iou_median,precision,recall,detect_rate,liquids_detected,fp_rate,fp_count,empty_infer,visible_infer,inferences,first_detect_s,fps,fps_low1,infer_per_s,latency_ms,latency_p95_ms,coverage,duration_s,end_reason,detect_rate_seen,liquids_seen,liquids_seen_detected,stuck,time_scale,sim_duration_s,infer_per_sim_s,latency_sim_ms,infer_warn,filter_on,iou_f,fp_rate_f,first_detect_f_s,first_detect_delay_f_s,fp_event_rate,fp_event_rate_f,fp_events,fp_saved,time_limit_s,recoveries,detect_stop_s,detect_stop_ratio,setup_tries,infer_target_hz,infer_target_ratio,mem_free_gb,mem_wait_s,reachable_cells,finish_targets,finish_start_s,decision_mode,confirms_correct,confirms_false,confirmed_liquids,confirmed_liquid_rate,false_stop_s,correct_stop_s,approach_cancels,cancel_time_s,clutter_count,clutter_kinds,target_furniture,target_liquids,target_clutter,clear_room_cells,placed_room_cells,placement_seed,light_step,light_ambient,robot_light";
 
     public static string Row(RunRecord r)
     {
@@ -75,7 +77,8 @@ public sealed class RunSet
                D(r.timeLimitS, "F0") + "," + r.recoveries + "," + D(r.detectStopS, "F1") + "," + D(r.DetectStopRatio, "F3") + "," + r.setupTries + "," +
                D(r.inferTargetHz, "F0") + "," + D(r.InferTargetRatio, "F3") + "," + D(r.memFreeGB, "F1") + "," + D(r.memWaitS, "F0") + "," + r.reachableCells + "," + r.finishTargets + "," + D(r.finishStartS, "F1") + "," +
                r.decisionMode + "," + m.confirmsCorrect + "," + m.confirmsFalse + "," + m.confirmedLiquids + "," + D(m.ConfirmedLiquidRate, "F3") + "," + D(m.falseStopS, "F1") + "," + D(m.correctStopS, "F1") + "," + m.approachCancels + "," + D(m.cancelTimeS, "F1") + "," + r.clutterCount + "," + Q(r.clutterKinds) + "," +
-               r.targetFurniture + "," + r.targetLiquids + "," + r.targetClutter + "," + r.clearRoomCells + "," + r.placedRoomCells + "," + r.placementSeed;
+               r.targetFurniture + "," + r.targetLiquids + "," + r.targetClutter + "," + r.clearRoomCells + "," + r.placedRoomCells + "," + r.placementSeed + "," +
+               Q(r.lightStep) + "," + D(r.lightAmbient, "F5") + "," + (r.robotLight ? 1 : 0);
     }
 
     public void Begin()
@@ -233,7 +236,7 @@ public sealed class RunSet
         var stuckRuns = new List<string>(); foreach (var r in records) if (r.Stuck) stuckRuns.Add(r.index + "(시드 " + r.seed + ")");
         int ends(string e) { int n = 0; foreach (var r in records) if (r.endReason == e) n++; return n; }
         md.AppendLine("- 종료 사유: 순회 완료(도달 가능 칸 98%) " + ends("coverage") + " · 시간 제한 " + ends("time_limit") + " · **갇힘 " + StuckCount + "**" + (stuckRuns.Count > 0 ? " (" + string.Join(", ", stuckRuns) + ")" : "") + " · 준비 실패 " + ends("setup_fail") + " · 중단 " + ends("stopped") +
-                      " — 순회율 = NavMesh 경로로 갈 수 있는 바닥 칸(0.25m, 가구 제외) 중 방문 비율. 지그재그가 끝나면 안 간 칸을 가까운 순서로 방문(마무리 단계). 시간 제한(안전장치) = 4x4 300s · 8x8 900s · 12x12 1800s(시뮬) 또는 설정값. 순회율이 30초 동안 1%p 미만으로 늘고(마무리 단계는 3칸 미만) 최근 5초간 경로 목표에 가까워지지 않으면 복구를 시작한다. 0.3m 후진과 재계획 최대 두 번 후에도 진전이 없으면 갇힘으로 종료한다.");
+                      " — 순회율 = 로봇 몸체(NavMeshAgent 반경)가 덮을 수 있는 바닥 칸(0.05m, 도달 가능한 NavMesh 에서 몸체 반경 이내, 가구·벽 아래 제외) 중 몸체가 지나간 칸(프레임 사이 이동 선분에서 몸체 반경 이내) 비율. 지그재그가 끝나면 안 간 칸을 가까운 순서로 방문(마무리 단계). 시간 제한(안전장치) = 4x4 300s · 8x8 900s · 12x12 1800s(시뮬) 또는 설정값. 순회율이 30초 동안 1%p 미만으로 늘고(마무리 단계는 3칸 미만) 최근 5초간 경로 목표에 가까워지지 않으면 복구를 시작한다. 0.3m 후진과 재계획 최대 두 번 후에도 진전이 없으면 갇힘으로 종료한다.");
         md.AppendLine();
         md.AppendLine("| 지표 | 전체: 평균 ± 표준편차 | 최소 | 최대 | n | 갇힘 제외: 평균 ± 표준편차 | n |");
         md.AppendLine("|---|---|---|---|---|---|---|");
@@ -246,10 +249,41 @@ public sealed class RunSet
         }
         csv.AppendLine("stuck_runs," + StuckCount + ",,,,,,," + records.Count);
         md.AppendLine();
+        WriteLightingSummary(md);
         md.AppendLine("회차별 값은 runs.csv, 조건(방·바닥·로봇 시작·액체·물체 좌표)은 conditions.csv");
         File.WriteAllText(Path.Combine(outDir, "summary.csv"), csv.ToString(), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(outDir, "summary.md"), md.ToString(), new UTF8Encoding(false));
         WriteObjectSummary();
+    }
+
+    /// <summary>조명 단계(밝기 단계 × 로봇 라이트)별 IoU·감지율·오탐률·틀린 확정 — summary.md 절과 lighting_summary.csv</summary>
+    void WriteLightingSummary(StringBuilder md)
+    {
+        var groups = new SortedDictionary<string, List<RunRecord>>(StringComparer.Ordinal);
+        foreach (var r in records)
+        {
+            string key = (string.IsNullOrEmpty(r.lightStep) ? "-" : r.lightStep) + "|" + (r.robotLight ? "켬" : "끔");
+            if (!groups.TryGetValue(key, out var l)) groups[key] = l = new List<RunRecord>();
+            l.Add(r);
+        }
+        var csv = new StringBuilder("light_step,robot_light,ambient,runs,iou_mean,iou_std,detect_rate_mean,detect_rate_seen_mean,fp_rate_mean,fp_rate_std,confirms_false_total,confirms_false_mean\n");
+        md.AppendLine("## 조명 단계별");
+        md.AppendLine();
+        md.AppendLine("밝기 단계는 시작 화면 라벨, 주변 배율은 데이터 생성과 같은 조명 모델의 천장 조명 배율(구운 조명 포함), 로봇 라이트는 데이터 생성의 헤드라이트('매우 강').");
+        md.AppendLine();
+        md.AppendLine("| 밝기 단계 | 로봇 라이트 | 주변 배율 | 회차 | IoU | 감지율(전체) | 감지율(시야) | 오탐률 | 틀린 확정(합계) |");
+        md.AppendLine("|---|---|---:|---:|---|---|---|---|---:|");
+        foreach (var kv in groups)
+        {
+            var l = kv.Value; var parts = kv.Key.Split('|');
+            Stat S(Func<RunRecord, double> g) { var xs = new List<double>(); foreach (var r in l) xs.Add(g(r)); return Of(xs); }
+            var iou = S(r => r.m.iouMean); var det = S(r => r.m.DetectRate); var seen = S(r => r.m.DetectRateSeen); var fp = S(r => r.m.fpRate);
+            int wrong = 0; foreach (var r in l) wrong += r.m.confirmsFalse;
+            md.AppendLine($"| {parts[0]} | {parts[1]} | {l[0].lightAmbient.ToString("0.####", CI)} | {l.Count} | {Fmt(iou.mean, false)} ± {Fmt(iou.std, false)} | {Fmt(det.mean, true)} | {Fmt(seen.mean, true)} | {Fmt(fp.mean, true)} ± {Fmt(fp.std, true)} | {wrong} |");
+            csv.AppendLine(Q(parts[0]) + "," + (parts[1] == "켬" ? 1 : 0) + "," + D(l[0].lightAmbient, "F5") + "," + l.Count + "," + D(iou.mean) + "," + D(iou.std) + "," + D(det.mean) + "," + D(seen.mean) + "," + D(fp.mean) + "," + D(fp.std) + "," + wrong + "," + D(wrong / (double)l.Count, "F3"));
+        }
+        md.AppendLine();
+        File.WriteAllText(Path.Combine(outDir, "lighting_summary.csv"), csv.ToString(), new UTF8Encoding(false));
     }
 
     static string Fmt(double v, bool pct) => double.IsNaN(v) ? "-" : pct ? (v * 100).ToString("F1", CI) + "%" : v.ToString(v >= 100 ? "F0" : v >= 10 ? "F1" : "F3", CI);
@@ -317,6 +351,24 @@ public sealed class RepeatTestRunner : MonoBehaviour
 
     public void RequestStop() => stopRequested = true;
 
+    // 반복 시작 때 바꾼 설정을 되돌리는 정리(정상 종료·강제 중단 공통)
+    System.Action _restore;
+
+    /// <summary>
+    /// '설정'으로 중단: 코루틴이 멈춘 뒤에도 실행 상태가 남지 않게 정리한다(Running=false, 설정 원복).
+    /// 예전에는 대시보드가 코루틴만 멈춰 Running 이 true 로 남아 Play 를 다시 시작해야 했다.
+    /// </summary>
+    public void ForceEnd()
+    {
+        stopRequested = true;
+        if (!Running) return;
+        _restore?.Invoke(); _restore = null;
+        Pending = null;
+        if (PredictionDecisionController.Instance != null) PredictionDecisionController.Instance.End();
+        StatusText = "반복 중단 (" + (Set != null ? Set.records.Count : 0) + "/" + Total + ")";
+        Running = false;
+    }
+
     /// <summary>반복 중 에디터가 멈춘 횟수(콘솔 Error Pause 등). 멈추면 바로 다시 진행</summary>
     public int EditorPauses { get; private set; }
 #if UNITY_EDITOR
@@ -356,6 +408,20 @@ public sealed class RepeatTestRunner : MonoBehaviour
         var furnitureManager = dash.furnitureRandomizer;
         bool previousPerimeter = furnitureManager != null && furnitureManager.PreferPerimeterPlacement;
         if (furnitureManager != null && useDensity) furnitureManager.PreferPerimeterPlacement = true;
+        _restore = () =>
+        {
+            if (sim != null) { sim.autoCaptureDebugDetectFrames = prevDbg; sim.autoCaptureFailureFrames = prevFail; }
+            setup.configuredFurnitureCount = furnitureBase;
+            setup.configuredLiquidCount = liquidsBase;
+            if (liquidManager != null) liquidManager.StrictPlacementSpacing = previousStrictSpacing;
+            if (furnitureManager != null) furnitureManager.PreferPerimeterPlacement = previousPerimeter;
+            if (dash.Scorer != null) { dash.Scorer.writeLogs = false; dash.Scorer.logDir = ""; dash.Scorer.fpDir = ""; }
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.pauseStateChanged -= OnEditorPause;
+#endif
+            FastModeActive = false;
+            if (s.fastMode) Application.targetFrameRate = prevFps;
+        };
         var clearanceTracker = dash.coverageTracker;
         var navAgent = dash.robotMovement != null ? dash.robotMovement.GetComponent<UnityEngine.AI.NavMeshAgent>() : null;
         float footprint = navAgent != null ? navAgent.radius : 0.16f;
@@ -592,17 +658,7 @@ public sealed class RepeatTestRunner : MonoBehaviour
             yield return new WaitForSecondsRealtime(1f);
         }
 
-        if (sim != null) { sim.autoCaptureDebugDetectFrames = prevDbg; sim.autoCaptureFailureFrames = prevFail; }
-        setup.configuredFurnitureCount = furnitureBase;
-        setup.configuredLiquidCount = liquidsBase;
-        if (liquidManager != null) liquidManager.StrictPlacementSpacing = previousStrictSpacing;
-        if (furnitureManager != null) furnitureManager.PreferPerimeterPlacement = previousPerimeter;
-        if (dash.Scorer != null) { dash.Scorer.writeLogs = false; dash.Scorer.logDir = ""; dash.Scorer.fpDir = ""; }
-#if UNITY_EDITOR
-        UnityEditor.EditorApplication.pauseStateChanged -= OnEditorPause;
-#endif
-        FastModeActive = false;
-        if (s.fastMode) Application.targetFrameRate = prevFps;
+        _restore?.Invoke(); _restore = null;
         Set.finished = true;
         Set.editorPauses = EditorPauses;
         Set.WriteSummary();
@@ -658,6 +714,9 @@ public sealed class RepeatTestRunner : MonoBehaviour
     public static void FillConditions(RunRecord rec, SimulationDashboard dash, IReadOnlyList<HardNegativeObject> negList = null)
     {
         var ci = CultureInfo.InvariantCulture;
+        rec.lightStep = dash.setupPanel != null ? dash.setupPanel.LightBrightnessStepLabel : "";
+        rec.lightAmbient = LiveLightingModel.CurrentAmbient;
+        rec.robotLight = LiveLightingModel.CurrentHeadOn;
         var fm = dash.floorRandomizer;
         var fmat = fm != null && fm.floorRenderer != null ? fm.floorRenderer.sharedMaterial : null;
         rec.floor = fmat != null ? fmat.name.Replace("MAT_Floor_", "").Replace("_URP", "") : (fm != null ? fm.CurrentFloorLabel : "");

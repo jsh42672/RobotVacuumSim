@@ -20,6 +20,7 @@ static class PlayModeLightingGuard
     {
         if (s == PlayModeStateChange.ExitingPlayMode)
         {
+            LiveLightingModel.Restore();
             CaptureLightingModel.Restore();
             CaptureLightingModel.ReleaseResources();
             CaptureExposure.Release();

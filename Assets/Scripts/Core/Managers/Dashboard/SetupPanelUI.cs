@@ -455,7 +455,7 @@ public partial class SetupPanelUI : MonoBehaviour
             // ?ъ떆?묐쭏??媛믪씠 0?쇰줈 怨좎갑?섎뒗 踰꾧렇媛 諛쒖깮?? ?쎈뒗 履쎌뿉??諛⑹뼱.
             float safeBrightness = lightingManager.globalBrightnessScale;
             if (safeBrightness < 0.01f) safeBrightness = 1f;
-            float initBrightness01 = safeBrightness * 0.5f;
+            float initBrightness01 = ResolveLightBrightnessPresetValue(selectedLightBrightnessIndex);   // 내부 밝기 단계(기본 '밝음')와 슬라이더·라벨을 일치시킴 (예전: 장면 밝기 배율 × 0.5 → 라벨 '어두움'과 단계 '밝음'이 엇갈림)
             if (lightIntensitySlider != null) {
                 lightIntensitySlider.onValueChanged.RemoveListener(OnLightIntensityChanged);
                 lightIntensitySlider.SetValueWithoutNotify(Mathf.Clamp01(initBrightness01));
@@ -490,7 +490,7 @@ public partial class SetupPanelUI : MonoBehaviour
     public void Refresh()
     {
         // ?щ씪?대뜑 ?ㅼ젣 ?꾩튂濡??꾨뱶媛??숆린??(吏곷젹???ㅼ뿼 諛⑹?)
-        if (lightIntensitySlider != null) lightIntensity01 = lightIntensitySlider.value;
+        if (lightIntensitySlider != null) { lightIntensity01 = lightIntensitySlider.value; SyncBrightnessIndexToSlider(); }
         if (colorTempSlider != null) fixedColorTemperatureK =
             Mathf.Round(Mathf.Lerp(1000f, 10000f, colorTempSlider.value) / 100f) * 100f;
 
@@ -633,7 +633,7 @@ public partial class SetupPanelUI : MonoBehaviour
         }
         // 諛??ш린 蹂寃???CeilLight媛 ?ъ깮?깅릺誘濡?base intensities ?ъ벙泥????ъ쟻??
         if (lightingManager != null)
-            lightingManager.RecaptureAndApply();
+            { lightingManager.RecaptureAndApply(); ApplyLightOverride(false); }   // 조명 모델(어두움·로봇 라이트) 다시 적용
     }
 
     // ?? 媛먯? ???뺤? ???????????????????????????????????????????????????
@@ -657,8 +657,10 @@ public partial class SetupPanelUI : MonoBehaviour
     {
         selectedRobotLightIndex = index;
         RefreshChips(robotLightChips, index);
-        if (lightingManager != null)
+        if (lightingManager != null) {
             lightingManager.SetRobotHeadLight(index == 0);
+            ApplyLightOverride(false);   // 로봇 라이트 세기·위치는 조명 모델(데이터 생성 헤드라이트)로
+        }
     }
 
     // ?? 議곕챸 ?좏깮 ??????????????????????????????????????????????????????
@@ -672,29 +674,60 @@ public partial class SetupPanelUI : MonoBehaviour
         int maxIdx = lightBrightnessPresetValues != null ? lightBrightnessPresetValues.Length - 1 : 3;
         selectedLightBrightnessIndex = Mathf.Clamp(index, 0, maxIdx);
         lightIntensity01 = ResolveLightBrightnessPresetValue(selectedLightBrightnessIndex);
+        // 슬라이더도 같이 옮김(Refresh 가 슬라이더 값을 다시 읽으므로 안 옮기면 프리셋이 되돌아감)
+        if (lightIntensitySlider != null) lightIntensitySlider.SetValueWithoutNotify(lightIntensity01);
         RefreshChips(lightBrightnessChips, selectedLightBrightnessIndex);
+        if (lightIntensityText != null) lightIntensityText.text = ResolveLightBrightnessLabel(lightIntensity01);
         ApplyLightOverride(false);
     }
 
     public void OnLightIntensityChanged(float v)
     {
         lightIntensity01 = Mathf.Clamp01(v);
+        SyncBrightnessIndexToSlider();
         if (lightIntensityText != null) lightIntensityText.text = ResolveLightBrightnessLabel(lightIntensity01);
         ApplyLightOverride(false);
     }
+
+    /// <summary>밝기 단계(내부 선택 값)를 슬라이더 값에 가장 가까운 프리셋으로 맞춤 — 라벨과 같은 규칙</summary>
+    void SyncBrightnessIndexToSlider()
+    {
+        int idx = NearestBrightnessPresetIndex(lightIntensity01);
+        if (idx < 0 || idx == selectedLightBrightnessIndex) return;
+        selectedLightBrightnessIndex = idx;
+        RefreshChips(lightBrightnessChips, idx);
+    }
+
+    int NearestBrightnessPresetIndex(float v)
+    {
+        if (lightBrightnessPresetValues == null || lightBrightnessPresetValues.Length == 0) return -1;
+        float clamped = Mathf.Clamp01(v);
+        int best = 0; float bestDist = float.MaxValue;
+        for (int i = 0; i < lightBrightnessPresetValues.Length; i++) {
+            float d = Mathf.Abs(lightBrightnessPresetValues[i] - clamped);
+            if (d < bestDist) { bestDist = d; best = i; }
+        }
+        return best;
+    }
+
+    /// <summary>밝기 단계 라벨(내부 선택 값 기준) — 반복 테스트 조명 단계 요약에 씀</summary>
+    public string LightBrightnessStepLabel =>
+        lightBrightnessPresetLabels != null && selectedLightBrightnessIndex >= 0 && selectedLightBrightnessIndex < lightBrightnessPresetLabels.Length
+            ? lightBrightnessPresetLabels[selectedLightBrightnessIndex] : "";
+
+    public bool RobotLightOn => selectedRobotLightIndex == 0;
 
     public void ApplyLightOverride(bool refreshTemperature)
     {
         if (lightingManager == null) BindSceneReferences();
         if (lightingManager == null) return;
 
-        // ?щ씪?대뜑 0-1 ??globalBrightnessScale 0-2 吏곸젒 ?곕룞
-        lightingManager.ApplyGlobalBrightness(Mathf.Clamp01(lightIntensity01) * 2f);
-
-        if (!refreshTemperature) return;
-        // ?됱삩???щ씪?대뜑 ??globalColorTemperature 吏곸젒 ?곕룞
-        lightingManager.overrideColorTemperature = true;
-        lightingManager.ApplyGlobalColorTemperature(fixedColorTemperatureK);
+        if (refreshTemperature) {
+            lightingManager.overrideColorTemperature = true;
+            lightingManager.ApplyGlobalColorTemperature(fixedColorTemperatureK);
+        }
+        // 밝기 슬라이더 → 데이터 생성과 같은 조명 모델(구운 조명·프로브·천장 발광·Key 스팟 배율 + 로봇 라이트)
+        LiveLightingModel.Apply(lightingManager, lightIntensity01, selectedRobotLightIndex == 0);
     }
 
     // ?? ?됱삩???좏깮 ????????????????????????????????????????????????????
@@ -1505,27 +1538,13 @@ public partial class SetupPanelUI : MonoBehaviour
     string ResolveLightBrightnessLabel(float v)
     {
         float clamped = Mathf.Clamp01(v);
-
-        // 援ш컙 ?덉씠釉? nearest preset
-        string zoneLabel = (Mathf.RoundToInt(clamped * 100f)) + "%";
-        if (lightBrightnessPresetValues != null && lightBrightnessPresetValues.Length > 0) {
-            int best = 0; float bestDist = float.MaxValue;
-            for (int i = 0; i < lightBrightnessPresetValues.Length; i++) {
-                float d = Mathf.Abs(lightBrightnessPresetValues[i] - clamped);
-                if (d < bestDist) { bestDist = d; best = i; }
-            }
-            if (lightBrightnessPresetLabels != null && best < lightBrightnessPresetLabels.Length
-                && !string.IsNullOrEmpty(lightBrightnessPresetLabels[best]))
-                zoneLabel = lightBrightnessPresetLabels[best];
-        }
-
-        // Unity 媛뺣룄媛?
-        float unityIntensity = clamped * lightIntensityRange.y;
-
-        // 洹쇱궗 lux (?꾨━???듭빱 ?ъ씠 ?좏삎 蹂닿컙)
-        int approxLux = ResolveApproxLux(clamped);
-
-        return string.Format("{0} ({1:F2} | ~{2} lx)", zoneLabel, unityIntensity, approxLux);
+        int idx = NearestBrightnessPresetIndex(clamped);
+        string zoneLabel = idx >= 0 && lightBrightnessPresetLabels != null && idx < lightBrightnessPresetLabels.Length
+            && !string.IsNullOrEmpty(lightBrightnessPresetLabels[idx])
+            ? lightBrightnessPresetLabels[idx] : Mathf.RoundToInt(clamped * 100f) + "%";
+        // 조명 모델의 천장(주변) 배율과 그 추정 조도(밝은 기준 300 lx × 배율, 로봇 라이트 제외)
+        float amb = LiveLightingModel.AmbientFromSlider(clamped);
+        return string.Format("{0} (주변광 ×{1} | ~{2} lx)", zoneLabel, amb >= 0.1f ? amb.ToString("0.##") : amb.ToString("0.####"), LiveLightingModel.ApproxLux(amb));
     }
 
     int ResolveApproxLux(float v)

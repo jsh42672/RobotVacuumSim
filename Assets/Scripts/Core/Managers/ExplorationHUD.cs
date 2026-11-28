@@ -94,7 +94,7 @@ public class ExplorationHUD : MonoBehaviour
 
     void Update()
     {
-        if (gridReady && robotMovement != null) {
+        if (gridReady && robotMovement != null && Tracker() == null) {
             MarkExplored(robotMovement.transform.position);
         }
 
@@ -133,9 +133,21 @@ public class ExplorationHUD : MonoBehaviour
         return new Vector2Int(Mathf.RoundToInt(x / cellSize), Mathf.RoundToInt(z / cellSize));
     }
 
+    // 순회율 추적기가 있으면 그 칸·기준(몸체 반경, 0.05m 칸)을 그대로 쓴다 — 표시와 기록 수치가 같아야 함
+    ExplorationCoverageTracker Tracker() =>
+        robotMovement != null ? (robotMovement.coverageTracker != null ? robotMovement.coverageTracker : robotMovement.GetComponent<ExplorationCoverageTracker>()) : null;
+
     float Coverage()
     {
+        var t = Tracker();
+        if (t != null) return t.GetCoveragePercent() / 100f;
         return navCells.Count > 0 ? (float)exploredCells.Count / navCells.Count : 0f;
+    }
+
+    int CoverageCellTotal()
+    {
+        var t = Tracker();
+        return t != null ? t.ValidCellCount : navCells.Count;
     }
 
     void CycleSpeed()
@@ -155,12 +167,12 @@ public class ExplorationHUD : MonoBehaviour
         }
 
         if (progressLabel != null) {
-            string status = gridReady ? $"{pct * 100f:F1}%" : "痢≪젙 以?..";
-            progressLabel.text = $"?먯깋 ?꾨즺 {status}   (?먯깋 媛???곸뿭 {navCells.Count}媛?湲곗?)";
+            string status = gridReady || Tracker() != null ? $"{pct * 100f:F1}%" : "측정 중...";
+            progressLabel.text = $"탐색 완료 {status}   (몸체가 덮을 수 있는 바닥 {CoverageCellTotal()}칸 기준)";
         }
 
         if (speedLabel != null) {
-            speedLabel.text = $"[{speedToggleKey}]\n諛곗냽: {Time.timeScale:F0}x";
+            speedLabel.text = $"[{speedToggleKey}]\n배속: {Time.timeScale:F0}x";
         }
     }
 

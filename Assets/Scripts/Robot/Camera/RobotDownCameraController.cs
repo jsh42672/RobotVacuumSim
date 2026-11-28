@@ -33,7 +33,9 @@ public class RobotDownCameraController : MonoBehaviour
     public void BeginLiveDrive()
     {
         if (!Application.isPlaying) return;
-        if (calibrateExposureOnDriveStart) LiveExposureCalibrator.Calibrate(this);
+        // 노출 보정은 데이터 생성처럼 밝은 기준 조명에서 잰 뒤 시작 화면 조명(어두움·로봇 라이트)으로 되돌림
+        if (calibrateExposureOnDriveStart) LiveLightingModel.CalibrateUnderReference(() => LiveExposureCalibrator.Calibrate(this));
+        else LiveLightingModel.Reapply();
         LiveExposureCalibrator.ResetAuto();
         LiveDisplayActive = liveDisplayDuringDrive;
         driveActive = true;

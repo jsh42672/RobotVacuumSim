@@ -466,7 +466,7 @@ public class SimulationDashboard : MonoBehaviour
 
         // 반복 테스트 중단(그때까지 회차는 runs.csv 에 남음) + GT 비교 종료
         if (repeatCo != null) { StopCoroutine(repeatCo); repeatCo = null; }
-        if (Runner != null) { Runner.RequestStop(); Runner.ClearNegatives(); }
+        if (Runner != null) { Runner.ForceEnd(); Runner.ClearNegatives(); }   // 코루틴을 멈췄으므로 실행 상태·설정을 여기서 정리(바로 다시 시작 가능)
         if (Scorer != null && Scorer.Running) Scorer.End();
         if (CurrentRunSet != null && CurrentRunSet.repeat && !CurrentRunSet.finished && CurrentRunSet.records.Count > 0) { CurrentRunSet.finished = true; CurrentRunSet.WriteSummary(); }
 

@@ -194,6 +194,11 @@ public class LightingManager : MonoBehaviour
             if (light == null) {
                 continue;
             }
+            // 로봇 라이트는 방 조명 배율 대상이 아니다. 꺼진 상태(세기 0)가 기준값으로 저장되면
+            // 밝기를 바꿀 때마다 0 × 배율로 덮어써 라이트를 켜도 세기가 0이 됐다.
+            if (light == robotHeadLight || light.name == "RobotHeadLight") {
+                continue;
+            }
 
             capturedBaseIntensities[light] = light.intensity;
         }
