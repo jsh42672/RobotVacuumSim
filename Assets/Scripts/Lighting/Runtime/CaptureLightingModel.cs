@@ -209,7 +209,12 @@ public static class CaptureLightingModel
         // 실시간 Key 스팟(방 조명의 일부) 같은 색·배율
         foreach (var l in Object.FindObjectsByType<Light>())
         {
-            if (l == headLight || l.lightmapBakeType == LightmapBakeType.Baked) continue;
+#if UNITY_EDITOR
+            var bakeType = l.lightmapBakeType;
+#else
+            var bakeType = l.bakingOutput.lightmapBakeType;   // 플레이어에는 lightmapBakeType 이 없음
+#endif
+            if (l == headLight || bakeType == LightmapBakeType.Baked) continue;
             if (!l.name.Contains("Key")) continue;
             Remember(l);
             var o = lightOrig[l];

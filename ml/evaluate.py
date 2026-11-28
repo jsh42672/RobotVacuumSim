@@ -121,7 +121,7 @@ def main():
 
     sp = load_splits(a.splits)
     sets = {"real_val": sp["real_val"]}
-    for key, prefix in (("eval_unity", "unity_"), ("eval_v3", "v3_"), ("eval_v4", "v4_"), ("eval_neg", "")):
+    for key, prefix in (("eval_unity", "unity_"), ("eval_v3", "v3_"), ("eval_v4", "v4_"), ("eval_neg", ""), ("eval_clutter", "")):
         for style, items in sp.get(key, {}).items():
             sets[prefix + style] = items
     if a.sets:
