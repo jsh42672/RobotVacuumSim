@@ -70,7 +70,11 @@ public static class CaptureLightingModel
     public const float LookdevVeryStrong = 0.0018f;   // 룩뎁 '매우 강' (marble_water_77 웅덩이 바깥 고리 밝기에 맞춤)
     public const float LookdevEv = 0.46f;             // 룩뎁 기준 노출
     public static float HeadVeryStrong => LookdevVeryStrong * Mathf.Pow(2f, LookdevEv - (CaptureExposure.BaseEv + CaptureExposure.AcesEvOffset));
-    public const float HeadKelvin = 5000f, HeadAngle = 160f, HeadOffsetRight = 0.03f;
+    public const float HeadKelvin = 5000f, HeadOffsetRight = 0.03f;
+    // 헤드라이트 빔(데이터 생성·실시간 공통). HeadGain = 세기 배수, HeadAngle = 바깥 각도, HeadInner = 안쪽 각도 비(부드러운 가장자리),
+    // HeadPitchDown = 아래로 기울임(도), HeadRange = 감쇠 거리(m)
+    // R0c 재보정(실사 손전등 32장, 매우 어두움·노출 상한 +2): 세기 ×10, 빔 170°, 위로 10°(벽까지 비춤). 4개 지표를 모두 맞추는 값은 없어 화면 평균·불빛 영역 절충
+    public static float HeadGain = 10f, HeadAngle = 170f, HeadInner = 0f, HeadPitchDown = -10f, HeadRange = 12f;
 
     public static Color CctLinear(float k)
     {
@@ -132,6 +136,16 @@ public static class CaptureLightingModel
 
     static void ApplyGi(Color g)
     {
+        // 방 씬이 합쳐지며 라이트 프로브 수가 바뀌면(실시간 방 교체) 저장한 원본과 길이가 달라 배율 프로브 대입이 실패한다
+        // → 사물(프로브로 조명받는 동적 물체)만 밝게 남음. 바뀐 프로브 세트는 아직 배율 전이므로 원본으로 다시 저장하고 캐시를 비운다
+        var probes = LightmapSettings.lightProbes;
+        if (probes != null && (origSH == null || probes.count != origSH.Length))
+        {
+            origSH = probes.bakedProbes;
+            ProbeRecaptureCount++;
+            foreach (var c in giCache) foreach (var t in c.tex) if (t != null) Object.Destroy(t);
+            giCache.Clear();
+        }
         foreach (var c in giCache)
             if (c.g == g)
             {
@@ -165,6 +179,9 @@ public static class CaptureLightingModel
         }
         giCache.Add((g, lms, new List<Texture2D>(scaledLm), LightmapSettings.lightProbes != null ? LightmapSettings.lightProbes.bakedProbes : null));
     }
+
+    /// <summary>라이트 프로브 원본을 다시 저장한 횟수(확인용)</summary>
+    public static int ProbeRecaptureCount { get; private set; }
 
     static void RestoreGi()
     {
@@ -256,13 +273,13 @@ public static class CaptureLightingModel
             if (!headLight.gameObject.activeSelf) headLight.gameObject.SetActive(true);
             headLight.type = LightType.Spot;
             headLight.transform.SetPositionAndRotation(cam.transform.position + cam.transform.right * HeadOffsetRight,
-                Quaternion.Euler(0f, cam.transform.eulerAngles.y, 0f));
-            headLight.spotAngle = HeadAngle; headLight.innerSpotAngle = 0f; headLight.range = 12f;
+                Quaternion.Euler(HeadPitchDown, cam.transform.eulerAngles.y, 0f));
+            headLight.spotAngle = HeadAngle; headLight.innerSpotAngle = HeadAngle * HeadInner; headLight.range = HeadRange;
             headLight.shadows = LightShadows.None;
             headLight.useColorTemperature = false;
             var hc = CctLinear(HeadKelvin);
             headLight.color = hc.gamma;
-            headLight.intensity = s.headOn ? HeadVeryStrong * s.headLevel / Mathf.Max(Lum(hc), 1e-3f) : 0f;
+            headLight.intensity = s.headOn ? HeadGain * HeadVeryStrong * s.headLevel / Mathf.Max(Lum(hc), 1e-3f) : 0f;
             headLight.enabled = s.headOn;
         }
 

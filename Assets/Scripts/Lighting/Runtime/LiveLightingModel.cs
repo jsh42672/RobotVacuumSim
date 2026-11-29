@@ -64,12 +64,79 @@ public static class LiveLightingModel
     /// <summary>다른 코드가 조명을 바꿨을 때(방 조명 재캡처 등) 다음 적용을 강제</summary>
     public static void MarkDirty() => s_dirty = true;
 
+    // ── 로봇 라이트 자동 켜기(조도 센서) ──
+    /// <summary>true 면 headOn 인자 대신 조도 센서로 로봇 라이트를 정한다(반복 테스트·수동 공통)</summary>
+    public static bool AutoHeadLight = true;
+    public const float SensorOnLux = 50f, SensorOffLux = 80f;
+    /// <summary>마지막으로 잰 로봇 위치 바닥 조도 추정(lx). 로봇 라이트는 프로브에 들어가지 않으므로 '켜기 전' 값</summary>
+    public static float SensorLux { get; private set; } = -1f;
+    static bool s_sensorOn;
+
+    /// <summary>
+    /// 로봇 위치 바닥 조도 추정(lx): 조명 모델의 설계 조도(ApproxLux) × 로봇 위치 상대 밝기.
+    /// 상대 밝기 = 로봇 위치 라이트 프로브의 위쪽 밝기 / 방 전체 프로브 평균(현재 값 기준, 0.5~1.5 로 제한, 프로브 밖이면 1).
+    /// 로봇 라이트는 실시간 조명이라 프로브에 들어가지 않으므로 '켜기 전' 값.
+    /// </summary>
+    public static float MeasureLux()
+    {
+        float lux = ApproxLux(CurrentAmbient), factor = 1f;
+        var robot = Object.FindAnyObjectByType<BasicRobotNavMovement>();
+        var lp = LightmapSettings.lightProbes;
+        if (robot != null && lp != null && lp.count > 0)
+        {
+            var dirs = new[] { Vector3.up }; var col = new Color[1];
+            double sum = 0;
+            foreach (var p in lp.bakedProbes) { p.Evaluate(dirs, col); sum += Lum(col[0]); }
+            float mean = (float)(sum / lp.count);
+            LightProbes.GetInterpolatedProbe(robot.transform.position + Vector3.up * 0.05f, null, out var sh);
+            sh.Evaluate(dirs, col);
+            float here = Lum(col[0]);
+            if (mean > 1e-6f && here > 1e-6f) factor = Mathf.Clamp(here / mean, 0.5f, 1.5f);
+        }
+        SensorFactor = factor;
+        return lux * factor;
+    }
+    public static float SensorFactor { get; private set; } = 1f;
+    static float Lum(Color c) => 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+
+    /// <summary>센서 판정(되먹임 방지: 50 lx 미만이면 켬, 80 lx 초과면 끔, 사이는 유지)</summary>
+    static bool SensorDecide(float lux)
+    {
+        SensorLux = lux;
+        if (lux < SensorOnLux) s_sensorOn = true;
+        else if (lux > SensorOffLux) s_sensorOn = false;
+        return s_sensorOn;
+    }
+
+    /// <summary>주행 중 주기적으로 호출: 로봇 위치 조도를 다시 재고 판정이 바뀌면 라이트만 다시 적용</summary>
+    public static void UpdateSensor()
+    {
+        if (!AutoHeadLight || !HasState || s_suspended || !Application.isPlaying) return;
+        bool on = SensorDecide(MeasureLux());
+        if (on != CurrentHeadOn) { CurrentHeadOn = on; s_dirty = true; ApplyInternal(AmbientFromSlider(s_slider), on); }
+    }
+
+    // 방 씬 로드 뒤 라이트 프로브가 (비동기로) 다시 합쳐지면 배율 전 프로브로 돌아가므로 다시 적용
+    static bool s_probeHook;
+    static void HookProbeUpdates()
+    {
+        if (s_probeHook) return;
+        s_probeHook = true;
+        LightProbes.lightProbesUpdated += () =>
+        {
+            if (!HasState || s_suspended || !Application.isPlaying) return;
+            s_dirty = true;
+            ApplyInternal(AmbientFromSlider(s_slider), CurrentHeadOn);
+        };
+    }
+
     /// <summary>시작 화면 값 적용(미리보기·주행 공통)</summary>
     public static void Apply(LightingManager lm, float slider01, bool headOn)
     {
-        s_lm = lm; s_slider = slider01; CurrentHeadOn = headOn; HasState = true;
+        HookProbeUpdates();
+        s_lm = lm; s_slider = slider01; if (!AutoHeadLight) CurrentHeadOn = headOn; HasState = true;
         if (!Application.isPlaying || s_suspended) return;
-        ApplyInternal(AmbientFromSlider(slider01), headOn);
+        ApplyInternal(AmbientFromSlider(slider01), AutoHeadLight ? CurrentHeadOn : headOn);
     }
 
     /// <summary>마지막 값을 다시 적용(방 교체·주행 시작 뒤)</summary>
@@ -79,11 +146,21 @@ public static class LiveLightingModel
         if (HasState && Application.isPlaying) ApplyInternal(AmbientFromSlider(s_slider), CurrentHeadOn);
     }
 
+    /// <summary>센서 판정을 반영해 마지막 값으로 다시 적용(조명 적용 뒤 프로브가 바뀌므로 적용 → 측정 → 필요 시 재적용)</summary>
+    static void ApplySensorAfter(float ambient)
+    {
+        if (!AutoHeadLight || s_suspended) return;
+        bool on = SensorDecide(MeasureLux());
+        if (on != s_appliedHead) { CurrentHeadOn = on; s_dirty = true; ApplyInternal(ambient, on); }
+    }
+
     /// <summary>주행 시작 노출 보정을 밝은 기준 조명(배율 1, 라이트 끔)에서 재고 원래 조명으로 되돌린다(데이터 생성과 같은 기준)</summary>
     public static void CalibrateUnderReference(System.Action calibrate)
     {
         if (!HasState || !Application.isPlaying) { calibrate(); return; }
+        s_calibrating = true;
         ApplyInternal(1f, false);
+        s_calibrating = false;
         try { calibrate(); }
         finally { ApplyInternal(AmbientFromSlider(s_slider), CurrentHeadOn); }
     }
@@ -130,15 +207,19 @@ public static class LiveLightingModel
             headOn = headOn, headLevel = headOn ? HeadLevel : 0f, causticBand = 0f, awbStrength = 0f
         };
         CaptureLightingModel.Apply(s, head, cam);
+        // 헷갈리는 물체 중 조명 얼룩(자체 스포트라이트)도 데이터 생성(ApplyFixedLighting)과 같은 식으로 어두운 장면에서 낮춤
+        foreach (var hn in HardNegativeObject.Active) if (hn != null) hn.ApplySceneLight(ambient < 1f, ambient);
         if (cam != null) CaptureLightingModel.RenderReflection(cam);
         if (CameraModelSettings.IsV5 && ambient < 1f)
         {
-            // V5: 어두운 단계에서는 환경광·반사 세기·반사 프로브도 주변 배율만큼 낮춘다(실제 방처럼 반사도 같이 어두워짐)
+            // V5: 어두운 단계에서는 환경광·반사도 주변 배율만큼 낮춘다(배율은 한 번만).
+            // - 환경광(Flat): 환경 프로브는 ambientLight 색으로 정해지므로 색만 낮춤(세기까지 낮추면 배율 제곱).
+            // - 반사: RenderReflection 큐브맵은 이미 배율이 적용된 장면을 렌더하므로 reflectionIntensity 는 그대로(낮추면 배율 제곱).
+            // - 방 반사 프로브(큐브맵 사용 중에는 꺼져 있음)는 켜질 때를 대비해 배율 적용.
             RenderSettings.ambientLight *= ambient;
-            RenderSettings.ambientIntensity *= ambient;
-            RenderSettings.reflectionIntensity *= ambient;
             foreach (var p in Object.FindObjectsByType<ReflectionProbe>())
             {
+                if (p.gameObject.name == "Liquid Reflection Probe") continue;   // 메타볼 액체별 실시간 프로브: 어두운 장면을 렌더하므로 배율 안 곱함(데이터 생성과 같음)
                 if (!probeOrig.ContainsKey(p)) probeOrig[p] = p.intensity;
                 p.intensity = probeOrig[p] * ambient;
             }
@@ -148,7 +229,9 @@ public static class LiveLightingModel
         s_appliedVersion = CameraModelSettings.Current;
         s_appliedAmb = ambient; s_appliedHead = headOn; s_appliedKelvin = kelvin; s_appliedRoom = room; s_dirty = false;
         ApplyCount++;
+        if (!s_calibrating) ApplySensorAfter(ambient);
     }
+    static bool s_calibrating;
 
     static void RestoreProbes()
     {

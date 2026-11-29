@@ -76,6 +76,11 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     public bool useLightingModel = true;
     [Tooltip("자동 노출(올리는 건 +3 EV 까지) + 부분 자동 WB + 게인 노이즈. Empty 에서 정하고 같은 포즈의 Flat 에 그대로 사용")]
     public bool useCameraModel = true;
+    [Tooltip("카메라 모델 V5(실시간 기본과 같음: HDR → 노출·ACES → 노이즈·블러 → sRGB 8bit, 어두운 단계 스팟 측광·노출 상한 +2·환경광 배율). 끄면 v4 경로")]
+    public bool cameraModelV5 = true;
+    [Tooltip("R2: 조명 표본이 어두운(dark) 포즈만 렌더(같은 시드·포즈, 밝은 포즈는 순서만 유지하고 건너뜀). 어두운 포즈는 로봇 라이트 켬(조도 센서 규칙)")]
+    public bool darkOnly = false;
+    int forcedHeadOn, skippedBright;
     [Tooltip("기준 노출 고정(오프셋 EV, 자동 노출 목표). 목표가 0 이면 첫 장면에서 잼")]
     public float fixedAcesEv = 0f, fixedMeterTarget = 0f;
     [Tooltip("조명·반사가 바뀐 뒤 버리는 예열 렌더 수 (같은 설정 = 픽셀 동일)")]
@@ -257,6 +262,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     void Start()
     {
+        CameraModelSettings.Current = cameraModelV5 ? CameraModelSettings.Version.V5 : CameraModelSettings.Version.V4;
         if (robotCamera != null)
             robotCameraCtrl = robotCamera.GetComponent<RobotDownCameraController>();
         if (autoStart) StartCapture();
@@ -366,6 +372,11 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                         curEv = curDark ? darkSceneEv + UnityEngine.Random.Range(-0.2f, 0.2f)
                                         : UnityEngine.Random.Range(evMin, evMax);
                     }
+                    if (darkOnly && useLightingModel)
+                    {
+                        if (!curLight.dark) { skippedBright++; posesDone++; continue; }   // 밝은 포즈: 순서(posesDone)만 유지
+                        ForceHeadOnDark();
+                    }
 
                     // 액체 배치: 포즈마다 화면 좌표(헤드라이트 영역)로 선택 → 현재 포즈 카메라로 바닥 교차.
                     // Metaball·Flat 은 같은 화면 점 / 회전·형상(liquidRandState) 공유, 스케일은 각자 목표 면적에 맞춤.
@@ -442,6 +453,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                             if (lastPreviewVis >= minPreviewVisibility || lr == maxLightRedraws) break;
                             curLight = CaptureLightingModel.Draw(new System.Random(unchecked(poseSeed * 73856093 + 7919 * (lr + 1)) ^ 19349663), kind);
                             curDark = curLight.dark;
+                            if (darkOnly) ForceHeadOnDark();
                             curLightRedraws = lr + 1;
                         }
                     }
@@ -543,6 +555,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         if (running)
         {
             Debug.Log("[EvalCapture] 완료: 총 " + totalCaptured + "장 캡처");
+            if (darkOnly) File.AppendAllText(Path.Combine(OutRoot, "darkonly_info.txt"), System.DateTime.Now.ToString("s") + " 건너뛴 밝은 포즈 " + skippedBright + ", 라이트를 켬으로 바꾼 어두운 표본 " + forcedHeadOn + ", 카메라 모델 " + (cameraModelV5 ? "V5" : "V4") + System.Environment.NewLine);
             IsDone = true;
             if (useLightingModel) { CaptureLightingModel.Restore(); CaptureExposure.AcesEvOffset = 0f; CaptureExposure.Set(0f); }
             running = false;
@@ -573,6 +586,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         {
             if (waterMaterial == null) waterMaterial = FindWaterMaterial();
             CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
+            ApplyV5Ambient();
             CaptureLightingModel.RenderReflection(robotCamera);
         }
         if (useCameraModel && useLightingModel)
@@ -693,7 +707,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         Directory.CreateDirectory(demoOut);
         var dash = FindAnyObjectByType<SimulationDashboard>();
         if (dash != null) { dash.GoToSimulationPage(); dash.SetRobotView(); dash.SelectMaskOverlay(); }
-        robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);
+        robotCameraCtrl.ApplyDisplayTextureResolution(CaptureRes);
         bool wasCont = detector.runContinuously;
         detector.ClearExternalSourceTexture();
         detector.runContinuously = false;
@@ -764,7 +778,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
         if (robotCameraCtrl != null)
         {
-            robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);
+            robotCameraCtrl.ApplyDisplayTextureResolution(CaptureRes);
             robotCameraCtrl.RenderNow();
             if (robotCameraCtrl.targetTexture == null) return;
             ReadRtToCapture();
@@ -787,8 +801,11 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         }
 
         // 색공간(a안, 11/24): 로봇 카메라 RT 는 선형 값 → PNG 는 sRGB 로 인코딩해 저장 (모델 입력·실사 사진과 같은 공간)
-        if (saveSrgbPng) EncodeLinearToSrgbInPlace(captureRgbTex);
-        if (useCameraModel && useLightingModel && curSigma > 0f) CaptureLightingModel.ApplySensorNoise(captureRgbTex, curSigma, curNoiseSeed);
+        if (!cameraModelV5)
+        {
+            if (saveSrgbPng) EncodeLinearToSrgbInPlace(captureRgbTex);
+            if (useCameraModel && useLightingModel && curSigma > 0f) CaptureLightingModel.ApplySensorNoise(captureRgbTex, curSigma, curNoiseSeed);
+        }
         File.WriteAllBytes(path, captureRgbTex.EncodeToPNG());
     }
 
@@ -1226,7 +1243,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     {
         var rt = robotCameraCtrl.targetTexture;
         int w = rt.width, h = rt.height;
-        var full = new Texture2D(w, h, TextureFormat.RGB24, false, true);
+        var full = new Texture2D(w, h, TextureFormat.RGB24, false, !cameraModelV5);   // V5: sRGB RT 의 8bit sRGB 값을 그대로
         RenderTexture.active = rt; full.ReadPixels(new Rect(0, 0, w, h), 0, 0); full.Apply(false, false); RenderTexture.active = null;
         int ow = exportWidth, oh = exportHeight;
         EnsureRgbTex(ow, oh);
@@ -1253,6 +1270,30 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     }
 
     int RenderRes => renderResolution > 0 ? renderResolution : exportWidth;
+    // V5 는 실시간과 같이 내보내기 해상도로 바로 렌더(노이즈·양자화가 렌더 단계에 있으므로 축소하지 않음)
+    int CaptureRes => cameraModelV5 ? exportWidth : RenderRes;
+
+    // ── V5 도우미 ──
+    void ForceHeadOnDark()
+    {
+        if (!curLight.dark || curLight.headOn) return;
+        curLight.headOn = true; curLight.headLevel = 1f; forcedHeadOn++;
+    }
+
+    /// <summary>V5 어두운 단계: 평면 환경광 색에 주변 배율(실시간 LiveLightingModel 과 같음, 스냅샷 기준이라 여러 번 불러도 한 번만)</summary>
+    void ApplyV5Ambient()
+    {
+        if (!cameraModelV5 || !useLightingModel || curLight.ambient >= 1f) return;
+        RenderSettings.ambientLight = ambientLightSnap * curLight.ambient;
+        DynamicGI.UpdateEnvironment();
+    }
+
+    static float[] s_SrgbToLin;
+    static float SrgbToLin(byte v)
+    {
+        if (s_SrgbToLin == null) { s_SrgbToLin = new float[256]; for (int i = 0; i < 256; i++) s_SrgbToLin[i] = Mathf.GammaToLinearSpace(i / 255f); }
+        return s_SrgbToLin[v];
+    }
 
     // ── M2 원인 찾기: 물 머티리얼 항목 끄기 ─────────────────────────────────────
     void RunAblations(string baseName)
@@ -1302,12 +1343,22 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         return s_LinToSrgbB[v];
     }
 
+    byte ToSrgb(byte v) => cameraModelV5 ? v : LinToSrgb(v);
+
     IEnumerator PreviewVisibility(Vector3 liquidWorldPos, UnityEngine.Random.State randState, float flatScale)
     {
+        CameraModelSettings.SuppressNoise = true;
+        try { yield return PreviewVisibilityInner(liquidWorldPos, randState, flatScale); }
+        finally { CameraModelSettings.SuppressNoise = false; }
+    }
+
+    IEnumerator PreviewVisibilityInner(Vector3 liquidWorldPos, UnityEngine.Random.State randState, float flatScale)
+    {
         ClearLiquid(); yield return null;
-        robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);   // 읽을 때 exportWidth 로 축소 (GT 와 같은 크기)
+        robotCameraCtrl.ApplyDisplayTextureResolution(CaptureRes);   // 읽을 때 exportWidth 로 축소 (GT 와 같은 크기)
         ApplyFixedLighting();
         CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
+        ApplyV5Ambient();
         CaptureLightingModel.RenderReflection(robotCamera);
         ComputeCameraModel();
         CaptureExposure.SetWhiteBalanceGains(curGains); CaptureExposure.Set(curAe);
@@ -1316,6 +1367,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Flat, flatScale);
         yield return null;
         CaptureLightingModel.Apply(curLight, headLight, robotCamera, waterMaterial);
+        ApplyV5Ambient();
         CaptureExposure.SetWhiteBalanceGains(curGains); CaptureExposure.Set(curAe);
         WarmupRenders(); var flat = GrabRaw();
         var gt = CaptureGtSync(true);
@@ -1330,7 +1382,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                     if (g[y * w + x].r <= 127) continue;
                     nGt++;
                     int i = (y * w + x) * 3;
-                    float d = (Mathf.Abs(LinToSrgb(flat[i]) - LinToSrgb(empty[i])) + Mathf.Abs(LinToSrgb(flat[i + 1]) - LinToSrgb(empty[i + 1])) + Mathf.Abs(LinToSrgb(flat[i + 2]) - LinToSrgb(empty[i + 2]))) / 3f;
+                    float d = (Mathf.Abs(ToSrgb(flat[i]) - ToSrgb(empty[i])) + Mathf.Abs(ToSrgb(flat[i + 1]) - ToSrgb(empty[i + 1])) + Mathf.Abs(ToSrgb(flat[i + 2]) - ToSrgb(empty[i + 2]))) / 3f;
                     if (d > 6f) nVis++;
                 }
             Destroy(gt);
@@ -1356,7 +1408,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     byte[] GrabRaw()
     {
-        robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);
+        robotCameraCtrl.ApplyDisplayTextureResolution(CaptureRes);
         robotCameraCtrl.RenderNow();
         ReadRtToCapture();
         return captureRgbTex.GetRawTextureData<byte>().ToArray();
@@ -1499,15 +1551,30 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         CaptureLightingModel.RenderReflection(robotCamera);
     }
 
-    float MeterLinear()
+    float MeterLinear(bool spot = false)
     {
-        robotCameraCtrl.ApplyDisplayTextureResolution(RenderRes);
+        robotCameraCtrl.ApplyDisplayTextureResolution(CaptureRes);
         robotCameraCtrl.RenderNow();
         ReadRtToCapture();
-        var d = captureRgbTex.GetRawTextureData<byte>();   // RGB24, 선형 값
-        double sum = 0; int n = d.Length / 3;
-        for (int i = 0; i < d.Length; i += 3) sum += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255.0;
-        return (float)(sum / Mathf.Max(n, 1));
+        var d = captureRgbTex.GetRawTextureData<byte>();   // RGB24: V4 선형 값, V5 sRGB 값
+        int w = captureRgbTex.width, h = captureRgbTex.height;
+        double sum = 0, ss = 0, sw = 0; int n = d.Length / 3;
+        for (int i = 0, px = 0; i < d.Length; i += 3, px++)
+        {
+            double l = cameraModelV5 ? 0.2126 * SrgbToLin(d[i]) + 0.7152 * SrgbToLin(d[i + 1]) + 0.0722 * SrgbToLin(d[i + 2])
+                                     : (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255.0;
+            sum += l;
+            if (spot)
+            {
+                // 실시간 LiveExposureCalibrator.SpotMeter 와 같은 가중(행 0 = 아래, 중심 u 0.5·v 0.25, σ 0.2)
+                float u = ((px % w) + 0.5f) / w - 0.5f, v = ((px / w) + 0.5f) / h - 0.25f;
+                double wt = System.Math.Exp(-(u * u + v * v) / (2.0 * 0.2 * 0.2));
+                ss += wt * l; sw += wt;
+            }
+        }
+        float full = (float)(sum / Mathf.Max(n, 1));
+        if (!spot) return full;
+        return CameraModelSettings.V5SpotWeight * (float)(ss / System.Math.Max(sw, 1e-9)) + (1f - CameraModelSettings.V5SpotWeight) * full;
     }
 
     /// <summary>자동 노출 목표 = 밝은 기준 장면(4000K, 주변 1, 헤드라이트 끔) 화면 평균. 이후 포즈마다 ≤+3 EV 자동 노출 + 부분 WB</summary>
@@ -1520,11 +1587,13 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         float c = 0f;
         CaptureExposure.Set(c);
         WarmupRenders();
+        bool v5dark = cameraModelV5 && useLightingModel && curLight.ambient < 1f;
+        float aeMax = v5dark ? CameraModelSettings.V5AeMax : 3f;
         for (int it = 0; it < 3; it++)
         {
             CaptureExposure.Set(c);
-            float m = MeterLinear();
-            c = Mathf.Clamp(c + Mathf.Log(Mathf.Max(meterTarget, 1e-6f) / Mathf.Max(m, 1e-6f), 2f), -8f, 3f);
+            float m = MeterLinear(v5dark);
+            c = Mathf.Clamp(c + Mathf.Log(Mathf.Max(meterTarget, 1e-6f) / Mathf.Max(m, 1e-6f), 2f), -8f, aeMax);
         }
         curAe = c;
         curSigma = 0.9f / 255f * Mathf.Pow(2f, Mathf.Max(curAe, 0f) * 0.5f);   // +3 EV 에서 2.5/255 ≈ 실사 marble_water_77

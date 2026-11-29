@@ -42,6 +42,7 @@ public class RobotDownCameraController : MonoBehaviour
     }
 
     bool driveActive;
+    float nextSensorTime;
     public void EndLiveDrive()
     {
         LiveDisplayActive = false;
@@ -188,6 +189,11 @@ public class RobotDownCameraController : MonoBehaviour
         // 이 프레임에 추론이 이미 렌더했으면 그대로 쓴다
         if (LiveDisplayActive && Application.isPlaying && LastRenderFrame != Time.frameCount) RenderNow();
         if (driveActive && autoExposureDuringDrive && Application.isPlaying) LiveExposureCalibrator.AutoStep(targetTexture);
+        if (driveActive && Application.isPlaying && Time.unscaledTime >= nextSensorTime)
+        {
+            nextSensorTime = Time.unscaledTime + 1f;   // 로봇 조도 센서(라이트 자동 켜기) 1초 주기
+            LiveLightingModel.UpdateSensor();
+        }
     }
 
     void OnValidate()
@@ -291,9 +297,13 @@ public class RobotDownCameraController : MonoBehaviour
         if (v5)
         {
             // V5: HDR(노출·ACES 적용) → 노이즈·블러 → sRGB 8bit (화면 표시·추론·GT 가 모두 이 결과를 씀)
-            v5Material.SetFloat("_SensorSigma", 0.9f / 255f * Mathf.Pow(2f, Mathf.Max(CaptureExposure.CurrentEv, 0f) * 0.5f));
+            v5Material.SetFloat("_SensorSigma", CameraModelSettings.SuppressNoise ? 0f : 0.9f / 255f * Mathf.Pow(2f, Mathf.Max(CaptureExposure.CurrentEv, 0f) * 0.5f));
             v5Material.SetFloat("_NoiseSeed", (RenderCount * 7919) % 10007);
-            Graphics.Blit(v5Hdr, targetTexture, v5Material);
+            var noisy = RenderTexture.GetTemporary(v5Hdr.width, v5Hdr.height, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            noisy.filterMode = FilterMode.Point;
+            Graphics.Blit(v5Hdr, noisy, v5Material, 0);       // 노이즈(픽셀당 1회)
+            Graphics.Blit(noisy, targetTexture, v5Material, 1); // 3×3 블러 → sRGB 8bit
+            RenderTexture.ReleaseTemporary(noisy);
         }
         ApplyRenderScheduling();
         lastRenderTime = Time.unscaledTime;

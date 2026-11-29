@@ -32,6 +32,7 @@ public static class DataGenBatch
         public float colaFraction = 0.3f;
         // v3: 헷갈리는 물체·웅덩이 거리. 이전 작업은 기본값(없음, 0.3m)
         public string negMode = "none";
+        public bool cameraV5 = false, darkOnly = false;
         public float negFraction = 0.25f, liquidDistMin = 0.3f, liquidVyMin = 0.25f;
         public bool negEval, balance;
         public int onlyPose = -1;
@@ -149,6 +150,32 @@ public static class DataGenBatch
         var jobs = new List<Job> { v3[0], v3[1], v3[2], meta };
         foreach (var j in jobs) { j.name = j.name.Replace("_v3", "_v4"); j.outRoot = j.outRoot.Replace("_v3", "_v4"); }
         return jobs;
+    }
+
+    // ── R2 v5dark: v4 와 같은 시드·포즈·설정에서 조명 표본이 어두운 포즈만 V5 카메라 모델로 다시 렌더(밝은 샘플은 v4 그대로 사용) ──
+    // 어두운 샘플 수(v4 메타데이터): eval 400, eval_neg 319, train 1181, train_meta 510 = 2410장
+    static List<Job> JobsV5Dark(string root)
+    {
+        var jobs = JobsV4(root);
+        int[] dark = { 400, 319, 1181, 510 };
+        for (int i = 0; i < jobs.Count; i++)
+        {
+            var j = jobs[i];
+            j.name = j.name.Replace("_v4", "_v5dark"); j.outRoot = j.outRoot.Replace("_v4", "_v5dark");
+            j.cameraV5 = true; j.darkOnly = true; j.expected = dark[i];
+        }
+        return jobs;
+    }
+
+    /// <summary>R2 본 생성: eval_set_v5dark → eval_set_v5dark_neg → train_set_v5dark → train_meta_v5dark (run_datagen_v5dark.bat)</summary>
+    public static void RunAllV5Dark() => Begin("outputs/gen_state_v5dark.json", "outputs/gen_done_v5dark.txt", "outputs/gen_log_v5dark.txt", JobsV5Dark("outputs"), Application.isBatchMode);
+
+    /// <summary>R2 흐름 테스트: 작업마다 5장 = 20장 (outputs/gen_test_v5dark)</summary>
+    public static void RunTestV5Dark()
+    {
+        string root = "outputs/gen_test_v5dark"; var jobs = JobsV5Dark(root);
+        foreach (var j in jobs) { j.maxImages = 5; j.expected = 5; }
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
     }
 
     /// <summary>v4 본 생성: eval_set_v4 → eval_set_v4_neg → train_set_v4 → train_meta_v4 (run_overnight_v4.bat)</summary>
@@ -324,6 +351,7 @@ public static class DataGenBatch
         r.fixedAcesEv = job.acesEv; r.fixedMeterTarget = job.meterTarget;
         r.liquidDistMin = job.liquidDistMin; r.liquidVyMin = job.liquidVyMin;
         r.useLightingModel = true; r.useCameraModel = true; r.warmupRenders = 2; r.minPreviewVisibility = 0.25f;
+        r.cameraModelV5 = job.cameraV5; r.darkOnly = job.darkOnly;
         r.saveSrgbPng = true; r.exportWidth = 512; r.exportHeight = 512; r.renderResolution = 1024;
         r.resume = true; r.jobName = job.name; r.expectedImages = job.expected; r.progressLogPath = st.logFile;
         r.enabled = true; r.autoStart = true;

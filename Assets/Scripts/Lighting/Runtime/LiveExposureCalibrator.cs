@@ -54,11 +54,12 @@ public static class LiveExposureCalibrator
             for (int i = 0; i < d.Length; i++) s += 0.2126 * d[i].r + 0.7152 * d[i].g + 0.0722 * d[i].b;
             LiveMean = (float)(s / Mathf.Max(1, d.Length));
             float meter = LiveMean, aeMax = AeMax;
-            if (CameraModelSettings.IsV5)
+            if (CameraModelSettings.IsV5 && LiveLightingModel.CurrentAmbient < 1f)
             {
+                // 어두운 단계만: 노출 상한을 낮추고(어두우면 어둡게), 휴대폰 손전등 사진처럼 아래쪽 가운데(라이트가 비추는 바닥)를 가중 측광.
+                // 밝은 단계는 V4 와 같은 상한·화면 평균(밝은 화면은 바뀌지 않게)
                 aeMax = CameraModelSettings.V5AeMax;
-                // 어두운 단계: 휴대폰 손전등 사진처럼 아래쪽 가운데(라이트가 비추는 바닥)를 가중해 그곳을 적정 노출로
-                if (LiveLightingModel.CurrentAmbient < 1f) meter = SpotMeter(d, q.width, q.height, LiveMean);
+                meter = SpotMeter(d, q.width, q.height, LiveMean);
             }
             float step = Mathf.Clamp(Mathf.Log(MeterTarget / Mathf.Max(meter, 1e-4f), 2f), -2f, 2f) * AeGain;
             CaptureExposure.Set(Mathf.Clamp(CaptureExposure.CurrentEv + step, AeMin, aeMax));

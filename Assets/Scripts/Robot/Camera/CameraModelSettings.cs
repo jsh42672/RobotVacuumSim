@@ -12,8 +12,10 @@ public static class CameraModelSettings
     public static Version Current = Version.V5;
     public static bool IsV5 => Current == Version.V5;
 
-    /// <summary>V5 자동 노출 상한(상대 EV). V4 는 +3</summary>
+    /// <summary>V5 자동 노출 상한(상대 EV, 어두운 단계에만 적용). V4·밝은 단계는 +3</summary>
     public static float V5AeMax = 2f;
     /// <summary>V5 측광에서 아래쪽 가운데 영역 가중(0 = 화면 평균, 1 = 영역만)</summary>
     public static float V5SpotWeight = 0.8f;
+    /// <summary>V5 노이즈 잠시 끄기(데이터 생성 가시성 미리보기용, v4 미리보기에도 노이즈 없음)</summary>
+    public static bool SuppressNoise;
 }

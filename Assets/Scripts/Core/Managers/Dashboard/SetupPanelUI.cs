@@ -720,9 +720,8 @@ public partial class SetupPanelUI : MonoBehaviour
         lightBrightnessPresetLabels != null && selectedLightBrightnessIndex >= 0 && selectedLightBrightnessIndex < lightBrightnessPresetLabels.Length
             ? lightBrightnessPresetLabels[selectedLightBrightnessIndex] : "";
 
-    /// <summary>로봇 라이트는 앞이 안 보일 만큼 어두운 '매우 어두움'에서만 켠다. 어두움·밝음·매우 밝음은 끈다(칩 선택과 무관, 반복·수동 공통)</summary>
-    public bool IsVeryDarkLightStep => selectedLightBrightnessIndex == 0;
-    public bool RobotLightOn => IsVeryDarkLightStep;
+    /// <summary>로봇 라이트는 조도 센서로 자동(로봇 위치 바닥 조도 50 lx 미만 켬, 80 lx 초과 끔). 칩 선택과 무관, 반복·수동 공통</summary>
+    public bool RobotLightOn => LiveLightingModel.AutoHeadLight ? LiveLightingModel.CurrentHeadOn : selectedRobotLightIndex == 0;
 
     bool brightnessDragging;
 
