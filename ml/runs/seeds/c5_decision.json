@@ -1,0 +1,30 @@
+{
+ "adopt": false,
+ "items": [
+  [
+   "a real_val ≥ C3 − 0.006",
+   "C5 0.8975 / 기준 0.8924",
+   true
+  ],
+  [
+   "b 밝은 합성 IoU ≥ C3 − 0.01",
+   "C5 0.9000 / 기준 0.8953",
+   true
+  ],
+  [
+   "c 어두운 합성 IoU 상승 ≥ 2 × max(표준편차)",
+   "상승 +0.0115 / 기준 0.0126",
+   false
+  ],
+  [
+   "d 물체·잡동사니 오탐 ≤ C3 + 2%p",
+   "fp_neg_v4b 5.8%≤7.0%, fp_neg_v5d 7.1%≤10.8%, fp_clutter_seen 0.3%≤2.3%, fp_clutter_unseen 6.3%≤6.3%",
+   true
+  ],
+  [
+   "e real_dark IoU ≥ C3 − 2 × max(표준편차)",
+   "C5 0.4140 / 기준 0.2284",
+   true
+  ]
+ ]
+}
