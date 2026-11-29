@@ -281,17 +281,64 @@ public class RobotDownCameraController : MonoBehaviour
         }
 
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        captureCamera.targetTexture = targetTexture;
+        bool v5 = CameraModelSettings.IsV5 && EnsureV5Targets();
+        if (!v5) RestoreV4Target();
+        captureCamera.targetTexture = v5 ? v5Hdr : targetTexture;
         var refl = usePlanarReflection ? planarReflection : null;
         if (refl != null) refl.Begin(captureCamera);
         try { captureCamera.Render(); }
         finally { if (refl != null) refl.End(); }
+        if (v5)
+        {
+            // V5: HDR(노출·ACES 적용) → 노이즈·블러 → sRGB 8bit (화면 표시·추론·GT 가 모두 이 결과를 씀)
+            v5Material.SetFloat("_SensorSigma", 0.9f / 255f * Mathf.Pow(2f, Mathf.Max(CaptureExposure.CurrentEv, 0f) * 0.5f));
+            v5Material.SetFloat("_NoiseSeed", (RenderCount * 7919) % 10007);
+            Graphics.Blit(v5Hdr, targetTexture, v5Material);
+        }
         ApplyRenderScheduling();
         lastRenderTime = Time.unscaledTime;
         TotalRenderCpuMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         RenderCount++;
         LastRenderFrame = Time.frameCount;
         return true;
+    }
+
+    // ── 카메라 모델 V5 (CameraModelSettings) ──
+    RenderTexture v4Target, v5Hdr, v5Out;
+    Material v5Material;
+
+    bool EnsureV5Targets()
+    {
+        if (targetTexture == null) return false;
+        if (v5Material == null)
+        {
+            var sh = Shader.Find("Hidden/RobotCameraModelV5");
+            if (sh == null) { Debug.LogWarning("[RobotCamera] V5 셰이더 없음 → V4"); return false; }
+            v5Material = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
+        }
+        if (targetTexture == v5Out && v5Hdr != null && v5Hdr.width == v5Out.width) return true;
+        if (targetTexture != v5Out) v4Target = targetTexture;
+        int w = v4Target.width, h = v4Target.height, aa = Mathf.Max(1, v4Target.antiAliasing);
+        if (v5Hdr == null || v5Hdr.width != w || v5Hdr.antiAliasing != aa)
+        {
+            if (v5Hdr != null) { v5Hdr.Release(); Destroy(v5Hdr); }
+            v5Hdr = new RenderTexture(w, h, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear) { name = name + "_V5Hdr", antiAliasing = aa };
+            v5Hdr.Create();
+        }
+        if (v5Out == null || v5Out.width != w)
+        {
+            if (v5Out != null) { v5Out.Release(); Destroy(v5Out); }
+            v5Out = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+                { name = name + "_V5Out", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            v5Out.Create();
+        }
+        targetTexture = v5Out;
+        return true;
+    }
+
+    void RestoreV4Target()
+    {
+        if (v4Target != null && targetTexture == v5Out) targetTexture = v4Target;
     }
 
     void ApplyRenderScheduling()

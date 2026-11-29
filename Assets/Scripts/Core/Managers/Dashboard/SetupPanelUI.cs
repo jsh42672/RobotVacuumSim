@@ -543,7 +543,7 @@ public partial class SetupPanelUI : MonoBehaviour
         RefreshChips(overlayModeChips,   selectedOverlayModeIndex);
         RefreshChips(stopOnDetectChips,  stopRobotWhenOnnxDetectsLiquid ? 0 : 1);
         RefreshBatchModeChips();
-        RefreshChips(robotLightChips,    selectedRobotLightIndex);
+        RefreshChips(robotLightChips,    RobotLightOn ? 0 : 1);
         if (resolutionDropdown != null) resolutionDropdown.SetValueWithoutNotify(selectedResolutionIndex);
         RefreshSetupView();
 
@@ -661,9 +661,9 @@ public partial class SetupPanelUI : MonoBehaviour
     public void SelectRobotLight(int index)
     {
         selectedRobotLightIndex = index;
-        RefreshChips(robotLightChips, index);
+        RefreshChips(robotLightChips, RobotLightOn ? 0 : 1);
         if (lightingManager != null) {
-            lightingManager.SetRobotHeadLight(index == 0);
+            lightingManager.SetRobotHeadLight(RobotLightOn);
             ApplyLightOverride(false);   // 로봇 라이트 세기·위치는 조명 모델(데이터 생성 헤드라이트)로
         }
     }
@@ -720,7 +720,9 @@ public partial class SetupPanelUI : MonoBehaviour
         lightBrightnessPresetLabels != null && selectedLightBrightnessIndex >= 0 && selectedLightBrightnessIndex < lightBrightnessPresetLabels.Length
             ? lightBrightnessPresetLabels[selectedLightBrightnessIndex] : "";
 
-    public bool RobotLightOn => selectedRobotLightIndex == 0;
+    /// <summary>로봇 라이트는 앞이 안 보일 만큼 어두운 '매우 어두움'에서만 켠다. 어두움·밝음·매우 밝음은 끈다(칩 선택과 무관, 반복·수동 공통)</summary>
+    public bool IsVeryDarkLightStep => selectedLightBrightnessIndex == 0;
+    public bool RobotLightOn => IsVeryDarkLightStep;
 
     bool brightnessDragging;
 
@@ -735,7 +737,7 @@ public partial class SetupPanelUI : MonoBehaviour
         }
         // 밝기 슬라이더 → 데이터 생성과 같은 조명 모델(구운 조명·프로브·천장 발광·Key 스팟 배율 + 로봇 라이트)
         if (brightnessDragging) return;   // 놓을 때 적용
-        LiveLightingModel.Apply(lightingManager, lightIntensity01, selectedRobotLightIndex == 0);
+        LiveLightingModel.Apply(lightingManager, lightIntensity01, RobotLightOn);
     }
 
     // ?? ?됱삩???좏깮 ????????????????????????????????????????????????????

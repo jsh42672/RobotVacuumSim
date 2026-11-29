@@ -192,6 +192,8 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
     private RenderTexture preparedInputTexture;
     private TextureTransform textureTransform;
     private Material preprocessMaterial;
+    [Tooltip("추론 입력에 데이터 생성과 같은 센서 노이즈·3×3 블러 적용(학습 데이터 v4 와 같은 카메라 모델)")]
+    public bool applyCaptureCameraModel = true;
     private IEnumerator scheduleIterator;
     private RobotViewAnalysisResult pendingGroundTruth;
     private RobotViewAnalysisResult latestGroundTruthForLatestResult;
@@ -408,7 +410,7 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
             totalInferenceCount++;
             tm = default; tmStart = NowMs;
             Camera sourceCamera = robotDownCamera != null ? robotDownCamera.CaptureCamera : null;
-            if (sourceCamera != null && sourceCamera.targetTexture == sourceTexture) {
+            if (sourceCamera != null && (sourceCamera.targetTexture == sourceTexture || (robotDownCamera != null && robotDownCamera.targetTexture == sourceTexture))) {
                 if (robotDownCamera != null) {
                     robotDownCamera.RenderNow();
                 } else {
@@ -978,6 +980,10 @@ public class RobotViewSegmentationSentisDetector : MonoBehaviour
         material.SetFloat("_InputGamma", Mathf.Max(0.0001f, config.inputGamma));
         material.SetFloat("_InputContrast", Mathf.Max(0.0001f, config.inputContrast));
         material.SetFloat("_UseBgr", config.inputChannelOrder == RobotViewSegmentationSentisConfig.InputChannelOrder.BGR ? 1f : 0f);
+        // 데이터 생성 카메라 모델(센서 노이즈 + 3×3 블러). σ 는 EvalSetCaptureRunner 와 같은 식(+3 EV 에서 2.5/255). V5 는 렌더에서 이미 적용
+        float sigma = applyCaptureCameraModel && !CameraModelSettings.IsV5 ? 0.9f / 255f * Mathf.Pow(2f, Mathf.Max(CaptureExposure.CurrentEv, 0f) * 0.5f) : 0f;
+        material.SetFloat("_SensorSigma", sigma);
+        material.SetFloat("_NoiseSeed", (totalInferenceCount * 7919) % 10007);
     }
 
     void RenderRoiLetterboxedInput(RenderTexture sourceTexture, RenderTexture destination)

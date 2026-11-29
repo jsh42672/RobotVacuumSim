@@ -5,7 +5,8 @@ using UnityEngine;
 /// 실시간 주행 조명: 시작 화면 밝기 슬라이더를 데이터 생성과 같은 CaptureLightingModel 의 '주변(천장) 배율'로 바꿔 적용한다.
 /// - 구운 라이트맵·Light Probe·천장 발광·Key 스팟을 같은 배율로 낮춘다(예전에는 실시간 조명만 낮춰 구운 조명이 그대로 남았음).
 /// - 로봇 라이트는 데이터 생성의 헤드라이트(휴대폰 라이트형, '매우 강')와 같은 세기·위치.
-/// - 방 반사 프로브 세기와 평면 환경광도 같은 배율.
+/// - 평면 환경광·반사 세기는 데이터 생성처럼 기준값(DataGenBrightness) 그대로 두고 배율로 낮추지 않는다.
+///   반사는 데이터 생성처럼 적용 직후 로봇 카메라 위치에서 큐브맵을 다시 렌더(RenderReflection)한다.
 /// - 노출: 주행 시작 보정은 데이터 생성처럼 밝은 기준 조명에서 재고(CalibrateUnderReference), 주행 중 자동 노출은 그대로.
 /// Play 종료 때 PlayModeLightingGuard 가 Restore.
 /// </summary>
@@ -15,6 +16,8 @@ public static class LiveLightingModel
     public const float ReferenceLux = 300f;
     /// <summary>로봇 라이트 세기: CaptureLightingModel 헤드라이트 배율('매우 강' = 1)</summary>
     public const float HeadLevel = 1f;
+    /// <summary>데이터 생성(v4) 때 LightingManager 기준 밝기(씬 저장값, metadata ambient_intensity 0.895)</summary>
+    public const float DataGenBrightness = 0.895f;
 
     // 슬라이더 프리셋(매우 어두움 0.15, 어두움 0.35, 밝음 0.7, 매우 밝음 1.0) ↔ 주변 배율.
     // 데이터 생성의 어두운 배율(1/4·1/16·1/64·1/256·0)과 밝은 배율 1 에 맞춤. 사이는 로그 보간, 0.15 아래는 0 까지 선형.
@@ -34,7 +37,12 @@ public static class LiveLightingModel
         return AmbientKeys[AmbientKeys.Length - 1];
     }
 
-    public static int ApproxLux(float ambient) => Mathf.RoundToInt(ReferenceLux * ambient);
+    /// <summary>
+    /// 라벨용 추정 조도. 배율 1 이하는 300 lx × 배율. 1 초과는 실측(F2, 배율 2 에서 바닥 457 lx — Key 스팟·톤 차이로 비례보다 작음)에 맞춰
+    /// 배율 1→300, 2→450 lx 선형
+    /// </summary>
+    public static int ApproxLux(float ambient) =>
+        Mathf.RoundToInt(ambient <= 1f ? ReferenceLux * ambient : ReferenceLux + (ambient - 1f) * 150f);
 
     public static bool HasState { get; private set; }
     public static float CurrentAmbient { get; private set; } = 1f;
@@ -43,13 +51,14 @@ public static class LiveLightingModel
 
     static LightingManager s_lm;
     static float s_slider = 0.7f;
-    static readonly Dictionary<ReflectionProbe, float> probeOrig = new Dictionary<ReflectionProbe, float>();
     static bool s_suspended;
     // 마지막으로 적용한 값. 같으면 다시 적용하지 않음(시작 화면 Refresh 가 매 프레임 부르므로)
     static bool s_dirty = true;
     static float s_appliedAmb = -1f, s_appliedKelvin = -1f;
     static bool s_appliedHead;
     static string s_appliedRoom = "";
+    static CameraModelSettings.Version s_appliedVersion;
+    static readonly Dictionary<ReflectionProbe, float> probeOrig = new Dictionary<ReflectionProbe, float>();
     /// <summary>조명 모델을 실제로 적용한 횟수(성능 확인용)</summary>
     public static int ApplyCount { get; private set; }
     /// <summary>다른 코드가 조명을 바꿨을 때(방 조명 재캡처 등) 다음 적용을 강제</summary>
@@ -107,9 +116,11 @@ public static class LiveLightingModel
             var sc = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
             if (sc.isLoaded && sc.name.StartsWith("Room")) { room = sc.path; break; }
         }
-        if (!s_dirty && ambient == s_appliedAmb && headOn == s_appliedHead && kelvin == s_appliedKelvin && room == s_appliedRoom) return;
-        // 실시간 조명·환경광을 기준(1배)으로 되돌린 뒤 모델 배율을 곱한다(배율이 두 번 곱해지지 않게)
-        if (lm != null) lm.ApplyGlobalBrightness(1f);
+        if (!s_dirty && ambient == s_appliedAmb && headOn == s_appliedHead && kelvin == s_appliedKelvin && room == s_appliedRoom
+            && CameraModelSettings.Current == s_appliedVersion) return;
+        RestoreProbes();
+        // 데이터 생성과 같은 순서: 기준 조명·환경광(ApplyFixedLighting 의 스냅샷 값) → 조명 모델 → 반사 큐브맵
+        if (lm != null) lm.ApplyGlobalBrightness(DataGenBrightness);
         Light head = ResolveHeadLight(lm);
         var camCtrl = Object.FindAnyObjectByType<RobotDownCameraController>();
         Camera cam = camCtrl != null ? camCtrl.CaptureCamera : null;
@@ -119,17 +130,22 @@ public static class LiveLightingModel
             headOn = headOn, headLevel = headOn ? HeadLevel : 0f, causticBand = 0f, awbStrength = 0f
         };
         CaptureLightingModel.Apply(s, head, cam);
-        // 평면 환경광·반사(방 반사 프로브)도 같은 배율
-        RenderSettings.ambientLight *= ambient;
-        RenderSettings.ambientIntensity *= ambient;
-        RenderSettings.reflectionIntensity = Mathf.Min(1f, ambient);
-        foreach (var p in Object.FindObjectsByType<ReflectionProbe>())
+        if (cam != null) CaptureLightingModel.RenderReflection(cam);
+        if (CameraModelSettings.IsV5 && ambient < 1f)
         {
-            if (!probeOrig.ContainsKey(p)) probeOrig[p] = p.intensity;
-            p.intensity = probeOrig[p] * ambient;
+            // V5: 어두운 단계에서는 환경광·반사 세기·반사 프로브도 주변 배율만큼 낮춘다(실제 방처럼 반사도 같이 어두워짐)
+            RenderSettings.ambientLight *= ambient;
+            RenderSettings.ambientIntensity *= ambient;
+            RenderSettings.reflectionIntensity *= ambient;
+            foreach (var p in Object.FindObjectsByType<ReflectionProbe>())
+            {
+                if (!probeOrig.ContainsKey(p)) probeOrig[p] = p.intensity;
+                p.intensity = probeOrig[p] * ambient;
+            }
+            DynamicGI.UpdateEnvironment();
         }
-        DynamicGI.UpdateEnvironment();
         CurrentAmbient = ambient; CurrentKelvin = kelvin;
+        s_appliedVersion = CameraModelSettings.Current;
         s_appliedAmb = ambient; s_appliedHead = headOn; s_appliedKelvin = kelvin; s_appliedRoom = room; s_dirty = false;
         ApplyCount++;
     }

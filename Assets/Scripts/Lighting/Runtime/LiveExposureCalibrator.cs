@@ -53,9 +53,32 @@ public static class LiveExposureCalibrator
             double s = 0;
             for (int i = 0; i < d.Length; i++) s += 0.2126 * d[i].r + 0.7152 * d[i].g + 0.0722 * d[i].b;
             LiveMean = (float)(s / Mathf.Max(1, d.Length));
-            float step = Mathf.Clamp(Mathf.Log(MeterTarget / Mathf.Max(LiveMean, 1e-4f), 2f), -2f, 2f) * AeGain;
-            CaptureExposure.Set(Mathf.Clamp(CaptureExposure.CurrentEv + step, AeMin, AeMax));
+            float meter = LiveMean, aeMax = AeMax;
+            if (CameraModelSettings.IsV5)
+            {
+                aeMax = CameraModelSettings.V5AeMax;
+                // 어두운 단계: 휴대폰 손전등 사진처럼 아래쪽 가운데(라이트가 비추는 바닥)를 가중해 그곳을 적정 노출로
+                if (LiveLightingModel.CurrentAmbient < 1f) meter = SpotMeter(d, q.width, q.height, LiveMean);
+            }
+            float step = Mathf.Clamp(Mathf.Log(MeterTarget / Mathf.Max(meter, 1e-4f), 2f), -2f, 2f) * AeGain;
+            CaptureExposure.Set(Mathf.Clamp(CaptureExposure.CurrentEv + step, AeMin, aeMax));
         });
+    }
+
+    /// <summary>V5 측광: 아래쪽 가운데 가우시안 가중(중심 u 0.5·v 0.25, σ 0.2; 읽은 데이터 0행 = 아래) × V5SpotWeight + 화면 평균 × (1 − V5SpotWeight)</summary>
+    public static float SpotMeter(Unity.Collections.NativeArray<Color> d, int w, int h, float fullMean)
+    {
+        double s = 0, ws = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                float u = (x + 0.5f) / w - 0.5f, v = (y + 0.5f) / h - 0.25f;
+                float wt = Mathf.Exp(-(u * u + v * v) / (2f * 0.2f * 0.2f));
+                var c = d[y * w + x];
+                s += wt * (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b); ws += wt;
+            }
+        float spot = (float)(s / System.Math.Max(ws, 1e-6));
+        return CameraModelSettings.V5SpotWeight * spot + (1f - CameraModelSettings.V5SpotWeight) * fullMean;
     }
 
     public static void ReleaseAuto()
