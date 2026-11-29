@@ -63,7 +63,7 @@ public sealed class RunSet
         return dir.Replace('\\', '/');
     }
 
-    public const string Header = "run,seed,model,room,floor,furniture,liquids,water,cola,neg_count,neg_kinds,iou,iou_median,precision,recall,detect_rate,liquids_detected,fp_rate,fp_count,empty_infer,visible_infer,inferences,first_detect_s,fps,fps_low1,infer_per_s,latency_ms,latency_p95_ms,coverage,duration_s,end_reason,detect_rate_seen,liquids_seen,liquids_seen_detected,stuck,time_scale,sim_duration_s,infer_per_sim_s,latency_sim_ms,infer_warn,filter_on,iou_f,fp_rate_f,first_detect_f_s,first_detect_delay_f_s,fp_event_rate,fp_event_rate_f,fp_events,fp_saved,time_limit_s,recoveries,detect_stop_s,detect_stop_ratio,setup_tries,infer_target_hz,infer_target_ratio,mem_free_gb,mem_wait_s,reachable_cells,finish_targets,finish_start_s,decision_mode,confirms_correct,confirms_false,confirmed_liquids,confirmed_liquid_rate,false_stop_s,correct_stop_s,approach_cancels,cancel_time_s,clutter_count,clutter_kinds,target_furniture,target_liquids,target_clutter,clear_room_cells,placed_room_cells,placement_seed,light_step,light_ambient,robot_light,light_lux";
+    public const string Header = "run,seed,model,room,floor,furniture,liquids,water,cola,neg_count,neg_kinds,iou,iou_median,precision,recall,detect_rate,liquids_detected,fp_rate,fp_count,empty_infer,visible_infer,inferences,first_detect_s,fps,fps_low1,infer_per_s,latency_ms,latency_p95_ms,coverage,duration_s,end_reason,detect_rate_seen,liquids_seen,liquids_seen_detected,stuck,time_scale,sim_duration_s,infer_per_sim_s,latency_sim_ms,infer_warn,filter_on,iou_f,fp_rate_f,first_detect_f_s,first_detect_delay_f_s,fp_event_rate,fp_event_rate_f,fp_events,fp_saved,time_limit_s,recoveries,detect_stop_s,detect_stop_ratio,setup_tries,infer_target_hz,infer_target_ratio,mem_free_gb,mem_wait_s,reachable_cells,finish_targets,finish_start_s,decision_mode,confirms_correct,confirms_false,confirmed_liquids,confirmed_liquid_rate,false_stop_s,correct_stop_s,approach_cancels,cancel_time_s,clutter_count,clutter_kinds,target_furniture,target_liquids,target_clutter,clear_room_cells,placed_room_cells,placement_seed,light_step,light_ambient,robot_light,light_lux,infer_below_18";
 
     public static string Row(RunRecord r)
     {
@@ -78,7 +78,8 @@ public sealed class RunSet
                D(r.inferTargetHz, "F0") + "," + D(r.InferTargetRatio, "F3") + "," + D(r.memFreeGB, "F1") + "," + D(r.memWaitS, "F0") + "," + r.reachableCells + "," + r.finishTargets + "," + D(r.finishStartS, "F1") + "," +
                r.decisionMode + "," + m.confirmsCorrect + "," + m.confirmsFalse + "," + m.confirmedLiquids + "," + D(m.ConfirmedLiquidRate, "F3") + "," + D(m.falseStopS, "F1") + "," + D(m.correctStopS, "F1") + "," + m.approachCancels + "," + D(m.cancelTimeS, "F1") + "," + r.clutterCount + "," + Q(r.clutterKinds) + "," +
                r.targetFurniture + "," + r.targetLiquids + "," + r.targetClutter + "," + r.clearRoomCells + "," + r.placedRoomCells + "," + r.placementSeed + "," +
-               Q(r.lightStep) + "," + D(r.lightAmbient, "F5") + "," + (r.robotLight ? 1 : 0) + "," + D(r.lightLux, "F1");
+               Q(r.lightStep) + "," + D(r.lightAmbient, "F5") + "," + (r.robotLight ? 1 : 0) + "," + D(r.lightLux, "F1") + "," +
+               (!double.IsNaN(r.m.inferPerSimSec) && r.m.inferPerSimSec < 18.0 ? 1 : 0);   // 추론 시뮬레이션 초당 18 미만 회차 표시
     }
 
     public void Begin()

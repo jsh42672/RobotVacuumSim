@@ -178,6 +178,25 @@ public static class DataGenBatch
         Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
     }
 
+    // ── R4 v5dark2: v5dark 와 같은 방식, 로봇 라이트 R4 B(세기 320·60°·아래 4°)로 어두운 샘플만 다시 렌더 ──
+    static List<Job> JobsV5Dark2(string root)
+    {
+        var jobs = JobsV5Dark(root);
+        foreach (var j in jobs) { j.name = j.name.Replace("_v5dark", "_v5dark2"); j.outRoot = root + "/" + j.name; }   // 루트 이름에는 치환하지 않음
+        return jobs;
+    }
+
+    /// <summary>R4 본 생성(run_datagen_v5dark2.bat)</summary>
+    public static void RunAllV5Dark2() => Begin("outputs/gen_state_v5dark2.json", "outputs/gen_done_v5dark2.txt", "outputs/gen_log_v5dark2.txt", JobsV5Dark2("outputs"), Application.isBatchMode);
+
+    /// <summary>R4 흐름 테스트: 작업마다 5장 = 20장 (outputs/gen_test_v5dark2)</summary>
+    public static void RunTestV5Dark2()
+    {
+        string root = "outputs/gen_test_v5dark2"; var jobs = JobsV5Dark2(root);
+        foreach (var j in jobs) { j.maxImages = 5; j.expected = 5; }
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", jobs, Application.isBatchMode);
+    }
+
     /// <summary>v4 본 생성: eval_set_v4 → eval_set_v4_neg → train_set_v4 → train_meta_v4 (run_overnight_v4.bat)</summary>
     public static void RunAllV4() => Begin("outputs/gen_state_v4.json", "outputs/gen_done_v4.txt", "outputs/gen_log_v4.txt", JobsV4("outputs"), Application.isBatchMode);
 

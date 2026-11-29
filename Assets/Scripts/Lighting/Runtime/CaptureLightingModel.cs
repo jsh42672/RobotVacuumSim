@@ -73,8 +73,9 @@ public static class CaptureLightingModel
     public const float HeadKelvin = 5000f, HeadOffsetRight = 0.03f;
     // 헤드라이트 빔(데이터 생성·실시간 공통). HeadGain = 세기 배수, HeadAngle = 바깥 각도, HeadInner = 안쪽 각도 비(부드러운 가장자리),
     // HeadPitchDown = 아래로 기울임(도), HeadRange = 감쇠 거리(m)
-    // R0c 재보정(실사 손전등 32장, 매우 어두움·노출 상한 +2): 세기 ×10, 빔 170°, 위로 10°(벽까지 비춤). 4개 지표를 모두 맞추는 값은 없어 화면 평균·불빛 영역 절충
-    public static float HeadGain = 10f, HeadAngle = 170f, HeadInner = 0f, HeadPitchDown = -10f, HeadRange = 12f;
+    // R4 재조정(사용자 선택 B): 세기 ×320, 빔 60°, 아래로 4°, 감쇠 12m. 매우 어두움에서 0.5~1.5m 앞 바닥 띠가 밝음의 약 0.5배,
+    // 0.5m 이내 포화 0%, 벽 위쪽은 어둡게(노출 상한 +2·스팟 측광 그대로). 이전 R0c(×10·170°·위 10°)는 앞이 안 보였음
+    public static float HeadGain = 320f, HeadAngle = 60f, HeadInner = 0f, HeadPitchDown = 4f, HeadRange = 12f;
 
     public static Color CctLinear(float k)
     {

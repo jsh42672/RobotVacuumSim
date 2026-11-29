@@ -37,6 +37,13 @@ def key_of(path):
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dark", default="v5dark", help="어두운 데이터 접미사(v5dark | v5dark2)")
+    ap.add_argument("--out", default="ml/runs/splits_c5.json")
+    ap.add_argument("--key", default="synth_train_c5")
+    a = ap.parse_args()
+    D = a.dark
     c3 = json.load(open("ml/runs/splits_c3.json", encoding="utf-8"))
     sp = {k: v for k, v in c3.items()}
     d_train = dark_names("outputs/train_set_v4")
@@ -50,24 +57,24 @@ def main():
             removed["train_meta_v4" if src is d_meta else "train_set_v4"] += 1
             continue
         kept.append(it)
-    new_train = ps.unity_items("outputs/train_set_v5dark", ["Flat_water", "Flat_cola", "Empty", "Neg"], by_bundle=False)
-    new_meta = ps.unity_items("outputs/train_meta_v5dark", ["Metaball_water", "Metaball_cola"], by_bundle=False)
+    new_train = ps.unity_items(f"outputs/train_set_{D}", ["Flat_water", "Flat_cola", "Empty", "Neg"], by_bundle=False)
+    new_meta = ps.unity_items(f"outputs/train_meta_{D}", ["Metaball_water", "Metaball_cola"], by_bundle=False)
     added = Counter()
     for style, items in new_train.items():
-        kept += items; added["train_set_v5dark/" + style] += len(items)
+        kept += items; added[f"train_set_{D}/" + style] += len(items)
     for style, items in new_meta.items():
         for it in items:
             it["meta"] = True
-        kept += items; added["train_meta_v5dark/" + style] += len(items)
-    sp["synth_train_c5"] = kept
+        kept += items; added[f"train_meta_{D}/" + style] += len(items)
+    sp[a.key] = kept
 
     # 평가 세트
     ev = {}
     d_eval = dark_names("outputs/eval_set_v4")
     for style, items in c3["eval_v4"].items():
         ev["v4b_" + style] = [it for it in items if not d_eval.get(key_of(it["img"]), (False, ""))[0]]
-    v5 = ps.unity_items("outputs/eval_set_v5dark", ["Metaball_water", "Metaball_cola", "Flat_water", "Flat_cola", "Empty"], by_bundle=True)
-    d_v5 = dark_names("outputs/eval_set_v5dark")
+    v5 = ps.unity_items(f"outputs/eval_set_{D}", ["Metaball_water", "Metaball_cola", "Flat_water", "Flat_cola", "Empty"], by_bundle=True)
+    d_v5 = dark_names(f"outputs/eval_set_{D}")
     for style, items in v5.items():
         name = ps.eval_set_name(style)
         for step, amb in (("dark", ("0.25", "0.0625")), ("vdark", ("0.0156", "0.0039", "0"))):
@@ -77,7 +84,7 @@ def main():
     negempty4 = [it for k, v in c3["eval_neg"].items() if k.startswith("negempty_") for it in v]
     ev["neg_v4b"] = [it for it in neg4 if not d_neg4.get(key_of(it["img"]), (False, ""))[0]]
     ev["negempty_v4b"] = [it for it in negempty4 if not d_neg4.get(key_of(it["img"]), (False, ""))[0]]
-    neg5, dropped = ps.neg_eval_sets("outputs/eval_set_v5dark_neg")
+    neg5, dropped = ps.neg_eval_sets(f"outputs/eval_set_{D}_neg")
     ev["neg_v5d"] = [it for k, v in neg5.items() if k.startswith("neg_") for it in v]
     ev["negempty_v5d"] = [it for k, v in neg5.items() if k.startswith("negempty_") for it in v]
     rd = json.load(open("ExternalDatasets/real_dark/manifest.json", encoding="utf-8"))
@@ -85,9 +92,9 @@ def main():
                         "kind": "real", "group": f"{m['floor']}_{m['liquid']}/{m['source']}"} for m in rd]
     sp["eval_c5"] = ev
     # real_dark 가 학습 목록에 없는지 확인
-    train_imgs = {it["img"] for k in ("real_train", "synth_train_c5") for it in sp[k]}
+    train_imgs = {it["img"] for k in ("real_train", a.key) for it in sp[k]}
     assert not any(it["img"] in train_imgs for it in ev["real_dark"])
-    with open("ml/runs/splits_c5.json", "w", encoding="utf-8") as f:
+    with open(a.out, "w", encoding="utf-8") as f:
         json.dump(sp, f, ensure_ascii=False, indent=1)
     print("removed", dict(removed), "added", dict(added), "c3", len(c3["synth_train_c3"]), "c5", len(kept))
     print({k: len(v) for k, v in ev.items()}, "neg5 dropped", dict(dropped))

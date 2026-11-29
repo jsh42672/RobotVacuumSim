@@ -25,6 +25,7 @@ from common import SIZE, load_splits  # noqa: E402
 from evaluate import FP_AREA, make_session, run_set  # noqa: E402
 
 ROOT = "ml/runs/seeds"
+TAG, NEW = "c5", "C5"
 SEEDS = [42, 7, 123]
 LIQ4 = ["flat_water", "flat_cola", "meta_water", "meta_cola"]
 
@@ -78,14 +79,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", default="C5,C3,B")
     ap.add_argument("--only-cache", action="store_true", help="평가 없이 캐시로 요약만")
+    ap.add_argument("--splits", default="ml/runs/splits_c5.json")
+    ap.add_argument("--tag", default="c5", help="캐시·요약 이름(c5 | c5b). 캐시 eval_<tag>.json, 요약 summary_<tag>.md")
+    ap.add_argument("--new", default="C5", help="판정할 새 모델 이름(C5 | C5b)")
     a = ap.parse_args()
-    sp = load_splits("ml/runs/splits_c5.json")
+    global TAG, NEW
+    TAG, NEW = a.tag, a.new
+    sp = load_splits(a.splits)
     sets = sets_of(sp)
     if not a.only_cache:
         for m in a.models.split(","):
             for s in SEEDS:
                 d = f"{ROOT}/{m}_s{s}"
-                cache = f"{d}/eval_c5.json"
+                cache = f"{d}/eval_{TAG}.json"
                 if os.path.exists(cache):
                     continue
                 if not os.path.exists(f"{d}/best.onnx"):
@@ -98,8 +104,8 @@ def main():
 
 def write_summary(sets):
     R = {}
-    for m in ("C5", "C3", "B"):
-        rs = [json.load(open(f"{ROOT}/{m}_s{s}/eval_c5.json")) for s in SEEDS if os.path.exists(f"{ROOT}/{m}_s{s}/eval_c5.json")]
+    for m in (NEW, "C3", "B"):
+        rs = [json.load(open(f"{ROOT}/{m}_s{s}/eval_{TAG}.json", encoding="utf-8")) for s in SEEDS if os.path.exists(f"{ROOT}/{m}_s{s}/eval_{TAG}.json")]
         if len(rs) == len(SEEDS):
             R[m] = [metric(r, None) for r in rs]
     ms = lambda m, k: (float(np.mean([t[k] for t in R[m]])), float(np.std([t[k] for t in R[m]])))
@@ -113,8 +119,8 @@ def write_summary(sets):
              ("잡동사니 seen 오탐", "fp_clutter_seen", "pct"), ("잡동사니 unseen 오탐", "fp_clutter_unseen", "pct"),
              ("물체 옆 액체 IoU seen", "iou_clutter_seen", "iou"), ("물체 옆 액체 IoU unseen", "iou_clutter_unseen", "iou")]
     n = {k: len(v) for k, v in sets.items()}
-    L = ["# C5 평가 요약 (R3)", "",
-         "- 모델: C5(어두운 합성 = v5dark), C3, B — 각 seed 42·7·123, best.onnx(real_val 로 고른 체크포인트). 임계값 0.5, 후처리 없음, CPU onnxruntime.",
+    L = [f"# {NEW} 평가 요약 ({'R3' if TAG == 'c5' else 'R4'})", "",
+         f"- 모델: {NEW}(어두운 합성 = {'v5dark' if TAG == 'c5' else 'v5dark2, 로봇 라이트 R4 B'}), C3, B — 각 seed 42·7·123, best.onnx(real_val 로 고른 체크포인트). 임계값 0.5, 후처리 없음, CPU onnxruntime.",
          "- IoU = 이미지별 평균(미탐지 0). 오탐률 = 예측 면적이 화면 0.25% 이상인 이미지 비율. 평균 ± 표준편차(seed 3개, 모집단 표준편차).",
          "- **real_dark 는 정답 초안 기준**(6장 원본 GT + 26장 수동 다각형 초안, 사용자 확인 전). 평가 전용 — 학습·모델 선택에 안 씀.",
          f"- 장수: real_val {n['real_val']}, real_dark {n['real_dark']}, v4 밝음 스타일별 {n['v4b_flat_water']}, v5dark 어두움 스타일별 {n['v5d_dark_flat_water']}, 매우 어두움 {n['v5d_vdark_flat_water']}, "
@@ -123,8 +129,8 @@ def write_summary(sets):
     fmt = lambda v, s, t: (f"{v:.3f} ± {s:.3f}" if t == "iou" else f"{v:.1%} ± {s:.1%}")
     for lab, k, t in rows:
         L.append(f"| {lab} | " + " | ".join(fmt(*ms(m, k), t) for m in R) + " |")
-    if "C5" in R and "C3" in R:
-        c5 = lambda k: ms("C5", k); c3 = lambda k: ms("C3", k)
+    if NEW in R and "C3" in R:
+        c5 = lambda k: ms(NEW, k); c3 = lambda k: ms("C3", k)
         res = []
         a = c5("real_val")[0] >= c3("real_val")[0] - 0.006
         res.append(("a real_val ≥ C3 − 0.006", f"C5 {c5('real_val')[0]:.4f} / 기준 {c3('real_val')[0] - 0.006:.4f}", a))
@@ -143,9 +149,9 @@ def write_summary(sets):
         adopt = all(r[2] for r in res)
         L += ["", "## 채택 판정 (C3 3 seed 평균 대비, 미리 정한 기준)", "", "| 항목 | 값 | 결과 |", "|---|---|---|"]
         L += [f"| {r[0]} | {r[1]} | {'통과' if r[2] else '실패'} |" for r in res]
-        L += ["", f"**판정: {'C5 채택' if adopt else 'C3 유지'}**", ""]
-        json.dump({"adopt": adopt, "items": [(r[0], r[1], r[2]) for r in res]}, open(f"{ROOT}/c5_decision.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    open(f"{ROOT}/summary_c5.md", "w", encoding="utf-8").write("\n".join(L) + "\n")
+        L += ["", f"**판정: {NEW + ' 채택' if adopt else 'C3 유지'}**", ""]
+        json.dump({"adopt": adopt, "items": [(r[0], r[1], r[2]) for r in res]}, open(f"{ROOT}/{TAG}_decision.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    open(f"{ROOT}/summary_{TAG}.md", "w", encoding="utf-8").write("\n".join(L) + "\n")
     print("\n".join(L))
 
 
