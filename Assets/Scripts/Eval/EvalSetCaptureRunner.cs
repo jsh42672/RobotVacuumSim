@@ -112,6 +112,12 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     [Header("D1 데이터 생성 (DataGenBatch)")]
     [Tooltip("single = 기존(포즈당 액체 1종), eval_both = 스타일마다 물·콜라 둘 다(폴더 Flat_water 등), train_mix = 포즈마다 물/콜라 하나(콜라 비율 colaFraction)")]
     public string variantMode = "single";
+    [Tooltip("잡동사니 장면: 포즈마다 잡동사니 1개(clutterKinds 중 하나)를 액체와 겹치지 않게 두고 Empty·액체 장면 모두에 남김. 물체 마스크는 Objects/")]
+    public bool trainClutter;
+    [Tooltip("trainClutter 종류(쉼표 구분, Resources/Clutter 의 Kind)")]
+    public string clutterKinds = "food_apple_01,dirty_football,food_pears_asian_01,fishermans_hat,gamepad,can_rusted";
+    ClutterObject[] trainingClutterPrefabs;
+    ClutterObject currentClutter;
     [Range(0f, 1f)] public float colaFraction = 0.3f;
     [Tooltip("이어하기: 출력 폴더 유지, 파일이 다 있는 포즈는 건너뜀, CSV 이어쓰기")]
     public bool resume = false;
@@ -337,9 +343,11 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                 for (int poseIdx = 0; poseIdx < PoseCount && running; poseIdx++)
                 {
                     if (onlyPoseIdx >= 0 && poseIdx != onlyPoseIdx) continue;
+                    ClearTrainingClutter();
                     string baseName  = floorKey + "_s" + seed.ToString("D2") + "_p" + poseIdx;
                     int poseSeedV = seed * 1000 + floorIdx * 100 + 10 + poseIdx;
                     var variants = PoseVariants(poseSeedV);
+                    if (trainClutter) SetLiquidType(variants[0]);
                     if (skipSet.Contains(baseName)) { Debug.LogWarning("[EvalCapture] 건너뜀(이전 실패 2회): " + baseName); continue; }
                     if (resume && PoseFilesExist(baseName, variants, IsNegPose(poseSeedV))) { posesDone++; continue; }
                     File.WriteAllText(Path.Combine(OutRoot, "gen_current.txt"), baseName);
@@ -464,6 +472,22 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
                     // ── Empty ─────────────────────────────────────────────
                     ClearLiquid();
                     yield return null;
+                    if (trainClutter)
+                    {
+                        if (!flatCal.ok) continue;
+                        UnityEngine.Random.state = liquidRandState;
+                        PlaceLiquidAt(liquidWorldPos, LiquidManager.LiquidStyle.Flat, flatCal.scale);
+                        yield return null;
+                        SetRobotPose(posePos, poseRot);
+                        var clutterLiquidMask = MaskFrom(CaptureGtSync(true));
+                        ClearLiquid();
+                        if (clutterLiquidMask == null || !PlaceTrainingClutter(poseSeed, clutterLiquidMask, baseName))
+                        {
+                            Debug.LogWarning("[EvalCapture] 잡동사니 배치 실패 " + baseName);
+                            continue;
+                        }
+                        yield return null;
+                    }
                     curSize = new SizeInfo { target = targetRatio, iters = 0, attempts = placeAttempts, ok = mbCal.ok && flatCal.ok };
                     yield return CaptureAndRecord(
                         "Empty", floorIdx, floorKey, floorName,
@@ -1215,6 +1239,7 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
     bool PoseFilesExist(string baseName, List<string> variants, bool negPose)
     {
         if (!File.Exists(Path.Combine(OutRoot, "Empty", baseName + "_empty_rgb.png"))) return false;
+        if (trainClutter && !File.Exists(TrainingClutterMaskPath(baseName))) return false;
         if (negPose && !File.Exists(Path.Combine(OutRoot, "Neg", baseName + "_rgb.png"))) return false;
         foreach (var vt in variants)
         {
@@ -1670,6 +1695,10 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
 
     /// <summary>물체 렌더러의 화면 영역(가림 검사 없음, GT 와 같은 행 순서)</summary>
     Texture2D CaptureNegMask(IEnumerable<HardNegativeObject> objs)
+        => CaptureObjectMask(objs.SelectMany(h => h.GetComponentsInChildren<Renderer>(true))
+            .Where(r => r.name != HardNegativeObject.ShadowName));
+
+    Texture2D CaptureObjectMask(IEnumerable<Renderer> renderers)
     {
         EnsureGtMaskMaterial();
         var rt = new RenderTexture(exportWidth, exportHeight, 0, RenderTextureFormat.ARGB32); rt.Create();
@@ -1677,15 +1706,76 @@ public sealed class EvalSetCaptureRunner : MonoBehaviour
         cmd.SetRenderTarget(rt); cmd.ClearRenderTarget(false, true, Color.clear);
         cmd.SetViewProjectionMatrices(robotCamera.worldToCameraMatrix, GL.GetGPUProjectionMatrix(robotCamera.projectionMatrix, true));
         cmd.SetGlobalFloat(s_GTUseMaskId, 0f);
-        foreach (var h in objs)
-            foreach (var r in h.GetComponentsInChildren<Renderer>(true))
-                for (int sm = 0; sm < GetSubMeshCount(r) && r.name != HardNegativeObject.ShadowName; sm++) cmd.DrawRenderer(r, gtMaskMaterial, sm, 0);
+        foreach (var r in renderers)
+            for (int sm = 0; sm < GetSubMeshCount(r); sm++) cmd.DrawRenderer(r, gtMaskMaterial, sm, 0);
         Graphics.ExecuteCommandBuffer(cmd); cmd.Dispose();
         var t = new Texture2D(exportWidth, exportHeight, TextureFormat.RGBA32, false, false);
         RenderTexture.active = rt; t.ReadPixels(new Rect(0, 0, exportWidth, exportHeight), 0, 0); t.Apply(false, false); RenderTexture.active = null;
         rt.Release(); Destroy(rt);
         FlipTextureY(t);
         return t;
+    }
+
+    string TrainingClutterMaskPath(string baseName) => Path.Combine(OutRoot, "Objects", baseName + "_obj.png");
+
+    void ClearTrainingClutter()
+    {
+        if (currentClutter == null) return;
+        currentClutter.gameObject.SetActive(false);
+        Destroy(currentClutter.gameObject);
+        currentClutter = null;
+    }
+
+    /// <summary>잡동사니 1개를 로봇 앞 0.25~0.7m 에 액체와 화면에서 겹치지 않게 둔다(exp/c4-headlight 의 train_clutter_v5 생성 코드와 같음, 종류만 clutterKinds)</summary>
+    bool PlaceTrainingClutter(int poseSeed, bool[] liquidMask, string baseName)
+    {
+        if (trainingClutterPrefabs == null)
+        {
+            var prefabs = Resources.LoadAll<ClutterObject>("Clutter").ToDictionary(p => p.Kind);
+            trainingClutterPrefabs = clutterKinds.Split(',').Select(k => k.Trim()).Where(k => k.Length > 0).Select(k => prefabs[k]).ToArray();
+        }
+        var rng = new System.Random(unchecked(poseSeed * 69069) ^ 0x1F83D9AB);
+        var prefab = trainingClutterPrefabs[rng.Next(trainingClutterPrefabs.Length)];
+        var blocked = Dilate(liquidMask, exportWidth, 5);
+        var cam = robotCamera.transform;
+        var floorBounds = floorManager.floorRenderer.bounds;
+        var ground = new Vector3(cam.position.x, floorBounds.max.y, cam.position.z);
+        var forward = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
+        currentClutter = Instantiate(prefab);
+        var renderers = currentClutter.GetComponentsInChildren<Renderer>();
+        for (int attempt = 0; attempt < 120; attempt++)
+        {
+            float distance = 0.25f + 0.45f * (float)rng.NextDouble();
+            float angle = -28f + 56f * (float)rng.NextDouble();
+            var position = ground + Quaternion.AngleAxis(angle, Vector3.up) * forward * distance;
+            float margin = prefab.Radius + 0.03f;
+            if (position.x < floorBounds.min.x + margin || position.x > floorBounds.max.x - margin ||
+                position.z < floorBounds.min.z + margin || position.z > floorBounds.max.z - margin ||
+                distance - prefab.Radius < 0.05f || !ClearOfFurniture(position, prefab.Radius)) continue;
+            var rotation = Quaternion.Euler(0f, 360f * (float)rng.NextDouble(), 0f);
+            currentClutter.transform.SetPositionAndRotation(position, rotation);
+            var mask = CaptureObjectMask(renderers);
+            var pixels = mask.GetPixels32();
+            int area = 0;
+            bool overlap = false;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                if (pixels[i].r <= 127) continue;
+                area++;
+                overlap |= blocked[i];
+            }
+            if (!overlap && area >= 150 && area <= pixels.Length * 0.3f)
+            {
+                var path = TrainingClutterMaskPath(baseName);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllBytes(path, mask.EncodeToPNG());
+                Destroy(mask);
+                return true;
+            }
+            Destroy(mask);
+        }
+        ClearTrainingClutter();
+        return false;
     }
 
     void SaveNegMask(string path)

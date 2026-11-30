@@ -33,6 +33,10 @@ public static class DataGenBatch
         // v3: 헷갈리는 물체·웅덩이 거리. 이전 작업은 기본값(없음, 0.3m)
         public string negMode = "none";
         public bool cameraV5 = false, darkOnly = false;
+        // R5: 조명 종류 강제(0 = 분포, 2 = 어두움만), 잡동사니 장면
+        public int forceKind = 0;
+        public bool trainClutter;
+        public string clutterKinds = "";
         public float negFraction = 0.25f, liquidDistMin = 0.3f, liquidVyMin = 0.25f;
         public bool negEval, balance;
         public int onlyPose = -1;
@@ -184,6 +188,55 @@ public static class DataGenBatch
         var jobs = JobsV5Dark(root);
         foreach (var j in jobs) { j.name = j.name.Replace("_v5dark", "_v5dark2"); j.outRoot = root + "/" + j.name; }   // 루트 이름에는 치환하지 않음
         return jobs;
+    }
+
+    // ── R5 train_neg_v5dark3: C5c 음성 보강. 어두움 조명만(forceKind 2), V5, 라이트 B. 시드 3000~3209(기존 학습·평가 0~9·100~174·300~329·500~539·1200~1300 과 안 겹침) ──
+    // 헷갈리는 물체 6종(거울·비닐·투명 시트·유리 접시·쟁반·스티커) × 시드 15 × 바닥 4(자세 0): 포즈마다 Empty·Flat·NegFlat·Neg
+    // wooden_bowl_02 잡동사니 시드 15 × 바닥 4(자세 0): Empty(잡동사니)·Flat
+    // 빈 바닥: 마루(plank 0)·화강암(granite 2) 각 시드 50(자세 0): Empty·Flat
+    static List<Job> JobsNegV5Dark3(string root)
+    {
+        string dir = root + "/train_neg_v5dark3";
+        var jobs = new List<Job>();
+        string[] kinds = { "mirror", "plasticbag", "clearsheet", "glassplate", "steeltray", "sticker" };
+        Job Base(string name, int s0, int n) => new Job { name = "train_neg_v5dark3_" + name, outRoot = dir + "/" + name, variantMode = "train_mix",
+            seedStart = s0, seedCount = n, metaball = false, colaFraction = 0.3f, onlyPose = 0, cameraV5 = true, darkOnly = true, forceKind = 2,
+            liquidDistMin = 0.15f, liquidVyMin = 0.20f, acesEv = 5.75f, meterTarget = 0.2074f };
+        for (int k = 0; k < kinds.Length; k++)
+        {
+            var j = Base("hn_" + kinds[k], 3000 + 15 * k, 15);
+            j.negMode = "eval"; j.negOnlyKind = k; j.negEval = false; j.expected = 15 * 4 * 4;
+            jobs.Add(j);
+        }
+        var bowl = Base("clutter_bowl", 3090, 15); bowl.trainClutter = true; bowl.clutterKinds = "wooden_bowl_02"; bowl.expected = 15 * 4 * 2; jobs.Add(bowl);
+        var plank = Base("floor_plank", 3110, 50); plank.onlyFloor = 0; plank.expected = 50 * 2; jobs.Add(plank);
+        var granite = Base("floor_granite", 3160, 50); granite.onlyFloor = 2; granite.expected = 50 * 2; jobs.Add(granite);
+        return jobs;
+    }
+
+    /// <summary>R5 빈 바닥 추가: 처음 작업은 바닥당 50장이라 시드 3210~3309 로 마루·화강암 각 50장 더(합계 200장)</summary>
+    static List<Job> JobsNegV5Dark3Floor2(string root)
+    {
+        var jobs = JobsNegV5Dark3(root);
+        var plank = jobs[7]; var granite = jobs[8];
+        plank.name += "2"; plank.outRoot += "2"; plank.seedStart = 3210;
+        granite.name += "2"; granite.outRoot += "2"; granite.seedStart = 3260;
+        return new List<Job> { plank, granite };
+    }
+
+    public static void RunNegV5Dark3Floor2() => Begin("outputs/gen_state_v5dark3_floor2.json", "outputs/gen_done_v5dark3_floor2.txt", "outputs/gen_log_v5dark3_floor2.txt", JobsNegV5Dark3Floor2("outputs"), Application.isBatchMode);
+
+    /// <summary>R5 본 생성(run_datagen_v5dark3.bat)</summary>
+    public static void RunAllNegV5Dark3() => Begin("outputs/gen_state_v5dark3.json", "outputs/gen_done_v5dark3.txt", "outputs/gen_log_v5dark3.txt", JobsNegV5Dark3("outputs"), Application.isBatchMode);
+
+    /// <summary>R5 흐름 테스트: 투명 시트 8장 + 유리 접시 4장 + 잡동사니 4장 + 마루 4장 = 20장 (outputs/gen_test_v5dark3)</summary>
+    public static void RunTestNegV5Dark3()
+    {
+        string root = "outputs/gen_test_v5dark3"; var jobs = JobsNegV5Dark3(root);
+        var pick = new List<Job> { jobs[2], jobs[3], jobs[6], jobs[7] };
+        int[] n = { 8, 4, 4, 4 };
+        for (int i = 0; i < pick.Count; i++) { pick[i].maxImages = n[i]; pick[i].expected = n[i]; }
+        Begin(root + "/gen_state.json", root + "/gen_done.txt", root + "/gen_log.txt", pick, Application.isBatchMode);
     }
 
     /// <summary>R4 본 생성(run_datagen_v5dark2.bat)</summary>
@@ -364,13 +417,14 @@ public static class DataGenBatch
         r.includeMetaball = job.metaball; r.includeFlat = job.flat; r.flatWaterOnly = false;
         r.variantMode = job.variantMode; r.colaFraction = job.colaFraction;
         r.checkFrameLimit = 0; r.maxPoses = 0; r.maxImages = job.maxImages;
-        r.balanceBrightDark = job.balance; r.forceKind = 0; r.runM1Checks = false; r.debugPreview = false;
+        r.balanceBrightDark = job.balance; r.forceKind = job.forceKind; r.runM1Checks = false; r.debugPreview = false;
         r.onlyFloorIdx = job.onlyFloor; r.onlyPoseIdx = job.onlyPose; r.ablations = job.ablations;
         r.negMode = job.negMode; r.negFraction = job.negFraction; r.negEvalVariant = job.negEval; r.negSeedsPerKind = NegSeedsPerKind; r.negOnlyKind = job.negOnlyKind;
         r.fixedAcesEv = job.acesEv; r.fixedMeterTarget = job.meterTarget;
         r.liquidDistMin = job.liquidDistMin; r.liquidVyMin = job.liquidVyMin;
         r.useLightingModel = true; r.useCameraModel = true; r.warmupRenders = 2; r.minPreviewVisibility = 0.25f;
         r.cameraModelV5 = job.cameraV5; r.darkOnly = job.darkOnly;
+        r.trainClutter = job.trainClutter; if (!string.IsNullOrEmpty(job.clutterKinds)) r.clutterKinds = job.clutterKinds;
         r.saveSrgbPng = true; r.exportWidth = 512; r.exportHeight = 512; r.renderResolution = 1024;
         r.resume = true; r.jobName = job.name; r.expectedImages = job.expected; r.progressLogPath = st.logFile;
         r.enabled = true; r.autoStart = true;

@@ -92,7 +92,7 @@ def main():
             for s in SEEDS:
                 d = f"{ROOT}/{m}_s{s}"
                 cache = f"{d}/eval_{TAG}.json"
-                if os.path.exists(cache):
+                if os.path.exists(cache) or (TAG == "c5c" and os.path.exists(f"{d}/eval_c5b.json")):
                     continue
                 if not os.path.exists(f"{d}/best.onnx"):
                     print(f"[skip] {d}/best.onnx 없음", flush=True)
@@ -104,8 +104,14 @@ def main():
 
 def write_summary(sets):
     R = {}
-    for m in (NEW, "C3", "B"):
-        rs = [json.load(open(f"{ROOT}/{m}_s{s}/eval_{TAG}.json", encoding="utf-8")) for s in SEEDS if os.path.exists(f"{ROOT}/{m}_s{s}/eval_{TAG}.json")]
+    def cache_of(m, s):
+        # C5c 평가 세트(splits_c5c 의 eval_c5)는 splits_c5b 와 같다 → C5b·C3·B 는 eval_c5b.json 재사용
+        c = f"{ROOT}/{m}_s{s}/eval_{TAG}.json"
+        if not os.path.exists(c) and TAG == "c5c":
+            c = f"{ROOT}/{m}_s{s}/eval_c5b.json"
+        return c
+    for m in dict.fromkeys((NEW, "C5b", "C3", "B") if TAG == "c5c" else (NEW, "C3", "B")):
+        rs = [json.load(open(cache_of(m, s), encoding="utf-8")) for s in SEEDS if os.path.exists(cache_of(m, s))]
         if len(rs) == len(SEEDS):
             R[m] = [metric(r, None) for r in rs]
     ms = lambda m, k: (float(np.mean([t[k] for t in R[m]])), float(np.std([t[k] for t in R[m]])))
@@ -119,8 +125,9 @@ def write_summary(sets):
              ("잡동사니 seen 오탐", "fp_clutter_seen", "pct"), ("잡동사니 unseen 오탐", "fp_clutter_unseen", "pct"),
              ("물체 옆 액체 IoU seen", "iou_clutter_seen", "iou"), ("물체 옆 액체 IoU unseen", "iou_clutter_unseen", "iou")]
     n = {k: len(v) for k, v in sets.items()}
-    L = [f"# {NEW} 평가 요약 ({'R3' if TAG == 'c5' else 'R4'})", "",
-         f"- 모델: {NEW}(어두운 합성 = {'v5dark' if TAG == 'c5' else 'v5dark2, 로봇 라이트 R4 B'}), C3, B — 각 seed 42·7·123, best.onnx(real_val 로 고른 체크포인트). 임계값 0.5, 후처리 없음, CPU onnxruntime.",
+    desc = {"c5": "어두운 합성 = v5dark", "c5b": "어두운 합성 = v5dark2, 로봇 라이트 R4 B", "c5c": "C5b 데이터 + train_neg_v5dark3(어두운 헷갈리는 물체·wooden_bowl·빈 바닥 음성)"}.get(TAG, "")
+    L = [f"# {NEW} 평가 요약 ({ {'c5': 'R3', 'c5b': 'R4', 'c5c': 'R5'}.get(TAG, TAG)})", "",
+         f"- 모델: {NEW}({desc}), " + ", ".join(m for m in R if m != NEW) + " — 각 seed 42·7·123, best.onnx(real_val 로 고른 체크포인트). 임계값 0.5, 후처리 없음, CPU onnxruntime.",
          "- IoU = 이미지별 평균(미탐지 0). 오탐률 = 예측 면적이 화면 0.25% 이상인 이미지 비율. 평균 ± 표준편차(seed 3개, 모집단 표준편차).",
          "- **real_dark 는 정답 초안 기준**(6장 원본 GT + 26장 수동 다각형 초안, 사용자 확인 전). 평가 전용 — 학습·모델 선택에 안 씀.",
          f"- 장수: real_val {n['real_val']}, real_dark {n['real_dark']}, v4 밝음 스타일별 {n['v4b_flat_water']}, v5dark 어두움 스타일별 {n['v5d_dark_flat_water']}, 매우 어두움 {n['v5d_vdark_flat_water']}, "
@@ -133,9 +140,9 @@ def write_summary(sets):
         c5 = lambda k: ms(NEW, k); c3 = lambda k: ms("C3", k)
         res = []
         a = c5("real_val")[0] >= c3("real_val")[0] - 0.006
-        res.append(("a real_val ≥ C3 − 0.006", f"C5 {c5('real_val')[0]:.4f} / 기준 {c3('real_val')[0] - 0.006:.4f}", a))
+        res.append(("a real_val ≥ C3 − 0.006", f"{NEW} {c5('real_val')[0]:.4f} / 기준 {c3('real_val')[0] - 0.006:.4f}", a))
         b = c5("bright_iou")[0] >= c3("bright_iou")[0] - 0.01
-        res.append(("b 밝은 합성 IoU ≥ C3 − 0.01", f"C5 {c5('bright_iou')[0]:.4f} / 기준 {c3('bright_iou')[0] - 0.01:.4f}", b))
+        res.append(("b 밝은 합성 IoU ≥ C3 − 0.01", f"{NEW} {c5('bright_iou')[0]:.4f} / 기준 {c3('bright_iou')[0] - 0.01:.4f}", b))
         gain = c5("dark_iou")[0] - c3("dark_iou")[0]; thr = 2 * max(c5("dark_iou")[1], c3("dark_iou")[1])
         res.append(("c 어두운 합성 IoU 상승 ≥ 2 × max(표준편차)", f"상승 {gain:+.4f} / 기준 {thr:.4f}", gain >= thr))
         dd = []
@@ -145,7 +152,7 @@ def write_summary(sets):
         d_ok = all(c5(k)[0] <= c3(k)[0] + 0.02 for k in ("fp_neg_v4b", "fp_neg_v5d", "fp_clutter_seen", "fp_clutter_unseen"))
         res.append(("d 물체·잡동사니 오탐 ≤ C3 + 2%p", ", ".join(dd), d_ok))
         thr_e = c3("real_dark")[0] - 2 * max(c5("real_dark")[1], c3("real_dark")[1])
-        res.append(("e real_dark IoU ≥ C3 − 2 × max(표준편차)", f"C5 {c5('real_dark')[0]:.4f} / 기준 {thr_e:.4f}", c5("real_dark")[0] >= thr_e))
+        res.append(("e real_dark IoU ≥ C3 − 2 × max(표준편차)", f"{NEW} {c5('real_dark')[0]:.4f} / 기준 {thr_e:.4f}", c5("real_dark")[0] >= thr_e))
         adopt = all(r[2] for r in res)
         L += ["", "## 채택 판정 (C3 3 seed 평균 대비, 미리 정한 기준)", "", "| 항목 | 값 | 결과 |", "|---|---|---|"]
         L += [f"| {r[0]} | {r[1]} | {'통과' if r[2] else '실패'} |" for r in res]
