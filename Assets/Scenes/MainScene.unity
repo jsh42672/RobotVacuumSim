@@ -6404,6 +6404,8 @@ MonoBehaviour:
   metaballOpacityMult: 1
   useLightingModel: 1
   useCameraModel: 1
+  cameraModelV5: 1
+  darkOnly: 0
   fixedAcesEv: 0
   fixedMeterTarget: 0
   warmupRenders: 2
@@ -8495,6 +8497,9 @@ MonoBehaviour:
   - label: DeepLabV3+
     config: {fileID: 11400000, guid: d9879cb4d57d82f419ef9f66660c7375, type: 2}
     defaultInferenceInterval: 0
+  - label: C5b
+    config: {fileID: 11400000, guid: 7d4682d95e2f76445bfe591db037f937, type: 2}
+    defaultInferenceInterval: 0
   activeSlotIndex: 0
   runOnStart: 1
   runContinuously: 1
@@ -8508,6 +8513,7 @@ MonoBehaviour:
   collectInputDebugStats: 0
   logInputDebugStats: 0
   diagnosticLogging: 0
+  applyCaptureCameraModel: 1
 --- !u!1 &544480421
 GameObject:
   m_ObjectHideFlags: 0
@@ -15960,6 +15966,9 @@ MonoBehaviour:
   verboseLog: 0
   cellSize: 0.25
   markRadius: 0.35
+  coverageCellSize: 0.05
+  bodyRadiusOverride: 0
+  teleportDistance: 1
   roomCenter: {x: 0, y: 0, z: 0}
   roomSize: {x: 12, y: 12}
   floorTag: Floor
@@ -21870,6 +21879,10 @@ MonoBehaviour:
   repeatFilterBoth: 0
   liquidOnEarlyPathOnly: 0
   decisionByPrediction: 1
+  repeatMaxClutter: 0
+  repeatClutterFixed: 0
+  repeatUseRoomDensity: 1
+  repeatDensity: 1
   repeatMaxFurniture: 3
   repeatWriteFrameLogs: 0
   repeatTimeScale: 1
