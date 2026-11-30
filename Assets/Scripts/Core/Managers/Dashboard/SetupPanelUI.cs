@@ -272,10 +272,13 @@ public partial class SetupPanelUI : MonoBehaviour
                 : Instantiate(template, template.transform.parent);
             chips[i] = chip;
             chip.name = "ModelSlot_" + i;
-            SetSetupButtonLabel(chip, labels[i] == "C3" ? labels[i] + " (기본)" : labels[i]);
+            SetSetupButtonLabel(chip, labels[i] == DefaultModelLabel ? labels[i] + " (기본)" : labels[i]);
         }
         modelSlotChipsArray = chips;
     }
+
+    /// <summary>기본 모델 슬롯 라벨(칩에 "(기본)" 표시). R5 에서 C3 → C5c</summary>
+    public const string DefaultModelLabel = "C5c";
 
     void AddChipListeners(Image[] chips, System.Action<int> action)
     {

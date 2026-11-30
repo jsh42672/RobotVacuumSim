@@ -1,0 +1,59 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 40e92a9b64bb47c1bf74471b8405c0f9, type: 3}
+  m_Name: RobotViewSegFormerUnitySceneConfig_C5c
+  m_EditorClassIdentifier: Assembly-CSharp::RobotViewSegmentationSentisConfig
+  modelAsset: {fileID: 5022602860645237092, guid: bf017835c69d16f488babd2d59eda30d, type: 3}
+  labelsAsset: {fileID: 4900000, guid: aab59b240516fad48a1eb799cc1b0226, type: 3}
+  modelType: 0
+  backend: 0
+  inputResolution: {x: 512, y: 512}
+  autoDetectInputResolution: 0
+  fallbackInputResolution: {x: 512, y: 512}
+  useManualScheduling: 1
+  layersPerFrame: 8
+  inputChannelOrder: 0
+  inputValueMode: 2
+  imageNetMean: {x: 0.485, y: 0.456, z: 0.406}
+  imageNetStd: {x: 0.229, y: 0.224, z: 0.225}
+  convertLinearToSrgb: 1
+  inputGamma: 1
+  inputContrast: 1
+  applyLensDistortion: 0
+  lensBarrelK1: -0.18
+  chromaticAberration: 0.012
+  useRoiLetterboxPreprocessing: 0
+  roiTopRemoveRatio: 0
+  letterboxFillColor: {r: 0, g: 0, b: 0, a: 1}
+  generateSourceResolutionMaskTexture: 0
+  generateRawCandidateMaskTexture: 0
+  computeGroundTruthMetrics: 1
+  outputName: liquid_prob
+  autoDetectOutputLayout: 1
+  outputChannelsFirst: 1
+  outputIsLogits: 0
+  outputIsClassIndexMask: 0
+  flipVerticalOutput: 0
+  liquidClassIndex: 1
+  probabilityThreshold: 0.5
+  minLiquidPixelRatio: 0.0025
+  filterSegmentationComponents: 0
+  maxLiquidPixelRatio: 0
+  maxDetectionBoundsArea: 0
+  maxDetectionAspectRatio: 1000
+  detectionEdgeRejectMargin: 0
+  detectionBottomRejectMargin: 0
+  iouSuccessThreshold: 0.9
+  groundTruthAlphaThreshold: 0.02
+  requireGroundTruthCoverage: 0
+  minGroundTruthCoverageRatio: 0.15
+  maskOverlayColor: {r: 0.1, g: 0.95, b: 0.45, a: 0.42}

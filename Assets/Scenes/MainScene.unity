@@ -6422,6 +6422,8 @@ MonoBehaviour:
   demoOut: 
   demoInferences: 3
   variantMode: single
+  trainClutter: 0
+  clutterKinds: food_apple_01,dirty_football,food_pears_asian_01,fishermans_hat,gamepad,can_rusted
   colaFraction: 0.3
   resume: 0
   renderResolution: 0
@@ -8480,7 +8482,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RobotViewSegmentationSentisDetector
   robotDownCamera: {fileID: 539199207}
-  config: {fileID: 11400000, guid: 5ef05cf254934ed490c9143a88e10837, type: 2}
+  config: {fileID: 11400000, guid: fd53d20fde29fd6459b45a772bf6c894, type: 2}
   modelSlots:
   - label: C3
     config: {fileID: 11400000, guid: 5ef05cf254934ed490c9143a88e10837, type: 2}
@@ -8500,7 +8502,10 @@ MonoBehaviour:
   - label: C5b
     config: {fileID: 11400000, guid: 7d4682d95e2f76445bfe591db037f937, type: 2}
     defaultInferenceInterval: 0
-  activeSlotIndex: 0
+  - label: C5c
+    config: {fileID: 11400000, guid: fd53d20fde29fd6459b45a772bf6c894, type: 2}
+    defaultInferenceInterval: 0
+  activeSlotIndex: 6
   runOnStart: 1
   runContinuously: 1
   inferenceEnabled: 1
