@@ -1,6 +1,6 @@
 # 실행 방법
 
-로봇 청소기 카메라로 바닥의 액체(물·콜라)를 찾는 시뮬레이터다. 기본 모델은 SegFormer-b0 C3이다.
+로봇 청소기 카메라로 바닥의 액체(물·콜라)를 찾는 시뮬레이터다. 기본 모델은 SegFormer-b0 C5c이다.
 
 ## 요구 사양
 
@@ -18,8 +18,8 @@
 
 ### 모델 선택
 
-- 기본 모델은 **C3**다(최종 모델). **추론 모델** 칩에서 C2_v4, B, DeepLabV3+, 팀 모델과 함께 **C5b**를 고를 수 있다.
-- C5b는 어두운 합성 데이터를 다시 만들어 학습한 비교용 모델이다. 어두운 방에서 오탐이 적지만 사전 채택 기준(어두운 헷갈리는 물체 오탐)을 통과하지 못해 기본값이 아니다.
+- 기본 모델은 **C5c**다(최종 모델, 어두운 합성 데이터와 어두운 음성 장면 보강). **추론 모델** 칩에서 이전 모델 **C3**, 비교용 **C5b**, C2_v4, B, DeepLabV3+, 팀 모델을 고를 수 있다.
+- C5c는 어두운 방에서 C3보다 오탐 확정이 적지만, 밝은 방의 마스크 정확도(IoU)는 C3보다 조금 낮다. C5b는 사전 채택 기준(어두운 헷갈리는 물체 오탐)을 통과하지 못한 비교용 모델이다.
 
 ### 로봇 라이트(조도 센서)
 
@@ -58,9 +58,9 @@
 
 1. 새 모델을 ONNX로 내보낸다. 학습 체크포인트는 `ml/export_onnx.py --ckpt <best.pt> --out <이름>.onnx`로 변환한다. 입력은 1×3×512×512 RGB(0~1), 출력은 2클래스(배경·액체) 로짓이어야 한다.
 2. ONNX 파일을 `Assets/MLModels/ONNX/`에 넣는다.
-3. `Assets/ScriptableObjects/Inference/RobotViewSegFormerUnitySceneConfig_C3.asset`을 복제해 이름을 바꾸고, **Model Asset**에 새 ONNX를 지정한다. 임계값(기본 0.50)도 여기서 바꾼다.
+3. `Assets/ScriptableObjects/Inference/RobotViewSegFormerUnitySceneConfig_C5c.asset`을 복제해 이름을 바꾸고, **Model Asset**에 새 ONNX를 지정한다. 임계값(기본 0.50)도 여기서 바꾼다.
 4. MainScene의 `RobotViewSegmentationSentisDetector`에서 **Model Slots**에 슬롯을 하나 추가하고, 라벨과 3에서 만든 설정을 넣는다. 실행 설정의 **추론 모델** 칩에 그 라벨이 나타난다.
-5. 기본 모델을 바꾸려면 **Active Slot Index**를 그 슬롯 번호로 바꾼다.
+5. 기본 모델을 바꾸려면 **Active Slot Index**를 그 슬롯 번호로 바꾸고, 칩의 "(기본)" 표시는 `SetupPanelUI.DefaultModelLabel`을 그 라벨로 바꾼다.
 
 ## 에셋 출처 요약
 
