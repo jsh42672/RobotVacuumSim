@@ -139,7 +139,7 @@ public partial class SetupPanelUI
         Top(title.rectTransform, setupInferenceSection, 14f, 48f, 0f, 0f);
         var models = DashUi.Rect(setupInferenceSection, "ModelChoices", Vector2.zero, Vector2.one);
         Top(models, setupInferenceSection, 68f, 82f, 0f, 0f);
-        ArrangeSetupChips(models, modelSlotChipsArray, 3, ChoiceHeight);
+        ArrangeSetupChips(models, modelSlotChipsArray, 4, ChoiceHeight);
         setupInferenceSummary = SetupText(setupInferenceSection, "InferenceTarget", "", 21, DashUi.Sub);
         Top(setupInferenceSummary.rectTransform, setupInferenceSection, 158f, 38f, 0f, 0f);
         setupInferenceToggle = SetupDisclosure(setupInferenceSection, "InferenceDetailsToggle", "추론 상세", () => {

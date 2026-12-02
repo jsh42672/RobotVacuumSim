@@ -28,7 +28,7 @@
 
 ## 빌드 exe 실행
 
-- `Builds/RobotVacuumSim_v1/RobotVacuumSim.exe`를 실행한다. 폴더째 옮겨야 한다. `RobotVacuumSim_Data` 등이 exe 옆에 있어야 한다.
+- `Builds/RobotVacuumSim_v2/RobotVacuumSim.exe`를 실행한다. 폴더째 옮겨야 한다. `RobotVacuumSim_Data` 등이 exe 옆에 있어야 한다.
 - 빌드 폴더는 git에 올리지 않는다. 다시 만들려면 Editor에서 **File → Build Profiles → Windows → Build**를 누르고 같은 폴더를 고른다.
 
 ## 반복 테스트
