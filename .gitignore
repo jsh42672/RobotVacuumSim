@@ -43,6 +43,8 @@ Assets/_Recovery/
 .claude/
 .codex/
 CLAUDE.local.md
+/AGENTS.md
+/ml/runs/
 
 # M1: 룩뎁 4K 원본 텍스처 (2K 사본 Assets/Lookdev/Textures2K 사용, 원본은 로컬 보관)
 /Assets/Lookdev/Textures/
@@ -51,3 +53,11 @@ CLAUDE.local.md
 # T5: Poly Haven trashbag 4K 원본 텍스처 (2K 사본 textures2k 사용, 원본은 로컬 보관)
 /Assets/Lookdev/ThirdParty/PolyHaven/trashbag/textures/
 /Assets/Lookdev/ThirdParty/PolyHaven/trashbag/textures.meta
+
+# 별도 폴더에 추가되는 4K 원본 텍스처와 메타 파일
+/Assets/**/*_4k.png
+/Assets/**/*_4k.png.meta
+/Assets/**/*_4k.jpg
+/Assets/**/*_4k.jpg.meta
+/Assets/**/*_4k.exr
+/Assets/**/*_4k.exr.meta
